@@ -84,7 +84,7 @@
           "description": "暂停执行一段非负的时长，以秒为单位，支持小数秒。适用于等待以下情况：应用程序启动/加载、UI 动画完成、页面内容渲染、对话框出现，或在快速连续的操作之间。有助于确保 UI 在下一次交互之前已准备就绪。"
         },
         "WaitFor": {
-          "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+          "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、window_exists、window_closed、element_exists、element_enabled、focused_element。window_exists 和 window_closed 匹配任何可见顶层窗口的标题（包括对话框和消息框），因此 window_closed 可确认点击 OK 后对话框已关闭。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
         }
       }
     },
@@ -172,7 +172,7 @@
           "description": "暫停執行一段非負的時長，以秒為單位，支援小數秒。適用於等待以下情況：應用程式啟動/載入、UI 動畫完成、頁面內容轉譯、對話方塊出現，或在快速連續的動作之間。有助於確保 UI 在下一次互動前已準備就緒。"
         },
         "WaitFor": {
-          "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+          "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、window_exists、window_closed、element_exists、element_enabled、focused_element。window_exists 和 window_closed 比對任何可見最上層視窗的標題（包括對話方塊和訊息方塊），因此 window_closed 可確認按下 OK 後對話方塊已關閉。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
         }
       }
     }
