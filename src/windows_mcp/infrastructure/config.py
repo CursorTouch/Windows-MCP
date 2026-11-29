@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,9 @@ class ServerConfig:
     # rejected with "Session not found") and for horizontal scaling
     # behind a load balancer.
     stateless_http: bool = False
+    # Language of the tool descriptions and server instructions: "auto" follows the
+    # Windows display language; a tag such as "en" or "zh-CN" picks one.
+    language: str = "auto"
 
 
 @dataclass
@@ -104,6 +108,18 @@ def _strict_int(raw: object, key: str) -> int:
     raise ValueError(f"{key} must be a TOML integer, not {type(raw).__name__}")
 
 
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
+
+
+def validate_language(raw: object) -> str:
+    """Share language-setting validation between TOML, CLI and environment inputs."""
+    if isinstance(raw, str) and (raw.lower() == "auto" or _LANGUAGE_TAG.fullmatch(raw)):
+        return raw
+    raise ValueError(
+        f'server.language must be "auto" or a language tag such as "en" or "zh-CN", got {raw!r}'
+    )
+
+
 def validate_idle_timeout(raw: object) -> float:
     """Share finite, positive timeout validation between TOML and CLI inputs."""
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -162,6 +178,8 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
             cfg.server.ssl_keyfile = str((path.parent / raw).resolve())
     if "stateless_http" in server:
         cfg.server.stateless_http = _strict_bool(server["stateless_http"], "server.stateless_http")
+    if "language" in server:
+        cfg.server.language = validate_language(server["language"])
 
     if "ip_allowlist" in security:
         cfg.security.ip_allowlist = _list_of_strings(
@@ -248,6 +266,8 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
         server_lines.append(f"ssl_keyfile = {_toml_string(sd.ssl_keyfile)}")
     if sd.stateless_http:
         server_lines.append("stateless_http = true")
+    if sd.language != dd.language:
+        server_lines.append(f"language = {_toml_string(sd.language)}")
     if server_lines:
         lines += ["[server]"] + server_lines + [""]
 

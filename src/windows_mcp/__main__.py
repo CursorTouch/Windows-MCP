@@ -1,6 +1,11 @@
 from contextlib import asynccontextmanager
 from windows_mcp.config import enable_debug, is_debug
-from windows_mcp.infrastructure.config import ControlConfig, validate_idle_timeout
+from windows_mcp.infrastructure.config import (
+    ControlConfig,
+    validate_idle_timeout,
+    validate_language,
+)
+from windows_mcp import language as text_language
 from windows_mcp.infrastructure import (
     AuthKeyMiddleware,
     OAuthOnlyMiddleware,
@@ -155,6 +160,13 @@ def _choose_value(ctx: click.Context, name: str, cli_value, config_value, defaul
 def _control_timeout_option(ctx, param, value):
     try:
         return validate_idle_timeout(value)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), ctx=ctx, param=param) from exc
+
+
+def _language_option(ctx, param, value):
+    try:
+        return validate_language(value)
     except ValueError as exc:
         raise click.BadParameter(str(exc), ctx=ctx, param=param) from exc
 
@@ -557,6 +569,7 @@ def _run_server(
     cors_origins: list[str] | None = None,
     allowed_hosts: list[str] | None = None,
     stateless_http: bool = False,
+    language: str = text_language.ENGLISH,
 ) -> None:
     mcp = _build_mcp()
     if _control_notifier is not None:
@@ -566,6 +579,10 @@ def _run_server(
         _control_notifier.push_enabled = not (transport == "streamable-http" and stateless_http)
     if explicit_tools or exclude_tools:
         _apply_tool_filter(mcp, explicit_tools, exclude_tools)
+    # English is what the code registers, so only another language changes anything.
+    text = text_language.text_for(language)
+    if text is not None:
+        asyncio.run(text_language.apply(mcp, text))
     match transport:
         case Transport.STDIO.value:
             mcp.run(transport=Transport.STDIO.value, show_banner=False)
@@ -747,6 +764,14 @@ def main():
     show_default=True,
     help="Desktop gate: relaxed (direct actions), balanced (also possible interference), strict (all tools). Restart required.",
 )
+@click.option(
+    "--language",
+    default="auto",
+    show_default=True,
+    envvar="WINDOWS_MCP_LANGUAGE",
+    callback=_language_option,
+    help='Language of the tool descriptions and server instructions: "auto" follows the Windows display language, or a tag such as "en" or "zh-CN". Missing translations fall back to English. Restart required.',
+)
 def serve(
     ctx,
     transport,
@@ -768,6 +793,7 @@ def serve(
     control,
     control_idle_timeout,
     control_policy,
+    language,
 ):
     global _control_config
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -800,6 +826,9 @@ def serve(
         ctx, "control_idle_timeout", control_idle_timeout, cfg.control.idle_timeout_seconds, 10.0
     )
 
+    language_tag = text_language.resolve(
+        _choose_value(ctx, "language", language, cfg.server.language, "auto")
+    )
     transport = _choose_value(ctx, "transport", transport, cfg.server.transport, "stdio")
     host = _choose_value(ctx, "host", host, cfg.server.host, "localhost")
     port = int(_choose_value(ctx, "port", port, cfg.server.port, 8000))
@@ -907,7 +936,7 @@ def serve(
 
     scheme = "https" if ssl_certfile else "http"
     logger.debug(
-        "Starting windows-mcp (transport=%s, %s, auth=%s, oauth=%s, ip-allowlist=%s, cors=%s, tools=%s, exclude=%s)",
+        "Starting windows-mcp (transport=%s, %s, auth=%s, oauth=%s, ip-allowlist=%s, cors=%s, tools=%s, exclude=%s, language=%s)",
         transport,
         scheme,
         "on" if auth_key else "off",
@@ -916,6 +945,7 @@ def serve(
         cli_cors or "off",
         cli_tools or "all",
         cli_exclude or "none",
+        language_tag,
     )
     try:
         _run_server(
@@ -932,6 +962,7 @@ def serve(
             cors_origins=cli_cors or None,
             allowed_hosts=computed_allowed_hosts,
             stateless_http=stateless_http,
+            language=language_tag,
         )
         logger.debug("Server shut down normally")
     except click.ClickException:

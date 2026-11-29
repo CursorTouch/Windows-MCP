@@ -1,6 +1,10 @@
 <div align="center">
   <h1>🪟 Windows-MCP</h1>
 
+  <p>
+    English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+  </p>
+
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   </a>
@@ -27,7 +31,7 @@
 mcp-name: io.github.CursorTouch/Windows-MCP
 
 ## Updates
-- Windows-MCP reached `2M+ Users` in [Claude Desktop Extensiosn](https://claude.ai/directory). 
+- Windows-MCP reached `2M+ Users` in [Claude Desktop Extensions](https://claude.ai/directory). 
 - Try out [🪟Windows-Use](https://pypi.org/project/windows-use/), an agent built using Windows-MCP.
 - Windows-MCP is now available on [PyPI](https://pypi.org/project/windows-mcp/) (thus supports `uvx windows-mcp`)
 - Windows-MCP is added to [MCP Registry](https://github.com/modelcontextprotocol/registry)
@@ -75,7 +79,7 @@ The current package requires Python 3.14+, which [supports Windows 10 and newer]
 ### Prerequisites
 
 - Python 3.14+
-- UV (Package Manager) from Astra, install with `pip install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- UV (Package Manager) from Astral, install with `pip install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - The `App` tool resolves localized Start Menu display names as well as internal app names; an English Windows display language is not required.
 
 ### Run at Login
@@ -255,7 +259,7 @@ npm install -g @anthropic-ai/mcpb
 
   4. Click `Save`, then restart Perplexity Desktop if needed.
 
-For additional Claude Desktop integration troubleshooting, see the [Perplexity MCP Support](https://www.perplexity.ai/help-center/en/articles/11502712-local-and-remote-mcps-for-perplexity). The documentation includes helpful tips for checking logs and resolving common issues.
+For additional Perplexity Desktop integration troubleshooting, see the [Perplexity MCP Support](https://www.perplexity.ai/help-center/en/articles/11502712-local-and-remote-mcps-for-perplexity). The documentation includes helpful tips for checking logs and resolving common issues.
 </details>
 
 <details>
@@ -615,6 +619,52 @@ openssl req -x509 -newkey rsa:4096 \
   -days 365 -nodes
 ```
 
+### Tool description language
+
+The server instructions and tool descriptions follow the Windows display language when
+a translation for it ships with Windows-MCP, and stay in English otherwise. Window
+titles, buttons and other screen text always come from Windows in its own language.
+
+```toml
+[server]
+language = "auto"   # default: the Windows display language; or a tag such as "en" or "zh-CN"
+```
+
+Also available as the `WINDOWS_MCP_LANGUAGE` environment variable, the `--language` flag,
+and the "Tool Description Language" setting of the Claude Desktop extension. The flag wins
+over the variable, and the variable over `config.toml`; an empty variable counts as unset.
+Use `language = "en"` to keep English on a non-English system.
+
+Translations live in `src/windows_mcp/language/`, one JSON file per language named by
+the language part of the tag (`en.json`, `zh.json`). Each file lists `variants`; a
+variant names the Windows tags it serves and holds `instructions` and `tools` (a tool's
+`description`, and `params` for parameter descriptions). `"*"` serves every tag of the
+language that no variant lists, so `en.json` covers en-US, en-GB and the rest:
+
+```json
+{
+  "language": "zh",
+  "variants": [
+    {"tags": ["zh-CN", "zh-SG"], "instructions": "…", "tools": {"Click": {"description": "…"}}},
+    {"tags": ["zh-TW", "zh-HK", "zh-MO"], "instructions": "…", "tools": {"Click": {"description": "…"}}}
+  ]
+}
+```
+
+A variant may translate only part of the text: the rest comes from the file's `"*"`
+variant, then from `en.json`. A file without `"*"` (Chinese, whose variants are
+different scripts) sends tags it does not list straight to English. `en.json` is the
+English the code registers, and a test fails if the two differ, so update it with any
+change to a tool description or the server instructions. Translations are not checked
+against later English changes, so update them in the same change, or note in the pull
+request which ones still describe the old text.
+
+Translations ship for Chinese (Simplified: zh-CN, zh-SG; Traditional: zh-TW, zh-HK,
+zh-MO), Japanese, Korean, Spanish, Portuguese (Brazilian, also used for pt-PT), German,
+French and Russian. They were drafted without review by native speakers, so corrections
+are welcome, especially on-screen Windows names such as the Start menu's "Move to front"
+command, which no translation could confirm.
+
 ### Desktop control
 
 Desktop control is enabled by default with the **relaxed** policy: direct desktop
@@ -825,6 +875,12 @@ sampling filters transient readings but cannot distinguish persistent query fail
 | Variable | Default | Description |
 |---|---|---|
 | `WINDOWS_MCP_DEBUG` | `false` | Set to `1`, `true`, `yes`, or `on` to enable debug mode, which sets the log level to DEBUG for verbose output. Also available as the `--debug` CLI flag. |
+
+### Language
+
+| Variable | Default | Description |
+|---|---|---|
+| `WINDOWS_MCP_LANGUAGE` | `auto` | Language of the tool descriptions and server instructions: `auto` follows the Windows display language, or a tag such as `en` or `zh-CN`. Missing translations fall back to English. Overrides `[server] language` in `config.toml`; `--language` overrides it, and an empty value counts as unset. Restart required. |
 
 ### WatchDog
 
