@@ -37,7 +37,8 @@
         "WINDOWS_MCP_PROFILE_SNAPSHOT": "${user_config.profile_snapshot}",
         "WINDOWS_MCP_SCREENSHOT_BACKEND": "${user_config.screenshot_backend}",
         "WINDOWS_MCP_DEBUG": "${user_config.debug}",
-        "WINDOWS_MCP_WATCHDOG": "${user_config.watchdog}"
+        "WINDOWS_MCP_WATCHDOG": "${user_config.watchdog}",
+        "WINDOWS_MCP_LANGUAGE": "${user_config.language}"
       }
     }
   },
@@ -76,6 +77,13 @@
       "description": "Run the UIAutomation focus watchdog. Off by default: it currently only emits debug logging, while costing a background thread and a UIA event subscription that can crash the server on unstable UIA environments. Tool behaviour is unaffected either way.",
       "required": false,
       "default": false
+    },
+    "language": {
+      "type": "string",
+      "title": "Tool Description Language",
+      "description": "Language of the tool descriptions and server instructions the model reads, as a Windows language tag such as 'en' or 'zh-CN'. Leave empty to follow the Windows display language (or [server] language in ~/.windows-mcp/config.toml). Missing translations fall back to English.",
+      "required": false,
+      "default": ""
     }
   },
   "tools": [

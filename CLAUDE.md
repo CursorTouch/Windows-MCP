@@ -15,6 +15,10 @@ Windows-MCP is a Python MCP (Model Context Protocol) server that bridges AI LLM 
 
 Tool names are defined by the `name=` argument of each `@mcp.tool(...)` in `src/windows_mcp/tools/`; that directory is the source of truth. Note the shell tool is registered as `PowerShell`, not `Shell`. Any subset can be removed at startup with `serve --exclude-tools` (e.g. `windows-mcp serve --exclude-tools PowerShell,Registry`).
 
+The English tool descriptions, `Field` parameter descriptions and server instructions (`instructions` in `__main__.py`) are mirrored in `src/windows_mcp/language/en.json`, which translations fall back to; `tests/test_language_en.py` fails when the two differ, so change both together. The other `language/*.json` files (zh, ja, ko, es, pt, de, fr, ru) are not checked against later English changes: when changing English text, update the matching entries there too, or say in the PR which translations are now out of date. Keep code tokens (tool and parameter names, `key=value`, quoted literals, key names, paths) byte-identical in every translation; `python scripts/check_language.py` checks this. `language/__init__.py` applies a translation for the Windows display language at startup (`serve --language`, `[server] language`, `WINDOWS_MCP_LANGUAGE`).
+
+`README.md` has translations `README.<tag>.md` (zh-CN, zh-TW, ja, ko, es, pt-BR, de, fr, ru), linked from the language switcher at the top of each. They say the English README is the up-to-date one, so a README change does not have to update them; when one is updated, `python scripts/check_readme.py` checks that its code blocks, links, tables, switcher and anchors still match `README.md`.
+
 ## Build & Development Commands
 
 ```bash
@@ -83,6 +87,7 @@ The codebase follows a layered service architecture under `src/windows_mcp/`:
 | `WINDOWS_MCP_WATCHDOG` | _(off)_ | Set to `on`/`1`/`true`/`yes`/`enabled` to start the UIA focus WatchDog thread. Unset, or any other value, leaves it off. Opt-in because it only emits debug logging today. When on, it polls the focused element every 0.25s and notifies the Tree service only when the RuntimeId changes; after 5 consecutive COMErrors it rebuilds the UIA client, with exponential backoff. `PumpEvents` runs only while a structure or property handler is registered (#332). Resolved in `__main__.py`. |
 | `WINDOWS_MCP_DEBUG` | `false` | Set to `1`/`true`/`yes`/`on` to enable debug mode. Checked in `config.py`. Also available as `--debug` CLI flag. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(off)_ | Set to `1`/`true`/`yes`/`on` to suppress the orange-red glowing border that briefly appears after every screenshot. Resolved in `desktop/flash_overlay.py`. |
+| `WINDOWS_MCP_LANGUAGE` | `auto` | Language of the tool descriptions and server instructions: `auto` follows the Windows display language (`GetUserDefaultUILanguage`), or a tag such as `en` or `zh-CN`. Missing translations fall back to English. Resolved in `language/__init__.py`; also `--language` and `[server] language`. |
 
 ## Security Context
 
