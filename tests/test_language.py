@@ -87,7 +87,21 @@ def test_every_english_tag_changes_nothing(tag: str) -> None:
 
 
 def test_a_language_without_a_file_changes_nothing() -> None:
-    assert language.text_for("fr-FR") is None
+    assert not resources.files("windows_mcp.language").joinpath("it.json").is_file()
+
+    assert language.text_for("it-IT") is None
+
+
+@pytest.mark.parametrize(
+    "tag", ["zh-CN", "zh-TW", "ja-JP", "ko-KR", "es-MX", "pt-BR", "pt-PT", "de-DE", "fr-CA", "ru-RU"]
+)
+def test_each_shipped_language_translates_every_tool(tag: str) -> None:
+    text = language.text_for(tag)
+    en = english()
+
+    assert text.instructions != en["instructions"]
+    for name, tool in en["tools"].items():
+        assert text.descriptions[name] != tool["description"], name
 
 
 @pytest.mark.parametrize(
