@@ -211,6 +211,54 @@ def test_move_broken_junction_moves_link(tmp_path: Path) -> None:
     assert destination.is_junction()
 
 
+def test_move_junction_onto_its_own_target_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "keep.txt").write_text("preserve me", encoding="utf-8")
+    link = tmp_path / "link"
+    _junction(link, target)
+
+    result = service.move_path(str(link), str(target), overwrite=True)
+
+    assert result == "Error: Source and destination paths overlap."
+    assert link.is_junction()
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "preserve me"
+
+
+def test_move_junction_onto_targets_parent_is_refused(tmp_path: Path) -> None:
+    container = tmp_path / "container"
+    target = container / "target"
+    target.mkdir(parents=True)
+    (target / "keep.txt").write_text("preserve me", encoding="utf-8")
+    link = tmp_path / "link"
+    _junction(link, target)
+
+    result = service.move_path(str(link), str(container), overwrite=True)
+
+    assert result == "Error: Source and destination paths overlap."
+    assert link.is_junction()
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "preserve me"
+
+
+def test_move_junction_into_folder_inside_its_target_is_refused(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target"
+    nested = target / "sub"
+    nested.mkdir(parents=True)
+    (target / "keep.txt").write_text("preserve me", encoding="utf-8")
+    link = tmp_path / "link"
+    _junction(link, target)
+    destination = nested / "moved_link"
+
+    result = service.move_path(str(link), str(destination))
+
+    assert result == "Error: Source and destination paths overlap."
+    assert link.is_junction()
+    assert not destination.exists() and not destination.is_junction()
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "preserve me"
+
+
 @pytest.mark.parametrize("operation", [service.copy_path, service.move_path])
 def test_overwrite_file_symlink_replaces_link_without_touching_target(
     tmp_path: Path, operation

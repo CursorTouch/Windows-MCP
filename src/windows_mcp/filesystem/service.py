@@ -269,7 +269,17 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
         except Exception as e:
             return f'Error moving: {e}'
 
-    if src == dst or dst in src.parents or (src.is_dir() and src in dst.parents):
+    link_target = src.resolve() if src_is_link else src
+    if (
+        src == dst
+        or dst in src.parents
+        or dst == link_target
+        or dst in link_target.parents
+        or (
+            (src.is_dir() or src.is_junction())
+            and (src in dst.parents or link_target in dst.parents)
+        )
+    ):
         return 'Error: Source and destination paths overlap.'
 
     if error := _kind_mismatch(src, dst, 'move'):
