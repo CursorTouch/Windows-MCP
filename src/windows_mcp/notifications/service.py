@@ -2,27 +2,33 @@ from windows_mcp.powershell import PowerShellExecutor
 from windows_mcp.powershell.utils import ps_quote, ps_quote_for_xml
 
 __all__ = [
+    "DEFAULT_APP_ID",
     "send_notification",
 ]
 
+# Windows shows a toast from a desktop program only under a registered AppUserModelID, such
+# as that of a Start menu shortcut. The Windows PowerShell shortcut ships with Windows 10 and
+# 11, and Get-StartApps lists it under this ID ({1AC14E77-...} is the System32 known folder).
+# The toast script runs in Windows PowerShell, so the toast names the program that sends it.
+DEFAULT_APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 
-def send_notification(title: str, message: str, app_id: str) -> str:
+
+def send_notification(title: str, message: str, app_id: str | None = None) -> str:
     """Send a Windows toast notification with a title and message.
 
     Args:
         title: The title of the notification.
         message: The message of the notification.
-        app_id: The valid Application User Model ID of the toast notification.
-            Required to display the notification in a specific app.
+        app_id: The AppUserModelID of the app Windows attributes the toast to. Windows
+            shows the toast only under a registered ID, such as that of an app in the Start
+            menu (the AppID column of Get-StartApps). None or a blank string uses ``DEFAULT_APP_ID``,
+            Windows PowerShell.
 
     Returns:
         A string indicating the result of the notification.
-
-    Notes:
-        The MCP client MUST provide an App ID because Windows uses it as the
-        app identity for desktop toast notifications, and it MUST match a
-        registered shortcut/AppUserModelID.
     """
+    if app_id is None or not app_id.strip():
+        app_id = DEFAULT_APP_ID
     safe_title = ps_quote_for_xml(title)
     safe_message = ps_quote_for_xml(message)
     safe_app_id = ps_quote(app_id)

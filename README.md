@@ -897,14 +897,33 @@ MCP Client can access the following tools to interact with Windows:
 - `MultiEdit`: Enter text into multiple input fields at specified coordinates. Uses bulk label-to-coordinate resolution when labels are provided.
 - `Clipboard`: Read or set Windows clipboard content.
 - `Process`: List running processes or terminate them by PID or name.
-- `Notification`: Send a Windows toast notification with `title`, `message`, and a required `app_id` (registered Windows AppUserModelID). See the example below.
+- `Notification`: Send a Windows toast notification with `title` and `message`, and an optional `app_id` (Windows AppUserModelID) to attribute it to another app. See below.
 - `Registry`: Read, write, delete, or list Windows Registry values and keys.
 
 ### Toast notifications
 
-`Notification` requires a registered Windows AppUserModelID in `app_id`, in addition
-to `title` and `message`. Windows attributes the toast to that app. To find IDs
-registered on the target machine, run this in PowerShell (or via the `PowerShell` tool):
+`Notification` needs only `title` and `message`:
+
+```json
+{
+  "name": "Notification",
+  "arguments": {
+    "title": "Windows-MCP",
+    "message": "Task complete"
+  }
+}
+```
+
+Windows shows a toast from a desktop program only under a registered AppUserModelID,
+such as the AppID of an app in the Start menu. Without `app_id` (or with an empty one), the toast is sent as
+Windows PowerShell, whose Start menu shortcut ships with Windows 10 and 11:
+`{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe`.
+Windows PowerShell is also the program that sends the toast, and the server registers
+nothing. If notifications from Windows PowerShell are turned off in Windows Settings,
+pass another `app_id`.
+
+To attribute the toast to another app, pass its AppUserModelID in `app_id`. To find
+the IDs on the target machine, run this in PowerShell (or via the `PowerShell` tool):
 
 ```powershell
 Get-StartApps | Select-Object Name, AppID

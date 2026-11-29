@@ -12,7 +12,7 @@ from windows_mcp import notifications
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="Notification",
-        description="Sends a Windows toast notification. Requires title, message, and app_id (a registered Windows AppUserModelID). Find available IDs with PowerShell: Get-StartApps | Select-Object Name, AppID. Avoid unnecessary notifications that interrupt the user; relaxed control policy does not gate this tool.",
+        description="Sends a Windows toast notification with a title and message. app_id is optional: without it the toast shows as Windows PowerShell. To attribute the toast to another app, pass that app's AppUserModelID, the AppID column of Get-StartApps | Select-Object Name, AppID. Avoid unnecessary notifications that interrupt the user; relaxed control policy does not gate this tool.",
         annotations=ToolAnnotations(
             title="Notification",
             readOnlyHint=False,
@@ -32,11 +32,11 @@ def register(mcp, *, get_desktop, get_analytics):
             Field(description="The body text of the toast notification displayed below the title."),
         ],
         app_id: Annotated[
-            str,
+            str | None,
             Field(
-                description="Required registered Windows AppUserModelID. Use the AppID column from Get-StartApps, not the app's display name. The notification is attributed to that app.",
+                description="Optional AppUserModelID of an app in the Start menu; the notification is attributed to that app. Use the AppID column from Get-StartApps, not the app's display name. Omit it to send the notification as Windows PowerShell.",
             ),
-        ],
+        ] = None,
         ctx: Context = None,
     ) -> str:
         try:
