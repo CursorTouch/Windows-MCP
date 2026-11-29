@@ -93,7 +93,8 @@ def test_a_language_without_a_file_changes_nothing() -> None:
 
 
 @pytest.mark.parametrize(
-    "tag", ["zh-CN", "zh-TW", "ja-JP", "ko-KR", "es-MX", "pt-BR", "pt-PT", "de-DE", "fr-CA", "ru-RU"]
+    "tag",
+    ["zh-CN", "zh-TW", "ja-JP", "ko-KR", "es-MX", "pt-BR", "pt-PT", "de-DE", "fr-CA", "ru-RU"],
 )
 def test_each_shipped_language_translates_every_tool(tag: str) -> None:
     text = language.text_for(tag)
