@@ -285,6 +285,7 @@ def _build_mcp() -> FastMCP:
     except ModuleNotFoundError as exc:
         _exit_missing_dependency(exc)
     from windows_mcp.tools.control_notifications import ControlNotifier, ControlToolGate
+    from windows_mcp.infrastructure.audit import AuditLogMiddleware, audit_log_path
     from windows_mcp.desktop.control import describe_failure, get_controller
     from windows_mcp.desktop import control_overlay
 
@@ -406,6 +407,9 @@ def _build_mcp() -> FastMCP:
                     control_loop = None
 
     _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    if (audit_path := audit_log_path()) is not None:
+        # Outermost, so calls refused by the control gate are recorded too.
+        _mcp.add_middleware(AuditLogMiddleware(audit_path))
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
     return _mcp
