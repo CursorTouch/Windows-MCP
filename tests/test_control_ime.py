@@ -98,7 +98,18 @@ def test_mode_event_at_expired_deadline_still_fails_open(case):
     assert owner.status()["state"] == "unavailable"
 
 
-@pytest.mark.parametrize("vk,scan,flags", [(0xF3, 0x28, 0), (0xF4, 0x29, 1), (0x41, 0x29, 0)])
+@pytest.mark.parametrize(
+    "vk,scan,flags",
+    [
+        (0xF3, 0x28, 0),
+        (0xF4, 0x29, 1),
+        (0x41, 0x29, 0),
+        # Shift+Eisu sends Caps Lock on the Eisu key: a real key, still held.
+        (0x14, 0x3A, 0),
+        # A VK_DBE code from any other key is not a mode key.
+        (0xF2, 0x28, 0),
+    ],
+)
 def test_other_native_key_events_remain_physical_holds(case, vk, scan, flags):
     owner, clock, _ = case
     send_key(owner, vk, 0x100, scan, flags)
@@ -143,5 +154,31 @@ def test_injected_mode_event_does_not_count_as_user_activity(case, vk):
     assert owner._last_physical_event == 0
     assert owner._events.empty()
     assert not owner._pressed and not owner._delivered_keys
+    owner.checkpoint(token)
+    owner.end_call(token)
+
+
+# Katakana/Hiragana (scan 0x70) sends HIRAGANA, with Shift KATAKANA and with Alt
+# ROMAN/NOROMAN; Eisu (scan 0x3A) sends ALPHANUMERIC (Microsoft's kbd106 layout).
+@pytest.mark.parametrize(
+    "vk,scan",
+    [(0xF2, 0x70), (0xF1, 0x70), (0xF5, 0x70), (0xF6, 0x70), (0xF0, 0x3A)],
+)
+def test_other_japanese_mode_keys_do_not_latch_control(case, vk, scan):
+    # #668: Katakana/Hiragana sent a down event with no up, Windows kept reporting
+    # the key down, and every tool failed with PHYSICAL_INPUT_HELD until restart.
+    owner, clock, _ = case
+    send_key(owner, vk, 0x100, scan)
+    drain(owner)
+    assert not owner._pressed
+    assert not owner.physical_key_down(vk)
+    assert owner.status()["state"] == "user"  # Still counts as the user's activity.
+
+    recovery = StaleInputRecovery()
+    for i in range(7):
+        clock[0] = 103.0 + i * 0.11
+        recovery.sample(owner, clock[0], lambda key: -32768 if key == vk else 0)
+    assert owner.status()["state"] == "ready"
+    token = owner.begin_call("App")
     owner.checkpoint(token)
     owner.end_call(token)

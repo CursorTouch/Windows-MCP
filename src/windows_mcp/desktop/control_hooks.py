@@ -14,6 +14,15 @@ from windows_mcp.desktop.control_win32 import (
     _user32,
 )
 
+# The Japanese keyboard's NLS mode keys, from Microsoft's 106-key layout (kbd106.c):
+# Hankaku/Zenkaku (0x29), Eisu (0x3A) and Katakana/Hiragana (0x70). They send
+# VK_DBE_* codes (0xF0-0xF6: ALPHANUMERIC, KATAKANA, HIRAGANA, SBCSCHAR, DBCSCHAR,
+# ROMAN, NOROMAN) that stand for the input mode now active, not for a key held
+# down: Windows keeps their async state "down" while the mode lasts, so stale-key
+# recovery could never clear them and control stayed blocked (#474, #668).
+_NLS_MODE_SCANCODES = frozenset({0x29, 0x3A, 0x70})
+_DBE_MODE_VKS = range(0xF0, 0xF7)
+
 
 def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
     """Handle a physical mouse hook callback without waiting on other threads."""
@@ -77,10 +86,12 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
         owner._last_physical_event = time.monotonic()
         vk = int(data.vkCode)
         down = wparam in (0x100, 0x104)
-        # Japanese Hankaku/Zenkaku emits VK_DBE_SBCSCHAR / VK_DBE_DBCSCHAR
-        # as persistent mode state, not physical holds. Keep activity and
-        # suppression handling, but do not record these as held/delivered keys.
-        mode_switch = vk in (0xF3, 0xF4) and data.scanCode == 0x29 and not data.flags & 0x01
+        # Japanese NLS mode keys report the active input mode, not physical holds.
+        # Keep activity and suppression handling, but do not record these as
+        # held/delivered keys.
+        mode_switch = (
+            vk in _DBE_MODE_VKS and data.scanCode in _NLS_MODE_SCANCODES and not data.flags & 0x01
+        )
         was_down = vk in owner._pressed
         if not mode_switch:
             if down:
