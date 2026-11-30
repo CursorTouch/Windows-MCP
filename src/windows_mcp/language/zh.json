@@ -9,10 +9,10 @@
       "instructions": "使用 Windows-MCP 查看和操作用户的 Windows 桌面：原生应用、窗口、\n对话框和浏览器页面，借助屏幕截图、UI 自动化树以及真实的鼠标\n和键盘输入。如果 shell、文件或 API 工具无需 GUI 即可完成任务，请优先使用它们。\n\n工作流程：\n- 先用 Screenshot 快速获取视觉上下文。需要元素 id、\n  可滚动区域或浏览器 DOM 文本（use_dom=True）时使用 Snapshot；它更慢，输出也更大。\n- 使用 Click、Type、Scroll 或 Move 执行操作，按 loc=[x, y] 或上一次\n  Snapshot 中的 label=<element id> 定位；组合键请使用 Shortcut。使用截图响应中给出的缩放比例和原点\n  将图像像素换算为屏幕坐标。\n- 等待文本、窗口或元素时，请使用 WaitFor，而不是反复调用 Snapshot。\n- 传入 display=[i] 或 region=[l, t, r, b] 以缩小截取范围并节省 token。\n- AI 控制会一直持续到被释放：桌面操作完成时或在等待用户之前，请以 release=true 调用 ControlStatus。\n  如果用户收回控制权，请停止并\n  检查 ControlStatus；不要与用户争夺鼠标或键盘。\n\nPowerShell、FileSystem、Registry 和 Process 直接作用于真实系统，且无法撤销。破坏性更改\n请先征得用户确认。",
       "tools": {
         "App": {
-          "description": "打开/启动应用程序并管理窗口。关键词：open, start, launch, program, application, window, foreground, focus, resize, 打开, 启动, 运行, 程序, 应用程序, 窗口, 前台, 焦点, 调整大小。四种模式：'launch'（按开始菜单中的名称打开应用程序）、'launch_executable'（严格启动单个可执行文件路径，参数以分开的 argv 传入，可选 cwd）、'resize'（调整指定名称的窗口或活动窗口）和 'switch'（将特定窗口切换为焦点窗口）。支持时优先在后台执行。如果已知启动某个应用程序会抢占焦点或干扰用户，请先获得许可，可沿用已有的授权。relaxed 策略不会对启动模式加以限制；本说明不构成服务器强制执行的审批。"
+          "description": "打开/启动应用程序并管理窗口。关键词：open, start, launch, program, application, window, foreground, focus, resize, 打开, 启动, 运行, 程序, 应用程序, 窗口, 前台, 焦点, 调整大小。四种模式：'launch'（按开始菜单中的名称打开应用程序）、'launch_executable'（严格启动单个可执行文件路径，参数以分开的 argv 传入，可选 cwd）、'resize'（调整指定名称的窗口或活动窗口）和 'switch'（将指定窗口置于前台）。支持时优先在后台执行。如果已知启动某个应用程序会抢占焦点或干扰用户，请先获得许可，可沿用已有的授权。relaxed 策略不会对启动模式加以限制；本说明不构成服务器强制执行的审批。"
         },
         "Click": {
-          "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 执行鼠标点击。支持的按键类型：'left' 用于选择/激活，'right' 用于打开上下文菜单，'middle'。clicks 支持：0=仅悬停（不点击），1=单击（选择/聚焦），2=双击（打开/激活）。请提供 loc 或 label 之一。"
+          "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 执行鼠标点击。支持的鼠标按键类型：'left' 用于选择/激活，'right' 用于打开上下文菜单，'middle'。clicks 支持：0=仅悬停（不点击），1=单击（选择/聚焦），2=双击（打开/激活）。请提供 loc 或 label 之一。"
         },
         "Clipboard": {
           "description": "剪贴板复制/粘贴操作。关键词：copy, paste, cut, clipboard, text transfer, 复制, 粘贴, 剪切, 剪贴板, 文本传输。使用 mode=\"get\" 读取当前剪贴板内容，使用 mode=\"set\" 设置剪贴板文本。这是真实的 Windows 剪贴板；set 会覆盖共享的内容。避免仅为在工具之间传递数据而使用它；已知会干扰用户时，请先与用户协调。"
@@ -24,10 +24,10 @@
           "description": "读取活动显示器的布局和 DPI 元数据。报告显示器索引、设备名称、显示器/工作区边界、分辨率、方向、主显示器标记、有效 DPI 和缩放比例。"
         },
         "FileSystem": {
-          "description": "管理文件系统操作，共八种模式：'read'（读取文本文件内容，可选从基于 1 的行偏移开始，最多读取 limit 行）、'write'（创建或覆盖文件，设置 append=True 可追加）、'copy'（将文件或目录复制到目标位置）、'move'（移动或重命名文件/目录）、'delete'（删除文件或目录，非空目录需设置 recursive=True）、'list'（列出目录内容，可选按 pattern 筛选，设置 show_hidden=True 可包含隐藏项）、'search'（查找与 glob 模式匹配的文件）、'info'（获取文件/目录元数据，如大小、日期、类型）。相对路径从用户的「桌面」文件夹解析。请使用绝对路径访问其他位置。"
+          "description": "管理文件系统操作，共八种模式：'read'（读取文本文件内容，可选从以 1 起算的行偏移开始，最多读取 limit 行）、'write'（创建或覆盖文件，设置 append=True 可追加）、'copy'（将文件或目录复制到目标位置）、'move'（移动或重命名文件/目录）、'delete'（删除文件或目录，非空目录需设置 recursive=True）、'list'（列出目录内容，可选按 pattern 筛选，设置 show_hidden=True 可包含隐藏项）、'search'（查找与 glob 模式匹配的文件）、'info'（获取文件/目录元数据，如大小、日期、类型）。相对路径从用户的“桌面”文件夹解析。请使用绝对路径访问其他位置。"
         },
         "Move": {
-          "description": "将鼠标指针移动到坐标 [x, y] 处或传入的 UI 元素 label/id 处。设置 drag=True 可从当前鼠标位置拖放到目标坐标；或提供 from_loc=[x, y]，使拖动具有明确的起点，并在一次工具调用中以原子方式完成。可选的 duration 控制有限度的中间移动过程。默认（drag=False）为简单的指针移动（悬停）。拖动使用合成的鼠标输入，而 XAML shell 界面（例如开始菜单中的磁贴和任务栏上的固定按钮）会忽略这类输入：此时即使调用成功，拖动也不会产生任何效果，因此请改用它们的上下文菜单命令（例如「移到最前」/Move to front），并用 Screenshot 检查结果。请提供 loc 或 label 之一。"
+          "description": "将鼠标指针移动到坐标 [x, y] 处或传入的 UI 元素 label/id 处。设置 drag=True 可从当前鼠标位置拖放到目标坐标；或提供 from_loc=[x, y]，使拖动具有明确的起点，并在一次工具调用中以原子方式完成。可选的 duration 控制有限度的中间移动过程。默认（drag=False）为简单的指针移动（悬停）。拖动使用合成的鼠标输入，而 XAML shell 的界面元素（例如开始菜单中的磁贴和任务栏上的固定按钮）会忽略这类输入：此时即使调用成功，拖动也不会产生任何效果，因此请改用它们的上下文菜单命令（例如“移到最前”/Move to front），并用 Screenshot 检查结果。请提供 loc 或 label 之一。"
         },
         "MultiEdit": {
           "description": "在指定坐标 locs=[[x,y,text], ...] 处或使用 labels=[[label,text], ...] 向多个输入字段输入文本。请提供 locs 或 labels 之一。"
@@ -47,7 +47,7 @@
           "description": "Shell/命令执行。关键词：shell, run, execute, cmd, terminal, command line, script, 运行, 执行, 命令提示符, 终端, 命令行, 脚本。用于执行任意 PowerShell 命令的综合性系统工具。可用于浏览文件系统、管理文件和进程，以及执行系统级操作。能够访问网页内容（例如通过 Invoke-WebRequest）、与网络资源交互，并执行复杂的管理任务。此工具提供对底层操作系统功能的完全访问，是系统自动化、脚本编写和深度系统交互的主要接口。在 relaxed 控制策略下，此工具不受桌面控制权限制。优先在后台执行；运行已知会干扰用户桌面的命令之前，请先与用户协调，可沿用已有的授权。超过 max_output 个字符的输出会被截取为开头和结尾两部分，并附带一个标记说明省略了多少内容；因超时而结束的命令会报告 Status Code: timed out（不同于失败的退出代码），并包含其结束前已输出的全部内容。超时会结束该命令及其正在运行的控制台程序；由它启动并独立运行的程序（GUI 程序、未使用 -NoNewWindow 的 Start-Process）会继续运行。"
         },
         "Process": {
-          "description": "列出并结束正在运行的进程。关键词：task manager, running tasks, kill, terminate, stop process, PID, CPU, memory usage, 任务管理器, 正在运行的任务, 结束任务, 终止, 停止进程, 内存使用率。使用 mode=\"list\" 列出正在运行的进程，可进行筛选和排序。使用 mode=\"kill\" 按 PID 或名称终止进程。优先使用确切的 PID。如果已知目标属于用户，或已知终止它会干扰用户的工作，请先获得许可，可沿用已有的授权。仅凭归属不明，并不构成拒绝的理由。此工具不会强制检查归属和审批。"
+          "description": "列出并结束正在运行的进程。关键词：task manager, running tasks, kill, terminate, stop process, PID, CPU, memory usage, 任务管理器, 正在运行的任务, 结束任务, 终止, 停止进程, 内存使用量。使用 mode=\"list\" 列出正在运行的进程，可进行筛选和排序。使用 mode=\"kill\" 按 PID 或名称终止进程。优先使用确切的 PID。如果已知目标属于用户，或已知终止它会干扰用户的工作，请先获得许可，可沿用已有的授权。仅凭归属不明，并不构成拒绝的理由。此工具不会强制检查归属和审批。"
         },
         "Registry": {
           "description": "读取和写入 Windows 注册表（Registry）。关键词：regedit, registry key, HKEY, HKCU, HKLM, Windows settings, registry value, 注册表编辑器, 注册表项, Windows 设置, 注册表值。使用 mode=\"get\" 读取值（结果会给出其类型，并按存储的形式、即 set 所接受的形式显示：ExpandString 保留其中的 %VARIABLES%，Binary 为 .reg 十六进制格式），使用 mode=\"set\" 创建/更新值，使用 mode=\"delete\" 删除值或项，使用 mode=\"list\" 列出某路径下的值和子项。对于 type=\"Binary\"，value 为以逗号或空格分隔的十进制或 0x 十六进制字节列表（\"1, 2, 0xff\"），或使用 .reg 表示法（\"hex:01,02,ff\"）；对于 type=\"MultiString\"，每个字符串单独占一行。路径使用 PowerShell 格式（例如 \"HKCU:\\Software\\MyApp\"、\"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\"）。"
@@ -65,10 +65,10 @@
           "description": "使用以 + 分隔的组合键执行键盘快捷方式。示例：\"ctrl+c\"（复制）、\"ctrl+v\"（粘贴）、\"alt+tab\"（切换应用）、\"win+r\"（运行对话框）、\"win\"（开始菜单）、\"ctrl+shift+esc\"（任务管理器）。用于快速操作和系统命令。"
         },
         "Snapshot": {
-          "description": "截取屏幕截图并检查屏幕。关键词：screenshot, screen capture, see screen, observe, look, inspect, UI elements, what's on screen, 截图, 屏幕截图, 查看屏幕, 观察, 看, 检查, UI 元素, 屏幕上有什么。捕获完整的桌面状态，包括：系统语言、具有焦点/已打开的窗口、可交互元素（按钮、文本框、链接、菜单及其坐标）以及可滚动区域。设置 use_vision=True 可包含带有光标高亮的屏幕截图。设置 use_annotation=False 可获取 UI 元素上没有边界框叠加层的干净屏幕截图（默认：True，在检测到的元素周围绘制彩色矩形）。不需要提取可交互或可滚动元素时，设置 use_ui_tree=False 可获得更快的仅截图快照。设置 width_reference_line/height_reference_line 可叠加网格，以便更好地进行空间推理（使用时须确保已启用 vision）。对于浏览器内容，设置 use_dom=True 可获取网页元素，而不是浏览器 UI。使用以 0 起算的活动 Windows 显示器索引设置 display=[0] 或 display=[0,1]；省略则保持默认的全桌面行为。以虚拟桌面像素坐标设置 region=[left, top, right, bottom]，可仅截取并检查该矩形区域，而不是整个屏幕/显示器——适用于已经知道哪个区域重要并希望节省 token 的情况；同时提供 region 和 display 时以 region 为准，无效或越界的 region 会引发错误，而不会悄悄截取其他内容。将 save_path 设置为绝对文件路径（或一个现有目录，以使用带时间戳的文件名），可同时将返回的屏幕截图写入 PNG 文件；这会开启 use_vision，且保存路径会在响应中报告。绝不会覆盖现有文件。如果视觉上下文已足够，请改用 Screenshot；它要快得多。"
+          "description": "截取屏幕截图并检查屏幕。关键词：screenshot, screen capture, see screen, observe, look, inspect, UI elements, what's on screen, 截图, 屏幕截图, 查看屏幕, 观察, 看, 检查, UI 元素, 屏幕上有什么。捕获完整的桌面状态，包括：系统语言、有焦点的窗口和已打开的窗口、可交互元素（按钮、文本框、链接、菜单及其坐标）以及可滚动区域。设置 use_vision=True 可包含带有光标高亮的屏幕截图。设置 use_annotation=False 可获取 UI 元素上没有边界框叠加层的干净屏幕截图（use_annotation 默认为 True，会在检测到的元素周围绘制彩色矩形）。不需要提取可交互或可滚动元素时，设置 use_ui_tree=False 可获得更快的仅截图快照。设置 width_reference_line/height_reference_line 可叠加网格，以便更好地进行空间推理（使用时须确保已启用 vision）。对于浏览器内容，设置 use_dom=True 可获取网页元素，而不是浏览器 UI。使用以 0 起算的活动 Windows 显示器索引设置 display=[0] 或 display=[0,1]；省略则保持默认的全桌面行为。以虚拟桌面像素坐标设置 region=[left, top, right, bottom]，可仅截取并检查该矩形区域，而不是整个屏幕/显示器——适用于已经知道哪个区域重要并希望节省 token 的情况；同时提供 region 和 display 时以 region 为准，无效或越界的 region 会引发错误，而不会悄悄截取其他内容。将 save_path 设置为绝对文件路径（或一个现有目录，以使用带时间戳的文件名），可同时将返回的屏幕截图写入 PNG 文件；这会开启 use_vision，且保存路径会在响应中报告。绝不会覆盖现有文件。如果视觉上下文已足够，请改用 Screenshot；它要快得多。"
         },
         "Type": {
-          "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 输入文本。设置 clear=True 会先清除现有文本（Home、Shift+End、Backspace；绝不使用 Ctrl+A，因为许多应用会将其视为「全选所有记录」），设置为 False 则追加。当字段公开其文本时，结果会说明字段是如何清除的以及读回的内容，并在输入过程中焦点移开时发出警告（例如消息框截获了按键）。如果读回的字段内容中没有输入的文本（字符错误或没有任何内容输入进去），Type 会报错失败，并且不会按 Enter。设置 press_enter=True 可在输入后提交。将 caret_position 设置为 'start' 或 'end' 可在字段的开头或末尾输入（Home/End；当点击的字段是文档或原生多行编辑框时使用 Ctrl+Home/Ctrl+End，从而定位到整个文本而不是被点击的那一行），设置为 'idle'（默认）则在点击后插入点所在的位置输入。请提供 loc 或 label 之一。clear 和 press_enter 只接受 true 或 false。空的 text 不会输入任何内容，因此可与 clear=True 结合使用，仅清空字段。"
+          "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 输入文本。设置 clear=True 会先清除现有文本（Home、Shift+End、Backspace；绝不使用 Ctrl+A，因为许多应用会将其视为“全选所有记录”），设置为 False 则追加。当字段能读回其文本时，结果会说明字段是如何清除的以及读回的内容，并在输入过程中焦点移开时发出警告（例如消息框截获了按键）。如果读回的字段内容中没有输入的文本（字符错误或没有任何内容输入进去），Type 会报错失败，并且不会按 Enter。设置 press_enter=True 可在输入后提交。将 caret_position 设置为 'start' 或 'end' 可在字段的开头或末尾输入（Home/End；当点击的字段是文档或原生多行编辑框时使用 Ctrl+Home/Ctrl+End，从而定位到整个文本而不是被点击的那一行），设置为 'idle'（默认）则在点击后插入点所在的位置输入。请提供 loc 或 label 之一。clear 和 press_enter 只接受 true 或 false。空的 text 不会输入任何内容，因此可与 clear=True 结合使用，仅清空字段。"
         },
         "Wait": {
           "description": "按指定的秒数暂停执行。适用于等待以下情况：应用程序启动/加载、UI 动画完成、页面内容渲染、对话框出现，或在快速连续的操作之间。有助于确保 UI 在下一次交互之前已准备就绪。"
@@ -99,7 +99,7 @@
           "description": "取得桌面控制權的擁有者（state）、enabled、policy、idle_timeout_seconds 和 wait_seconds。AI 控制權沒有時間限制：AI 一旦取得桌面，就會一直保有，直到使用者接手或以 release=true 交還，因此請在桌面工作完成時或等待使用者之前釋放控制權。idle_timeout_seconds 是另一項設定：使用者收回桌面後，必須等使用者閒置達該秒數，AI 才能再次取得桌面；wait_seconds 是剩餘時間。這些設定會在伺服器啟動時讀取，無法在執行階段變更：請在 ~/.windows-mcp/config.toml 的 [control] 表格中設定（enabled、policy、idle_timeout_seconds），或使用 serve 選項 --control/--no-control、--control-policy 和 --control-idle-timeout，或使用 WINDOWS_MCP_CONTROL、WINDOWS_MCP_CONTROL_POLICY 和 WINDOWS_MCP_CONTROL_IDLE_TIMEOUT，然後重新啟動伺服器。"
         },
         "DisplayInventory": {
-          "description": "讀取使用中顯示器的配置和 DPI 中繼資料。回報顯示器索引、裝置名稱、監視器/工作區域邊界、解析度、方向、主要顯示器旗標、有效 DPI 和縮放比例。"
+          "description": "讀取使用中顯示器的版面配置和 DPI 中繼資料。回報顯示器索引、裝置名稱、監視器/工作區域邊界、解析度、方向、主要顯示器旗標、有效 DPI 和縮放比例。"
         },
         "FileSystem": {
           "description": "管理檔案系統作業，共有八種模式：'read'（讀取文字檔內容，可選擇從以 1 起算的行位移開始，最多讀取 limit 行）、'write'（建立或覆寫檔案，設定 append=True 可附加）、'copy'（將檔案或目錄複製到目的地）、'move'（移動或重新命名檔案/目錄）、'delete'（刪除檔案或目錄，非空目錄需設定 recursive=True）、'list'（列出目錄內容，可選擇以 pattern 篩選，設定 show_hidden=True 可包含隱藏項目）、'search'（尋找符合 glob 模式的檔案）、'info'（取得檔案/目錄的中繼資料，例如大小、日期、類型）。相對路徑會從使用者的「桌面」資料夾解析。請使用絕對路徑存取其他位置。"
@@ -128,7 +128,7 @@
           "description": "列出並結束執行中的處理程序。關鍵字：task manager, running tasks, kill, terminate, stop process, PID, CPU, memory usage, 工作管理員, 執行中的工作, 結束工作, 終止, 停止處理程序, 記憶體使用量。使用 mode=\"list\" 列出執行中的處理程序，可進行篩選和排序。使用 mode=\"kill\" 依 PID 或名稱終止處理程序。優先使用確切的 PID。若已知目標屬於使用者，或已知終止它會干擾使用者的工作，請先取得許可，可沿用既有的授權。僅因擁有者不明，並不構成拒絕的理由。此工具不會強制檢查擁有者和核准。"
         },
         "Registry": {
-          "description": "讀取和寫入 Windows 登錄（Registry）。關鍵字：regedit, registry key, HKEY, HKCU, HKLM, Windows settings, registry value, 登錄編輯程式, 登錄機碼, Windows 設定, 登錄值。使用 mode=\"get\" 讀取值（結果會指出其類型，並依儲存的形式、也就是 set 所接受的形式顯示：ExpandString 保留其中的 %VARIABLES%，Binary 為 .reg 十六進位格式），使用 mode=\"set\" 建立/更新值，使用 mode=\"delete\" 刪除值或機碼，使用 mode=\"list\" 列出某路徑下的值和子機碼。對於 type=\"Binary\"，value 為以逗號或空格分隔的十進位或 0x 十六進位位元組清單（\"1, 2, 0xff\"），或使用 .reg 表示法（\"hex:01,02,ff\"）；對於 type=\"MultiString\"，每個字串各占一行。路徑使用 PowerShell 格式（例如 \"HKCU:\\Software\\MyApp\"、\"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\"）。"
+          "description": "讀取和寫入 Windows 登錄（Registry）。關鍵字：regedit, registry key, HKEY, HKCU, HKLM, Windows settings, registry value, 登錄編輯程式, 登錄機碼, Windows 設定, 登錄值。使用 mode=\"get\" 讀取值（結果會指出其類型，並依儲存的形式、也就是 set 所接受的形式顯示：ExpandString 保留其中的 %VARIABLES%，Binary 為 .reg 十六進位格式），使用 mode=\"set\" 建立/更新值，使用 mode=\"delete\" 刪除值或機碼，使用 mode=\"list\" 列出某路徑下的值和子機碼。對於 type=\"Binary\"，value 為以逗號或空格分隔的十進位或 0x 十六進位位元組清單（\"1, 2, 0xff\"），或使用 .reg 表示法（\"hex:01,02,ff\"）；對於 type=\"MultiString\"，每個字串各佔一行。路徑使用 PowerShell 格式（例如 \"HKCU:\\Software\\MyApp\"、\"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\"）。"
         },
         "Scrape": {
           "description": "從 URL 擷取/抓取網頁內容。關鍵字：scrape, fetch, browse, web, URL, extract, download, read webpage, 抓取, 擷取, 瀏覽, 網頁, 擷取內容, 下載, 讀取網頁。預設情況下（use_dom=False），會對該 URL 發出輕量的 HTTP 要求，並傳回經 LLM 處理的精簡頁面摘要，以避免上下文膨脹。提供 query 可將擷取重點放在特定資訊上。設定 use_dom=True 可改為從目前使用中瀏覽器索引標籤的 DOM 擷取（網站封鎖 HTTP 要求時必須使用；支援 Chrome、Edge 和 Firefox）。設定 use_sampling=False 可取得未經 LLM 處理的原始內容。"
@@ -143,10 +143,10 @@
           "description": "使用以 + 分隔的按鍵組合執行鍵盤快速鍵。範例：\"ctrl+c\"（複製）、\"ctrl+v\"（貼上）、\"alt+tab\"（切換應用程式）、\"win+r\"（執行對話方塊）、\"win\"（開始功能表）、\"ctrl+shift+esc\"（工作管理員）。用於快速動作和系統命令。"
         },
         "Snapshot": {
-          "description": "擷取螢幕畫面並檢查螢幕。關鍵字：screenshot, screen capture, see screen, observe, look, inspect, UI elements, what's on screen, 螢幕擷取畫面, 螢幕擷取, 查看螢幕, 觀察, 看, 檢查, UI 元素, 螢幕上有什麼。擷取完整的桌面狀態，包括：系統語言、具有焦點/已開啟的視窗、可互動元素（按鈕、文字方塊、連結、功能表及其座標）以及可捲動區域。設定 use_vision=True 可包含標示游標的螢幕擷取畫面。設定 use_annotation=False 可取得 UI 元素上沒有週框方塊覆疊的乾淨螢幕擷取畫面（預設：True，會在偵測到的元素周圍繪製彩色矩形）。不需要擷取可互動或可捲動元素時，設定 use_ui_tree=False 可取得較快的純螢幕擷取快照。設定 width_reference_line/height_reference_line 可覆疊格線，以利空間推理（使用時請確認已啟用 vision）。對於瀏覽器內容，設定 use_dom=True 可取得網頁元素，而非瀏覽器 UI。使用以 0 起算的使用中 Windows 顯示器索引設定 display=[0] 或 display=[0,1]；省略則維持預設的整個桌面行為。以虛擬桌面像素座標設定 region=[left, top, right, bottom]，即可僅擷取並檢查該矩形區域，而非整個螢幕/顯示器——適用於已知道哪個區域重要並想節省 token 的情況；同時提供 region 和 display 時以 region 為準，無效或超出範圍的 region 會引發錯誤，而不會默默擷取其他內容。將 save_path 設為絕對檔案路徑（或現有目錄，以使用含時間戳記的檔名），即可同時將傳回的螢幕擷取畫面寫入 PNG 檔案；這會開啟 use_vision，且儲存路徑會在回應中回報。絕不會覆寫現有檔案。若視覺上下文已足夠，請改用 Screenshot；它快得多。"
+          "description": "擷取螢幕畫面並檢查螢幕。關鍵字：screenshot, screen capture, see screen, observe, look, inspect, UI elements, what's on screen, 螢幕擷取畫面, 螢幕擷取, 查看螢幕, 觀察, 看, 檢查, UI 元素, 螢幕上有什麼。擷取完整的桌面狀態，包括：系統語言、具有焦點/已開啟的視窗、可互動元素（按鈕、文字方塊、連結、功能表及其座標）以及可捲動區域。設定 use_vision=True 可包含標示游標的螢幕擷取畫面。設定 use_annotation=False 可取得 UI 元素上沒有週框方塊覆疊的乾淨螢幕擷取畫面（use_annotation 預設為 True，會在偵測到的元素周圍繪製彩色矩形）。不需要擷取可互動或可捲動元素時，設定 use_ui_tree=False 可取得較快的純螢幕擷取快照。設定 width_reference_line/height_reference_line 可覆疊格線，以利空間推理（使用時請確認已啟用 vision）。對於瀏覽器內容，設定 use_dom=True 可取得網頁元素，而非瀏覽器 UI。使用以 0 起算的使用中 Windows 顯示器索引設定 display=[0] 或 display=[0,1]；省略則維持預設的整個桌面行為。以虛擬桌面像素座標設定 region=[left, top, right, bottom]，即可僅擷取並檢查該矩形區域，而非整個螢幕/顯示器——適用於已知道哪個區域重要並想節省 token 的情況；同時提供 region 和 display 時以 region 為準，無效或超出範圍的 region 會引發錯誤，而不會默默擷取其他內容。將 save_path 設為絕對檔案路徑（或現有目錄，以使用含時間戳記的檔名），即可同時將傳回的螢幕擷取畫面寫入 PNG 檔案；這會開啟 use_vision，且儲存路徑會在回應中回報。絕不會覆寫現有檔案。若視覺上下文已足夠，請改用 Screenshot；它快得多。"
         },
         "Type": {
-          "description": "在指定座標 [x, y] 或透過傳入 UI 元素的 label/id 輸入文字。設定 clear=True 會先清除現有文字（Home、Shift+End、Backspace；絕不使用 Ctrl+A，因為許多應用程式會將其視為「全選所有記錄」），設為 False 則附加。當欄位公開其文字時，結果會說明欄位如何清除以及讀回的內容，並在輸入期間焦點移開時發出警告（例如訊息方塊攔截了按鍵）。若讀回的欄位內容中沒有輸入的文字（字元錯誤或完全沒有輸入），Type 會因錯誤而失敗，且不會按 Enter。設定 press_enter=True 可在輸入後送出。將 caret_position 設為 'start' 或 'end' 可在欄位的開頭或結尾輸入（Home/End；當點按的欄位是文件或原生多行編輯方塊時使用 Ctrl+Home/Ctrl+End，以定位到整段文字而非點按的那一行），設為 'idle'（預設）則在點按後插入點所在的位置輸入。請提供 loc 或 label 其中之一。clear 和 press_enter 只接受 true 或 false。空的 text 不會輸入任何內容，因此可與 clear=True 搭配使用，僅清空欄位。"
+          "description": "在指定座標 [x, y] 或透過傳入 UI 元素的 label/id 輸入文字。設定 clear=True 會先清除現有文字（Home、Shift+End、Backspace；絕不使用 Ctrl+A，因為許多應用程式會將其視為「全選所有記錄」），設為 False 則附加。當欄位能讀回其文字時，結果會說明欄位如何清除以及讀回的內容，並在輸入期間焦點移開時發出警告（例如訊息方塊攔截了按鍵）。若讀回的欄位內容中沒有輸入的文字（字元錯誤或完全沒有輸入），Type 會因錯誤而失敗，且不會按 Enter。設定 press_enter=True 可在輸入後送出。將 caret_position 設為 'start' 或 'end' 可在欄位的開頭或結尾輸入（Home/End；當點按的欄位是文件或原生多行編輯方塊時使用 Ctrl+Home/Ctrl+End，以定位到整段文字而非點按的那一行），設為 'idle'（預設）則在點按後插入點所在的位置輸入。請提供 loc 或 label 其中之一。clear 和 press_enter 只接受 true 或 false。空的 text 不會輸入任何內容，因此可與 clear=True 搭配使用，僅清空欄位。"
         },
         "Wait": {
           "description": "依指定的秒數暫停執行。適用於等待以下情況：應用程式啟動/載入、UI 動畫完成、頁面內容轉譯、對話方塊出現，或在快速連續的動作之間。有助於確保 UI 在下一次互動前已準備就緒。"
