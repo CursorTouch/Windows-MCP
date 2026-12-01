@@ -323,8 +323,8 @@ npm install -g @qwen-code/qwen-code@latest
 </details>
 
 <details>
-  <summary>Codex CLI にインストールする</summary>
-  1. Codex CLI をインストールします。
+  <summary>Codex (CLI とデスクトップ アプリ) にインストールする</summary>
+  1. Codex CLI をインストールします。Codex デスクトップ アプリを使う場合は、この手順は不要です。
 
 ```shell
 npm install -g @openai/codex
@@ -339,10 +339,13 @@ args=[
   "windows-mcp",
   "serve"
 ]
+startup_timeout_sec=60
 ```
 *注: ソースから実行するには、command を `uv` に、args を `["--directory", "<path>", "run", "windows-mcp", "serve"]` に置き換えてください。*
 
-  4. Codex CLI を再起動します。
+*注: Codex CLI、デスクトップ アプリ、IDE 拡張機能はこの設定を共有するため、一度設定すればすべてで使えます。Codex は既定でサーバーの起動を 10 秒しか待たず、初回の `uvx` 起動では依存関係をダウンロードするため、`startup_timeout_sec` は残してください。*
+
+  4. Codex CLI またはデスクトップ アプリを再起動します。
 </details>
 
 <details>
