@@ -80,6 +80,37 @@ def test_notice_follows_the_language_setting(monkeypatch):
     assert translated is not None and translated[0] < 1920
 
 
+def test_a_hint_without_the_shortcut_falls_back_alone(monkeypatch):
+    # A translation that drops the placeholder keeps its title and mouse hint.
+    language_text = {"title": "AI 正在控制这台电脑", "hint": "或按快捷键接管"}
+    monkeypatch.setattr(
+        "windows_mcp.language.gui_text", lambda tag: language_text if tag == "zh-CN" else {}
+    )
+    monkeypatch.setattr("windows_mcp.language.gui_tag", lambda: "zh-CN")
+
+    text = control_overlay_art._notice_text()
+
+    assert text["title"] == "AI 正在控制这台电脑"
+    assert text["hint"] == "or press Ctrl + Alt + Shift + Backspace to take over"
+
+
+def test_english_text_keeps_the_narrow_font(monkeypatch):
+    # An untranslated notice on a CJK display language still uses the Latin font,
+    # whose narrower glyphs are what keep it on a narrow screen.
+    monkeypatch.setattr("windows_mcp.language.gui_text", lambda tag: {})
+    monkeypatch.setattr("windows_mcp.language.gui_tag", lambda: "ja-JP")
+    loaded = []
+    real = control_overlay_art._load_font
+    monkeypatch.setattr(
+        control_overlay_art,
+        "_load_font",
+        lambda name, size: (loaded.append(name), real(name, size))[1],
+    )
+
+    assert control_overlay_art._notice_bitmap(300) is not None
+    assert set(loaded) == {"seguisb.ttf", "segoeui.ttf"}
+
+
 def test_notice_outer_glow_fades_without_changing_the_panel():
     width, height = 400, 100
     pad = control_overlay_art._NOTICE_GLOW_PAD
