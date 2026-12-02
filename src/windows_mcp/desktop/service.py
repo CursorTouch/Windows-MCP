@@ -1116,9 +1116,10 @@ class Desktop:
         waits for focus to settle); without it the element focused now is read.
 
         Returns the note and whether the text landed. It counts as not landed only when
-        the field was read and the typed text is nowhere in it, ignoring case: fields
-        that autocomplete, change case or keep text a clear could not remove still hold
-        the typed text, and those stay warnings.
+        the field was read and the typed letters and digits are nowhere in it, ignoring
+        case: fields that autocomplete, change case, keep text a clear could not remove,
+        or format what is typed (a phone mask, thousands separators, a date picker's
+        dashes) still hold the typed text, and those stay warnings.
         """
         now = self._focused_control()
         if control is None:
@@ -1150,11 +1151,24 @@ class Desktop:
         shown = value if len(value) <= limit else value[:limit] + "…"
         if has_control_chars:
             return f"Field reads back '{shown}'.", True
-        if text.casefold() not in value.casefold():
+        wanted = self._letters_and_digits(text)
+        # Text with no letter or digit (only symbols) has nothing left to compare, so
+        # it is compared as typed, ignoring case.
+        landed = (
+            wanted in self._letters_and_digits(value)
+            if wanted
+            else text.casefold() in value.casefold()
+        )
+        if not landed:
             return f"The typed text did not arrive: the field reads back '{shown}'.", False
         if clear and value != text:
             return f"Warning: the field reads back '{shown}', not the typed text.", True
         return f"Field reads back '{shown}'.", True
+
+    @staticmethod
+    def _letters_and_digits(text: str) -> str:
+        """Lower-cased letters and digits of *text*, dropping spaces and punctuation."""
+        return "".join(char for char in text.casefold() if char.isalnum())
 
     def _paste_text(self, text: str):
         """Stash text on the clipboard, Ctrl+V, restore prior clipboard.
@@ -1546,9 +1560,7 @@ class Desktop:
                 sleep(self._UIA_RETRY_SLEEP_MS / 1000.0)
                 continue
         if last_error is not None:
-            logger.error(
-                f"Error in get_active_window after {attempt + 1} attempt(s): {last_error}"
-            )
+            logger.error(f"Error in get_active_window after {attempt + 1} attempt(s): {last_error}")
         return None
 
     def get_foreground_window(self) -> uia.Control | None:
