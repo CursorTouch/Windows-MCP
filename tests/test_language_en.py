@@ -49,6 +49,46 @@ def _param_descriptions(func: Callable) -> dict[str, str]:
     return found
 
 
+def test_en_json_matches_the_on_screen_prompts() -> None:
+    # The prompts are also written in the code, so a change to one side alone
+    # would leave the copy translations come from describing the old text.
+    from windows_mcp.desktop import control_consent, control_overlay_art
+
+    prompts = _load_en()["gui"]
+    notice = control_overlay_art._NOTICE_DEFAULTS
+
+    assert prompts["title"] == notice["title"]
+    assert prompts["mouse_hint"] == notice["mouse_hint"]
+    # The notice holds the shortcut in a placeholder the code fills in.
+    assert prompts["hint"].replace("{shortcut}", notice["shortcut"]) == notice["hint"].replace(
+        "{shortcut}", notice["shortcut"]
+    )
+    for key, value in control_consent._TEXT.items():
+        assert prompts[key] == value, key
+
+
+def test_the_run_server_sets_the_prompt_language(monkeypatch) -> None:
+    # The prompts read the tag set here, so dropping this call would leave them
+    # in English on a translated desktop without failing any other test.
+    import windows_mcp.language as text_language
+
+    class FakeServer:
+        def run(self, **kwargs: object) -> None:
+            pass
+
+    monkeypatch.setattr(wm, "_build_mcp", FakeServer)
+    monkeypatch.setattr(wm.asyncio, "run", lambda coroutine: coroutine.close())
+    monkeypatch.setattr(text_language, "apply", typing_async_noop)
+
+    wm._run_server(transport="stdio", host="", port=0, language="zh-TW")
+
+    assert text_language.gui_tag() == "zh-TW"
+
+
+async def typing_async_noop(*args: object, **kwargs: object) -> None:
+    return None
+
+
 def test_en_json_matches_the_registered_tools() -> None:
     mcp = FakeMCP()
     register_all(mcp, get_desktop=lambda: None, get_analytics=lambda: None)

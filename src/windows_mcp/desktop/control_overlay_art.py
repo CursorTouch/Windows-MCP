@@ -163,18 +163,25 @@ def _notice_text() -> dict[str, str]:
     text["shortcut"] = _NOTICE_DEFAULTS["shortcut"]
     text["hint"] = text["hint"].replace("{shortcut}", text["shortcut"])
     # A translated hint must still mark where the key label sits, or the sentence
-    # cannot be split around it.
+    # cannot be split around it; only that sentence falls back, not the whole notice.
     if text["shortcut"] not in text["hint"]:
-        text = {**_NOTICE_DEFAULTS}
-        text["hint"] = _NOTICE_DEFAULTS["hint"].replace("{shortcut}", _NOTICE_DEFAULTS["shortcut"])
+        text["hint"] = _NOTICE_DEFAULTS["hint"].replace("{shortcut}", text["shortcut"])
     return text
 
 
-def _notice_fonts(size: int) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
-    """Title and hint fonts that have the letters the chosen language needs."""
-    title_name, hint_name = _NOTICE_FONTS.get(
-        text_language.gui_tag().split("-")[0].lower(), ("seguisb.ttf", "segoeui.ttf")
-    )
+def _notice_fonts(
+    size: int, text: dict[str, str], tag: str
+) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
+    """Title and hint fonts that have the letters the notice is drawn with.
+
+    English keeps Segoe UI even when the display language is not English: a
+    wider CJK face could stop the notice from fitting a narrow screen.
+    """
+    title_name, hint_name = "seguisb.ttf", "segoeui.ttf"
+    if any(ord(character) > 0x7F for words in text.values() for character in words):
+        title_name, hint_name = _NOTICE_FONTS.get(
+            tag.split("-")[0].lower(), (title_name, hint_name)
+        )
     return _load_font(title_name, size + 8), _load_font(hint_name, size)
 
 
@@ -191,6 +198,7 @@ def _load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
 def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
     """Render both takeover methods below the ownership title."""
     text = _notice_text()
+    tag = text_language.gui_tag()
     title_text, mouse_text = text["title"], text["mouse_hint"]
     hint_text, shortcut = text["hint"], text["shortcut"]
     available_width = screen_width - 32
@@ -199,7 +207,7 @@ def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
     horizontal_padding = 32 if screen_width >= 640 else 20
     # Prefer presentation-sized text, then shrink only when a monitor is narrow.
     for hint_size in range(24, 7, -1):
-        title_font, hint_font = _notice_fonts(hint_size)
+        title_font, hint_font = _notice_fonts(hint_size, text, tag)
         measure = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
         title_box = measure.textbbox((0, 0), title_text, font=title_font)
         hint_box = measure.textbbox((0, 0), hint_text, font=hint_font)

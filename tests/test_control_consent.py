@@ -212,6 +212,26 @@ def test_every_translated_dialog_label_fits_its_buttons():
         assert text["consent_allow"] != language._read("en")["variants"][0]["gui"]["consent_allow"]
 
 
+def test_consent_text_follows_the_language_setting(monkeypatch):
+    from windows_mcp import language as text_language
+
+    monkeypatch.setattr(text_language, "_gui_tag", "zh-CN")
+    simplified = control_consent._text(text_language.gui_tag())
+    monkeypatch.setattr(text_language, "_gui_tag", "zh-TW")
+    traditional = control_consent._text(text_language.gui_tag())
+
+    assert simplified["consent_title"] == "AI 即将接管这台电脑"
+    assert traditional["consent_title"] == "AI 即將接管這台電腦"
+    assert control_consent._FAMILIES.get("zh-TW") == "Microsoft JhengHei"
+
+
+def test_countdown_survives_a_mistyped_placeholder():
+    # A translation that renames the placeholder must not stop the prompt: the
+    # dialog would exit with an error, which reads as a refused request.
+    assert control_consent._countdown("{sec} 秒后开始", 5) == "Starting in 5 s"
+    assert control_consent._countdown("{seconds} 秒后开始", 5) == "5 秒后开始"
+
+
 def test_consent_shows_amber_edges_without_notice_or_cursor(monkeypatch):
     built, shown = [], []
 

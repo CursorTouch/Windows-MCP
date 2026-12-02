@@ -109,11 +109,15 @@ def check(code: str, en: dict) -> list[str]:
             unknown = sorted(set(entry.get("params", {})) - set(english.get("params", {})))
             if unknown:
                 problems.append(f"{name} {tool}: unknown params {unknown}")
-        # On-screen text: a key a language leaves out is shown in English.
+        # On-screen text: a variant that translates it translates all of it, so a
+        # prompt the reader would otherwise get in English is an omission.
         gui = variant.get("gui", {})
         unknown = sorted(set(gui) - set(en.get("gui", {})))
         if unknown:
             problems.append(f"{name}: unknown gui text {unknown}")
+        missing = sorted(set(en.get("gui", {})) - set(gui))
+        if gui and missing:
+            problems.append(f"{name}: gui text missing {missing}")
         for key, english in en.get("gui", {}).items():
             if key not in gui:
                 continue
@@ -123,6 +127,12 @@ def check(code: str, en: dict) -> list[str]:
             for placeholder in re.findall(r"\{\w+\}", english):
                 if placeholder not in gui[key]:
                     problems.append(f"{name} gui.{key}: missing {placeholder}")
+            # Format fills only the names in English, so a new one raises at runtime.
+            added = sorted(
+                set(re.findall(r"\{\w+\}", gui[key])) - set(re.findall(r"\{\w+\}", english))
+            )
+            if added:
+                problems.append(f"{name} gui.{key}: unknown placeholders {added}")
     if len(seen) != len(set(seen)):
         problems.append("a tag is listed in more than one variant")
     return problems
