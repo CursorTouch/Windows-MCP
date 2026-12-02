@@ -25,9 +25,10 @@ class ServerConfig:
     # rejected with "Session not found") and for horizontal scaling
     # behind a load balancer.
     stateless_http: bool = False
-    # Language of the tool descriptions and server instructions: "auto" follows the
-    # Windows display language; a tag such as "en" or "zh-CN" picks one.
-    language: str = "auto"
+    # Language of the tool descriptions, server instructions and on-screen prompts.
+    # English until the translations have been reviewed by native speakers; "auto"
+    # follows the Windows display language, or a tag such as "zh-CN" picks one.
+    language: str = "en"
 
 
 @dataclass

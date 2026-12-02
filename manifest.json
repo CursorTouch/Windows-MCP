@@ -81,7 +81,7 @@
     "language": {
       "type": "string",
       "title": "Tool Description Language",
-      "description": "Language of the tool descriptions and server instructions the model reads, as a Windows language tag such as 'en' or 'zh-CN'. Leave empty to follow the Windows display language (or [server] language in ~/.windows-mcp/config.toml). Missing translations fall back to English.",
+      "description": "Language of the tool descriptions, server instructions and on-screen prompts, as a language tag such as 'zh-CN'. Leave empty for English (the default), or enter 'auto' to follow the Windows display language (or set [server] language in ~/.windows-mcp/config.toml). Missing translations fall back to English.",
       "required": false,
       "default": ""
     }

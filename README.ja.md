@@ -626,14 +626,14 @@ openssl req -x509 -newkey rsa:4096 \
 
 ### ツールの説明の言語
 
-サーバーの指示とツールの説明は、Windows の表示言語に対応する翻訳が Windows-MCP に含まれている場合はその言語に従い、含まれていない場合は英語のままになります。ウィンドウのタイトル、ボタン、その他の画面上のテキストは、常に Windows から Windows 自身の言語で提供されます。
+サーバーの指示、ツールの説明、および 2 つの画面上のプロンプト (「AI がこのコンピューターを操作しています」という通知と、制御開始の確認ダイアログ) は、既定では英語です。`language` を `auto` に設定すると、Windows-MCP に翻訳が含まれている場合は Windows の表示言語に従い、`zh-CN` などのタグを指定することもできます。翻訳がない部分は英語のままになります。ウィンドウのタイトル、ボタン、その他の画面上のテキストは、常に Windows から Windows 自身の言語で提供されます。
 
 ```toml
 [server]
-language = "auto"   # default: the Windows display language; or a tag such as "en" or "zh-CN"
+language = "auto"   # default is "en"; "auto" follows the Windows display language, or use a tag such as "zh-CN"
 ```
 
-この設定は、`WINDOWS_MCP_LANGUAGE` 環境変数、`--language` フラグ、Claude Desktop 拡張機能の "Tool Description Language" 設定でも指定できます。フラグは環境変数より優先され、環境変数は `config.toml` より優先されます。空の環境変数は未設定として扱われます。英語以外のシステムで英語のままにするには、`language = "en"` を使用します。
+この設定は、`WINDOWS_MCP_LANGUAGE` 環境変数、`--language` フラグ、Claude Desktop 拡張機能の "Tool Description Language" 設定でも指定できます。フラグは環境変数より優先され、環境変数は `config.toml` より優先されます。空の環境変数は未設定として扱われます。翻訳がネイティブ スピーカーによってレビューされるまで、既定は英語のままです (現時点でレビュー済みなのは中国語のみです)。
 
 翻訳は `src/windows_mcp/language/` にあり、言語ごとに 1 つの JSON ファイルで、ファイル名はタグの言語部分です (`en.json`、`zh.json`)。各ファイルには `variants` が列挙されています。バリアントは、対象とする Windows のタグを指定し、`instructions` と `tools` (ツールの `description` と、パラメーターの説明を表す `params`) を保持します。`"*"` は、どのバリアントにも列挙されていないその言語のすべてのタグを対象とするため、`en.json` は en-US、en-GB などをカバーします:
 
@@ -817,7 +817,7 @@ WINDOWS_MCP_EXCLUDE_PROCESSES=Code.exe,Cursor.exe
 
 | 変数 | 既定値 | 説明 |
 |---|---|---|
-| `WINDOWS_MCP_LANGUAGE` | `auto` | ツールの説明とサーバーの指示の言語です。`auto` は Windows の表示言語に従います。または、`en` や `zh-CN` などのタグを指定します。翻訳がない場合は英語にフォールバックします。`config.toml` の `[server] language` より優先され、`--language` はこの変数より優先されます。空の値は未設定として扱われます。再起動が必要です。 |
+| `WINDOWS_MCP_LANGUAGE` | `en` | ツールの説明、サーバーの指示、画面上のプロンプトの言語です。`en` は英語のままにし、`auto` は Windows の表示言語に従います。または、`zh-CN` などのタグを指定します。翻訳がない場合は英語にフォールバックします。`config.toml` の `[server] language` より優先され、`--language` はこの変数より優先されます。空の値は未設定として扱われます。再起動が必要です。 |
 
 ### WatchDog
 
