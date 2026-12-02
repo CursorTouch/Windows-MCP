@@ -400,6 +400,64 @@ def test_a_field_that_changes_the_text_around_it_does_not_fail(
     assert keys[-1] == "{Enter}"
 
 
+def _separated(after: dict[int, str], replace: dict[int, str] | None = None):
+    """A field that formats what is typed: inserts a separator after the n-th key."""
+    count = [0]
+
+    def on_type(key: str) -> str:
+        count[0] += 1
+        key = (replace or {}).get(count[0], key)
+        return key + after.get(count[0], "")
+
+    return on_type
+
+
+@pytest.mark.parametrize(
+    ("text", "on_type", "read_back"),
+    [
+        ("1234567890", _separated({3: ") ", 6: "-"}), "123) 456-7890"),  # a phone mask
+        ("1234567", _separated({1: ",", 4: ","}), "1,234,567"),  # thousands separators
+        ("20261203", _separated({4: "-", 6: "-"}), "2026-12-03"),  # a date picker
+    ],
+)
+def test_a_field_that_formats_the_text_does_not_fail(
+    desktop: Desktop,
+    focus: Callable[..., list[str]],
+    text: str,
+    on_type: Callable[[str], str],
+    read_back: str,
+) -> None:
+    keys = focus(FakeField("", on_type=on_type))
+
+    note = desktop.type(loc=(100, 100), text=text, clear=True, press_enter=True)
+
+    assert f"reads back '{read_back}'" in note
+    assert keys[-1] == "{Enter}"
+
+
+def test_a_wrong_digit_in_a_formatted_field_still_fails(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    # Separators are ignored, the digits are not: 1,234,568 is not 1234567.
+    keys = focus(FakeField("", on_type=_separated({1: ",", 4: ","}, replace={7: "8"})))
+
+    with pytest.raises(RuntimeError, match="did not arrive: the field reads back '1,234,568'"):
+        desktop.type(loc=(100, 100), text="1234567", press_enter=True)
+
+    assert "{Enter}" not in keys
+
+
+def test_text_made_only_of_symbols_is_compared_as_typed(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    focus(FakeField(""))
+    assert "reads back '---'" in desktop.type(loc=(100, 100), text="---")
+
+    focus(FakeField("", on_type=lambda key: ""))  # nothing arrives
+    with pytest.raises(RuntimeError, match="did not arrive"):
+        desktop.type(loc=(100, 100), text="---")
+
+
 class FakeMCP:
     def __init__(self) -> None:
         self.tools: dict[str, Callable] = {}
