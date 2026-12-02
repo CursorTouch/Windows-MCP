@@ -769,11 +769,11 @@ def main():
 )
 @click.option(
     "--language",
-    default="auto",
+    default="en",
     show_default=True,
     envvar="WINDOWS_MCP_LANGUAGE",
     callback=_language_option,
-    help='Language of the tool descriptions and server instructions: "auto" follows the Windows display language, or a tag such as "en" or "zh-CN". Missing translations fall back to English. Restart required.',
+    help='Language of the tool descriptions, server instructions and on-screen prompts: "en" keeps English, "auto" follows the Windows display language, or a tag such as "zh-CN". Missing translations fall back to English. Restart required.',
 )
 def serve(
     ctx,
@@ -830,7 +830,7 @@ def serve(
     )
 
     language_tag = text_language.resolve(
-        _choose_value(ctx, "language", language, cfg.server.language, "auto")
+        _choose_value(ctx, "language", language, cfg.server.language, "en")
     )
     transport = _choose_value(ctx, "transport", transport, cfg.server.transport, "stdio")
     host = _choose_value(ctx, "host", host, cfg.server.host, "localhost")

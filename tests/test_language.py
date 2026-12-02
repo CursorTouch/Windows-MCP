@@ -257,7 +257,8 @@ def test_auto_reads_the_display_language(monkeypatch) -> None:
 
 
 def test_config_language(tmp_path: Path) -> None:
-    assert ServerConfig().language == "auto"
+    # English until native speakers have reviewed the translations; "auto" opts in.
+    assert ServerConfig().language == "en"
     path = tmp_path / "config.toml"
     path.write_text('[server]\nlanguage = "zh-CN"\n', encoding="utf-8")
     assert load_config(path).server.language == "zh-CN"
@@ -267,6 +268,8 @@ def test_config_language(tmp_path: Path) -> None:
     assert load_config(out).server.language == "zh-TW"
     write_config(WindowsMCPConfig(), out)
     assert "language" not in out.read_text(encoding="utf-8")
+    write_config(WindowsMCPConfig(server=ServerConfig(language="auto")), out)
+    assert load_config(out).server.language == "auto"
 
 
 @pytest.mark.parametrize("value", ['"chinese please"', '"z"', "1", '""'])
@@ -303,7 +306,12 @@ def serve(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("args", "env", "config", "expected"),
     [
-        ([], {}, False, "ja-JP"),  # default "auto": the display language
+        ([], {}, False, "en"),  # default: English, whatever the display language
+        # The extension passes its empty default; with no config.toml that is English too.
+        ([], {"WINDOWS_MCP_LANGUAGE": ""}, False, "en"),
+        # "auto" opts in to the Windows display language.
+        ([], {"WINDOWS_MCP_LANGUAGE": "auto"}, False, "ja-JP"),
+        (["--language", "auto"], {}, False, "ja-JP"),
         ([], {}, True, "zh-CN"),  # config file
         ([], {"WINDOWS_MCP_LANGUAGE": "zh-TW"}, True, "zh-TW"),  # env over config
         # The extension passes its empty default; that must not hide config.toml.

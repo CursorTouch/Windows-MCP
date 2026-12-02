@@ -628,19 +628,22 @@ openssl req -x509 -newkey rsa:4096 \
 
 ### Langue des descriptions d'outils
 
-Les instructions du serveur et les descriptions d'outils suivent la langue d'affichage de Windows
-lorsqu'une traduction est fournie pour celle-ci avec Windows-MCP, et restent en anglais sinon. Les titres
-de fenêtres, les boutons et les autres textes à l'écran proviennent toujours de Windows, dans sa propre langue.
+Les instructions du serveur, les descriptions d'outils et les deux invites à l'écran (la notification
+« L'IA contrôle cet ordinateur » et la boîte de dialogue de confirmation de la prise de contrôle) sont en
+anglais par défaut. Définissez `language` sur `auto` pour suivre la langue d'affichage de Windows lorsqu'une
+traduction est fournie pour celle-ci avec Windows-MCP, ou sur une balise comme `zh-CN` ; ce qui n'est pas
+traduit reste en anglais. Les titres de fenêtres, les boutons et les autres textes à l'écran proviennent
+toujours de Windows, dans sa propre langue.
 
 ```toml
 [server]
-language = "auto"   # default: the Windows display language; or a tag such as "en" or "zh-CN"
+language = "auto"   # default is "en"; "auto" follows the Windows display language, or use a tag such as "zh-CN"
 ```
 
 Ce paramètre est également disponible via la variable d'environnement `WINDOWS_MCP_LANGUAGE`, l'option `--language`
 et le paramètre « Tool Description Language » de l'extension Claude Desktop. L'option l'emporte
 sur la variable, et la variable sur `config.toml` ; une variable vide est considérée comme non définie.
-Utilisez `language = "en"` pour conserver l'anglais sur un système qui n'est pas en anglais.
+L'anglais reste la valeur par défaut tant que les traductions n'ont pas été relues par des locuteurs natifs (seul le chinois l'a été pour l'instant).
 
 Les traductions se trouvent dans `src/windows_mcp/language/`, avec un fichier JSON par langue, nommé d'après
 la partie langue de la balise (`en.json`, `zh.json`). Chaque fichier liste des `variants` ; une
@@ -891,7 +894,7 @@ filtre les lectures transitoires, mais ne peut pas distinguer un échec persista
 
 | Variable | Par défaut | Description |
 |---|---|---|
-| `WINDOWS_MCP_LANGUAGE` | `auto` | Langue des descriptions d'outils et des instructions du serveur : `auto` suit la langue d'affichage de Windows, sinon une balise comme `en` ou `zh-CN`. Les traductions manquantes se rabattent sur l'anglais. Remplace `[server] language` dans `config.toml` ; `--language` la remplace, et une valeur vide est considérée comme non définie. Redémarrage nécessaire. |
+| `WINDOWS_MCP_LANGUAGE` | `en` | Langue des descriptions d'outils, des instructions du serveur et des invites à l'écran : `en` conserve l'anglais, `auto` suit la langue d'affichage de Windows, sinon une balise comme `zh-CN`. Les traductions manquantes se rabattent sur l'anglais. Remplace `[server] language` dans `config.toml` ; `--language` la remplace, et une valeur vide est considérée comme non définie. Redémarrage nécessaire. |
 
 ### WatchDog
 

@@ -628,19 +628,21 @@ openssl req -x509 -newkey rsa:4096 \
 
 ### 도구 설명 언어
 
-서버 지침과 도구 설명은 Windows-MCP에 해당 언어의 번역이 포함되어 있으면 Windows 표시 언어를
-따르고, 그렇지 않으면 영어로 유지됩니다. 창 제목, 단추 및 기타 화면 텍스트는 항상 Windows에서
+서버 지침, 도구 설명, 그리고 두 가지 화면 프롬프트("AI가 이 컴퓨터를 제어하고 있습니다" 알림과
+제어 시작 확인 대화 상자)는 기본적으로 영어입니다. `language`를 `auto`로 설정하면 Windows-MCP에
+번역이 포함된 경우 Windows 표시 언어를 따르며, `zh-CN` 같은 태그를 지정할 수도 있습니다.
+번역되지 않은 부분은 영어로 유지됩니다. 창 제목, 단추 및 기타 화면 텍스트는 항상 Windows에서
 해당 언어로 제공됩니다.
 
 ```toml
 [server]
-language = "auto"   # default: the Windows display language; or a tag such as "en" or "zh-CN"
+language = "auto"   # default is "en"; "auto" follows the Windows display language, or use a tag such as "zh-CN"
 ```
 
 `WINDOWS_MCP_LANGUAGE` 환경 변수, `--language` 플래그, Claude Desktop 확장의
 "Tool Description Language" 설정으로도 지정할 수 있습니다. 플래그가 환경 변수보다, 환경 변수가
 `config.toml`보다 우선하며, 빈 환경 변수는 설정되지 않은 것으로 간주합니다.
-영어가 아닌 시스템에서 영어를 유지하려면 `language = "en"`을 사용합니다.
+번역을 원어민이 검토하기 전까지는 영어가 기본값입니다(현재 검토된 언어는 중국어뿐입니다).
 
 번역은 `src/windows_mcp/language/`에 있으며, 언어마다 태그의 언어 부분으로 이름을 붙인 JSON 파일이
 하나씩 있습니다(`en.json`, `zh.json`). 각 파일에는 `variants`가 나열됩니다. 각 variant는 자신이 담당하는
@@ -879,7 +881,7 @@ WINDOWS_MCP_EXCLUDE_PROCESSES=Code.exe,Cursor.exe
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `WINDOWS_MCP_LANGUAGE` | `auto` | 도구 설명과 서버 지침의 언어입니다. `auto`는 Windows 표시 언어를 따르며, `en`이나 `zh-CN` 같은 태그를 지정할 수도 있습니다. 번역이 없으면 영어로 대체됩니다. `config.toml`의 `[server] language`보다 우선하고 `--language`가 이 값보다 우선하며, 빈 값은 설정되지 않은 것으로 간주합니다. 다시 시작해야 적용됩니다. |
+| `WINDOWS_MCP_LANGUAGE` | `en` | 도구 설명, 서버 지침, 화면 프롬프트의 언어입니다. `en`은 영어를 유지하고, `auto`는 Windows 표시 언어를 따르며, `zh-CN` 같은 태그를 지정할 수도 있습니다. 번역이 없으면 영어로 대체됩니다. `config.toml`의 `[server] language`보다 우선하고 `--language`가 이 값보다 우선하며, 빈 값은 설정되지 않은 것으로 간주합니다. 다시 시작해야 적용됩니다. |
 
 ### WatchDog
 

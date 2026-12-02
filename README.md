@@ -625,20 +625,20 @@ openssl req -x509 -newkey rsa:4096 \
 ### Tool description language
 
 The server instructions, tool descriptions and the two on-screen prompts (the
-"AI is controlling this computer" notice and the takeover dialog) follow the Windows
-display language when a translation for it ships with Windows-MCP, and stay in English
-otherwise. Window titles, buttons and other screen text always come from Windows in its
-own language.
+"AI is controlling this computer" notice and the takeover dialog) are in English by default.
+Set `language` to `auto` to follow the Windows display language when a translation for it
+ships with Windows-MCP, or to a tag such as `zh-CN`; anything not translated stays in English.
+Window titles, buttons and other screen text always come from Windows in its own language.
 
 ```toml
 [server]
-language = "auto"   # default: the Windows display language; or a tag such as "en" or "zh-CN"
+language = "auto"   # default is "en"; "auto" follows the Windows display language, or use a tag such as "zh-CN"
 ```
 
 Also available as the `WINDOWS_MCP_LANGUAGE` environment variable, the `--language` flag,
 and the "Tool Description Language" setting of the Claude Desktop extension. The flag wins
 over the variable, and the variable over `config.toml`; an empty variable counts as unset.
-Use `language = "en"` to keep English on a non-English system.
+English stays the default until the translations have been reviewed by native speakers (only Chinese has been so far).
 
 Translations live in `src/windows_mcp/language/`, one JSON file per language named by
 the language part of the tag (`en.json`, `zh.json`). Each file lists `variants`; a
@@ -887,7 +887,7 @@ sampling filters transient readings but cannot distinguish persistent query fail
 
 | Variable | Default | Description |
 |---|---|---|
-| `WINDOWS_MCP_LANGUAGE` | `auto` | Language of the tool descriptions, server instructions and on-screen prompts: `auto` follows the Windows display language, or a tag such as `en` or `zh-CN`. Missing translations fall back to English. Overrides `[server] language` in `config.toml`; `--language` overrides it, and an empty value counts as unset. Restart required. |
+| `WINDOWS_MCP_LANGUAGE` | `en` | Language of the tool descriptions, server instructions and on-screen prompts: `en` keeps English, `auto` follows the Windows display language, or use a tag such as `zh-CN`. Missing translations fall back to English. Overrides `[server] language` in `config.toml`; `--language` overrides it, and an empty value counts as unset. Restart required. |
 
 ### WatchDog
 

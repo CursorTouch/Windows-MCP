@@ -628,14 +628,14 @@ openssl req -x509 -newkey rsa:4096 \
 
 ### 工具描述語言
 
-若 Windows-MCP 隨附了 Windows 顯示語言的翻譯，伺服器指示和工具描述就會採用該語言，否則維持英文。視窗標題、按鈕和其他螢幕文字一律來自 Windows，並使用 Windows 本身的語言。
+伺服器指示、工具描述和兩個螢幕提示（「AI 正在控制這台電腦」通知和接管對話方塊）預設為英文。將 `language` 設為 `auto`，即可在 Windows-MCP 隨附對應翻譯時依循 Windows 顯示語言，也可設為 `zh-CN` 之類的語言標記；未翻譯的內容維持英文。視窗標題、按鈕和其他螢幕文字一律來自 Windows，並使用 Windows 本身的語言。
 
 ```toml
 [server]
-language = "auto"   # default: the Windows display language; or a tag such as "en" or "zh-CN"
+language = "auto"   # default is "en"; "auto" follows the Windows display language, or use a tag such as "zh-CN"
 ```
 
-也可以透過 `WINDOWS_MCP_LANGUAGE` 環境變數、`--language` 旗標，以及 Claude Desktop 擴充功能的「Tool Description Language」設定來指定。旗標優先於環境變數，環境變數優先於 `config.toml`；空白的環境變數視同未設定。若要在非英文系統上維持英文，請使用 `language = "en"`。
+也可以透過 `WINDOWS_MCP_LANGUAGE` 環境變數、`--language` 旗標，以及 Claude Desktop 擴充功能的「Tool Description Language」設定來指定。旗標優先於環境變數，環境變數優先於 `config.toml`；空白的環境變數視同未設定。在翻譯經過母語人士審閱之前，預設仍為英文（目前只有中文經過審閱）。
 
 翻譯檔位於 `src/windows_mcp/language/`，每種語言一個 JSON 檔案，以語言標記中的語言部分命名（`en.json`、`zh.json`）。每個檔案會列出 `variants`；每個變體會指名它所服務的 Windows 語言標記，並包含 `instructions` 和 `tools`（工具的 `description`，以及用於參數描述的 `params`）。`"*"` 會服務該語言中所有未被任何變體列出的標記，因此 `en.json` 涵蓋 en-US、en-GB 及其他標記：
 
@@ -816,7 +816,7 @@ WINDOWS_MCP_EXCLUDE_PROCESSES=Code.exe,Cursor.exe
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
-| `WINDOWS_MCP_LANGUAGE` | `auto` | 工具描述和伺服器指示的語言：`auto` 會依循 Windows 顯示語言，也可指定 `en` 或 `zh-CN` 之類的語言標記。缺少的翻譯會改用英文。會覆寫 `config.toml` 中的 `[server] language`；`--language` 則會覆寫此變數，空白值視同未設定。須重新啟動。 |
+| `WINDOWS_MCP_LANGUAGE` | `en` | 工具描述、伺服器指示和螢幕提示的語言：`en` 維持英文，`auto` 會依循 Windows 顯示語言，也可指定 `zh-CN` 之類的語言標記。缺少的翻譯會改用英文。會覆寫 `config.toml` 中的 `[server] language`；`--language` 則會覆寫此變數，空白值視同未設定。須重新啟動。 |
 
 ### WatchDog
 
