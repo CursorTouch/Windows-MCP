@@ -210,6 +210,22 @@ def test_on_screen_prompts_are_english_until_translated() -> None:
     assert "{shortcut}" in prompts["hint"] and prompts["hint"] != english["hint"]
 
 
+@pytest.mark.parametrize(
+    "tag",
+    ["zh-CN", "zh-TW", "ja-JP", "ko-KR", "es-MX", "pt-BR", "pt-PT", "de-DE", "fr-CA", "ru-RU"],
+)
+def test_each_shipped_language_translates_every_on_screen_prompt(tag: str) -> None:
+    english = language._read("en")["variants"][0]["gui"]
+    prompts = language.gui_text(tag)
+
+    assert set(prompts) == set(english)
+    for key, text in prompts.items():
+        assert text != english[key], key
+        # The code fills a placeholder in, so a translation keeps each one.
+        for placeholder in re.findall(r"\{\w+\}", english[key]):
+            assert placeholder in text, (key, placeholder)
+
+
 def test_on_screen_prompts_follow_the_language_setting(monkeypatch) -> None:
     monkeypatch.setattr(language, "display_language", lambda: "zh-CN")
     monkeypatch.setattr(language, "_gui_tag", "")

@@ -5,6 +5,16 @@
       "tags": [
         "*"
       ],
+      "gui": {
+        "title": "Die KI steuert diesen Computer",
+        "mouse_hint": "Bewegen Sie die Maus ein deutliches Stück",
+        "hint": "oder drücken Sie {shortcut}, um zu übernehmen",
+        "consent_title": "Die KI ist dabei, die Steuerung dieses Computers zu übernehmen",
+        "consent_note": "Wenn Sie den Computer weiter verwenden, ohne zu antworten, behalten Sie die Kontrolle.",
+        "consent_countdown": "Start in {seconds} s",
+        "consent_allow": "Jetzt zulassen",
+        "consent_deny": "Ablehnen"
+      },
       "instructions": "Verwenden Sie Windows-MCP, um den Windows-Desktop des Benutzers zu sehen und zu bedienen: native Apps, Fenster,\nDialogfelder und Browserseiten, über Screenshots, die UI Automation-Struktur und echte Maus-\nund Tastatureingaben. Bevorzugen Sie ein Shell-, Datei- oder API-Tool, wenn es die Aufgabe ohne die GUI erledigen kann.\n\nArbeitsablauf:\n- Zuerst Screenshot für schnellen visuellen Kontext. Verwenden Sie Snapshot, wenn Sie Element-IDs,\n  scrollbare Bereiche oder DOM-Text des Browsers (use_dom=True) benötigen; es ist langsamer und seine Ausgabe ist größer.\n- Handeln Sie mit Click, Type, Scroll oder Move, per loc=[x, y] oder label=<element id> aus dem letzten\n  Snapshot; verwenden Sie Shortcut für Tastenkombinationen. Rechnen Sie Bildpixel mit dem Maßstab und dem Ursprung,\n  die in der Antwort der Aufnahme ausgegeben werden, in Bildschirmkoordinaten um.\n- Verwenden Sie WaitFor statt wiederholter Snapshots, wenn Sie auf Text, ein Fenster oder ein Element warten.\n- Übergeben Sie display=[i] oder region=[l, t, r, b], um weniger aufzunehmen und Tokens zu sparen.\n- Die KI-Steuerung gilt bis zur Freigabe: Rufen Sie ControlStatus mit release=true auf, wenn die Arbeit am Desktop\n  erledigt ist oder bevor Sie auf den Benutzer warten. Übernimmt der Benutzer die Steuerung wieder, halten Sie an und\n  prüfen Sie ControlStatus; kämpfen Sie nicht mit dem Benutzer um Maus oder Tastatur.\n\nPowerShell, FileSystem, Registry und Process wirken auf das echte System und lassen sich nicht rückgängig machen. Lassen Sie sich\ndestruktive Änderungen zuerst vom Benutzer bestätigen.",
       "tools": {
         "App": {

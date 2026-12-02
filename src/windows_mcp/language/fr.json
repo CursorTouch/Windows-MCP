@@ -5,6 +5,16 @@
       "tags": [
         "*"
       ],
+      "gui": {
+        "title": "L'IA contrôle cet ordinateur",
+        "mouse_hint": "Déplacez la souris sur une distance significative",
+        "hint": "ou appuyez sur {shortcut} pour reprendre le contrôle",
+        "consent_title": "L'IA est sur le point de prendre le contrôle de cet ordinateur",
+        "consent_note": "Si vous continuez à utiliser l'ordinateur sans répondre, vous gardez le contrôle.",
+        "consent_countdown": "Démarrage dans {seconds} s",
+        "consent_allow": "Autoriser maintenant",
+        "consent_deny": "Refuser"
+      },
       "instructions": "Utilisez Windows-MCP pour voir et piloter le bureau Windows de l'utilisateur : applications natives, fenêtres,\nboîtes de dialogue et pages du navigateur, au moyen de captures d'écran, de l'arborescence UI Automation et d'entrées réelles de souris\net de clavier. Préférez un outil de shell, de fichiers ou d'API lorsqu'il peut faire le travail sans l'interface graphique.\n\nFlux de travail :\n- Commencez par Screenshot pour un contexte visuel rapide. Utilisez Snapshot lorsque vous avez besoin d'id d'éléments,\n  de zones défilantes ou du texte DOM du navigateur (use_dom=True) ; il est plus lent et sa sortie est plus volumineuse.\n- Agissez avec Click, Type, Scroll ou Move, par loc=[x, y] ou label=<element id> issu du dernier\n  Snapshot ; utilisez Shortcut pour les combinaisons de touches. Convertissez les pixels de l'image en coordonnées d'écran avec l'échelle et l'origine\n  indiquées dans la réponse de la capture.\n- Utilisez WaitFor plutôt que des Snapshot répétés pour attendre un texte, une fenêtre ou un élément.\n- Passez display=[i] ou region=[l, t, r, b] pour capturer moins et économiser des tokens.\n- Le contrôle par l'IA dure jusqu'à ce qu'il soit libéré : appelez ControlStatus avec release=true lorsque le travail sur le bureau\n  est terminé ou avant d'attendre l'utilisateur. Si l'utilisateur reprend le contrôle, arrêtez-vous et\n  consultez ControlStatus ; ne disputez pas la souris ou le clavier à l'utilisateur.\n\nPowerShell, FileSystem, Registry et Process agissent sur le système réel, sans annulation possible. Confirmez\nd'abord avec l'utilisateur les modifications destructrices.",
       "tools": {
         "App": {
