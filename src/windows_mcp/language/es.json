@@ -5,6 +5,16 @@
       "tags": [
         "*"
       ],
+      "gui": {
+        "title": "La IA está controlando este equipo",
+        "mouse_hint": "Mueve el mouse una distancia considerable",
+        "hint": "o pulsa {shortcut} para retomar el control",
+        "consent_title": "La IA está a punto de tomar el control de este equipo",
+        "consent_note": "Si sigues usando el equipo sin responder, conservas el control.",
+        "consent_countdown": "Se iniciará en {seconds} s",
+        "consent_allow": "Permitir ahora",
+        "consent_deny": "Denegar"
+      },
       "instructions": "Usa Windows-MCP para ver y manejar el escritorio de Windows del usuario: aplicaciones nativas, ventanas,\ncuadros de diálogo y páginas del explorador, mediante capturas de pantalla, el árbol de UI Automation y entrada real de mouse\ny teclado. Prefiere una herramienta de shell, de archivos o de API cuando pueda hacer el trabajo sin la GUI.\n\nFlujo de trabajo:\n- Empieza con Screenshot para obtener contexto visual rápido. Usa Snapshot cuando necesites ids de elementos,\n  áreas desplazables o texto del DOM del explorador (use_dom=True); es más lento y su salida es más grande.\n- Actúa con Click, Type, Scroll o Move, mediante loc=[x, y] o label=<element id> del último\n  Snapshot; usa Shortcut para combinaciones de teclas. Convierte los píxeles de la imagen en coordenadas de pantalla con la escala y el origen\n  que se indican en la respuesta de la captura.\n- Usa WaitFor en lugar de Snapshots repetidos cuando esperes un texto, una ventana o un elemento.\n- Pasa display=[i] o region=[l, t, r, b] para capturar menos y ahorrar tokens.\n- El control de la IA dura hasta que se libera: llama a ControlStatus con release=true cuando termine el trabajo\n  en el escritorio o antes de esperar al usuario. Si el usuario recupera el control, detente y\n  consulta ControlStatus; no le disputes al usuario el mouse ni el teclado.\n\nPowerShell, FileSystem, Registry y Process actúan sobre el sistema real sin posibilidad de deshacer. Confirma\nprimero con el usuario los cambios destructivos.",
       "tools": {
         "App": {

@@ -6,6 +6,16 @@
         "pt-BR",
         "*"
       ],
+      "gui": {
+        "title": "A IA está controlando este computador",
+        "mouse_hint": "Mova o mouse por uma distância significativa",
+        "hint": "ou pressione {shortcut} para assumir o controle",
+        "consent_title": "A IA está prestes a assumir o controle deste computador",
+        "consent_note": "Se você continuar usando o computador sem responder, o controle continua com você.",
+        "consent_countdown": "Iniciando em {seconds} s",
+        "consent_allow": "Permitir agora",
+        "consent_deny": "Negar"
+      },
       "instructions": "Use o Windows-MCP para ver e operar a área de trabalho do Windows do usuário: aplicativos nativos, janelas,\ncaixas de diálogo e páginas do navegador, por meio de capturas de tela, da árvore de UI Automation e de entrada real de mouse\ne teclado. Prefira uma ferramenta de shell, de arquivos ou de API quando ela puder fazer o trabalho sem a GUI.\n\nFluxo de trabalho:\n- Comece com Screenshot para obter contexto visual rápido. Use Snapshot quando precisar de ids de elementos,\n  áreas roláveis ou texto do DOM do navegador (use_dom=True); ele é mais lento e sua saída é maior.\n- Aja com Click, Type, Scroll ou Move, por loc=[x, y] ou label=<element id> do último\n  Snapshot; use Shortcut para combinações de teclas. Converta os pixels da imagem em coordenadas de tela com a escala e a origem\n  informadas na resposta da captura.\n- Use WaitFor em vez de Snapshots repetidos ao aguardar um texto, uma janela ou um elemento.\n- Passe display=[i] ou region=[l, t, r, b] para capturar menos e economizar tokens.\n- O controle da IA dura até ser liberado: chame ControlStatus com release=true quando o trabalho na área de trabalho\n  terminar ou antes de aguardar o usuário. Se o usuário retomar o controle, pare e\n  consulte ControlStatus; não dispute o mouse ou o teclado com o usuário.\n\nPowerShell, FileSystem, Registry e Process agem no sistema real, sem possibilidade de desfazer. Confirme\nprimeiro com o usuário as alterações destrutivas.",
       "tools": {
         "App": {

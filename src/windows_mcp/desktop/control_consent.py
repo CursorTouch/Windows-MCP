@@ -74,6 +74,16 @@ def _text(tag: str) -> dict[str, str]:
     return text
 
 
+def _button_width(*labels: str) -> int:
+    """Width in character cells for buttons that must show every label in full.
+
+    Tk clips a label wider than the button, so the width follows the longest
+    translation ("Autoriser maintenant" is far wider than "Allow now"). Chinese,
+    Japanese and Korean characters take two cells. English keeps the old 12.
+    """
+    return max(12, *(sum(2 if ord(c) > 0x2E7F else 1 for c in label) + 2 for label in labels))
+
+
 def _show(seconds: int, tag: str) -> str:
     import ctypes
     import tkinter as tk
@@ -110,11 +120,13 @@ def _show(seconds: int, tag: str) -> str:
     buttons = tk.Frame(root)
     buttons.pack()
     # takefocus=0: answer by click only, so no key is still held when control begins.
-    for label, value in ((text["consent_allow"], "allow"), (text["consent_deny"], "deny")):
+    labels = (text["consent_allow"], text["consent_deny"])
+    width = _button_width(*labels)
+    for label, value in zip(labels, ("allow", "deny")):
         tk.Button(
             buttons,
             text=label,
-            width=12,
+            width=width,
             takefocus=0,
             font=(family, 10),
             command=lambda value=value: finish(value),

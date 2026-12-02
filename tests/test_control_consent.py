@@ -187,6 +187,31 @@ def test_ask_maps_exit_status_to_answer(monkeypatch, code, answer):
     assert control_consent.ask(10) == answer
 
 
+def test_buttons_stay_the_same_width_in_english():
+    assert control_consent._button_width("Allow now", "Deny") == 12
+
+
+@pytest.mark.parametrize(
+    ("label", "cells"),
+    [("Autoriser maintenant", 20), ("Разрешить сейчас", 16), ("今すぐ許可", 10)],
+)
+def test_buttons_are_wide_enough_for_the_longest_translation(label, cells):
+    # Tk clips a label wider than its button, so the width follows the label;
+    # Chinese, Japanese and Korean characters take two cells each.
+    assert control_consent._button_width(label, "Deny") >= cells
+
+
+def test_every_translated_dialog_label_fits_its_buttons():
+    from windows_mcp import language
+
+    for tag in ("zh-CN", "zh-TW", "ja-JP", "ko-KR", "es-ES", "pt-BR", "de-DE", "fr-FR", "ru-RU"):
+        text = control_consent._text(tag)
+        labels = (text["consent_allow"], text["consent_deny"])
+        widest = max(sum(2 if ord(c) > 0x2E7F else 1 for c in label) for label in labels)
+        assert control_consent._button_width(*labels) >= widest, tag
+        assert text["consent_allow"] != language._read("en")["variants"][0]["gui"]["consent_allow"]
+
+
 def test_consent_shows_amber_edges_without_notice_or_cursor(monkeypatch):
     built, shown = [], []
 

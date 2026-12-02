@@ -5,6 +5,16 @@
       "tags": [
         "*"
       ],
+      "gui": {
+        "title": "AI がこのコンピューターを操作しています",
+        "mouse_hint": "マウスを大きく動かす",
+        "hint": "または {shortcut} を押して操作を引き継ぎます",
+        "consent_title": "AI がこのコンピューターの制御を開始しようとしています",
+        "consent_note": "応答せずにコンピューターを使い続けた場合、制御はあなたのままです。",
+        "consent_countdown": "{seconds} 秒後に開始",
+        "consent_allow": "今すぐ許可",
+        "consent_deny": "拒否"
+      },
       "instructions": "Windows-MCP を使って、ユーザーの Windows デスクトップ (ネイティブ アプリ、ウィンドウ、\nダイアログ、ブラウザーのページ) を、スクリーンショット、UI Automation ツリー、実際のマウスと\nキーボード入力を通じて確認・操作します。GUI を使わずに済む場合は、シェル、ファイル、API のツールを優先してください。\n\nワークフロー:\n- まず Screenshot で素早く視覚的な状況を把握します。要素 ID、スクロール可能な領域、\n  ブラウザーの DOM テキスト (use_dom=True) が必要な場合は Snapshot を使います。こちらは低速で、出力も大きくなります。\n- loc=[x, y]、または直前の Snapshot の label=<element id> を指定して、Click、Type、Scroll、Move で\n  操作します。キーの組み合わせには Shortcut を使います。画像のピクセルは、キャプチャの応答に表示されるスケールと原点を使って\n  画面座標に変換してください。\n- テキスト、ウィンドウ、要素を待つときは、Snapshot を繰り返す代わりに WaitFor を使います。\n- display=[i] または region=[l, t, r, b] を渡すと、キャプチャ範囲を絞ってトークンを節約できます。\n- AI による制御は解放されるまで続きます。デスクトップでの作業が終わったとき、またはユーザーを待つ前に、\n  release=true を指定して ControlStatus を呼び出してください。ユーザーが制御を取り戻した場合は、操作を止めて\n  ControlStatus を確認してください。マウスやキーボードをユーザーと奪い合わないでください。\n\nPowerShell、FileSystem、Registry、Process は実際のシステムに作用し、元に戻せません。破壊的な変更は、\n事前にユーザーに確認してください。",
       "tools": {
         "App": {
