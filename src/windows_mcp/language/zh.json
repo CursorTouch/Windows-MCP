@@ -6,6 +6,16 @@
         "zh-CN",
         "zh-SG"
       ],
+      "gui": {
+        "title": "AI 正在控制这台电脑",
+        "mouse_hint": "移动鼠标一段距离",
+        "hint": "或按 {shortcut} 接管",
+        "consent_title": "AI 即将接管这台电脑",
+        "consent_note": "如果你不作答而继续使用电脑，控制权仍在你手上。",
+        "consent_countdown": "{seconds} 秒后开始",
+        "consent_allow": "现在允许",
+        "consent_deny": "拒绝"
+      },
       "instructions": "使用 Windows-MCP 查看和操作用户的 Windows 桌面：原生应用、窗口、\n对话框和浏览器页面，借助屏幕截图、UI 自动化树以及真实的鼠标\n和键盘输入。如果 shell、文件或 API 工具无需 GUI 即可完成任务，请优先使用它们。\n\n工作流程：\n- 先用 Screenshot 快速获取视觉上下文。需要元素 id、\n  可滚动区域或浏览器 DOM 文本（use_dom=True）时使用 Snapshot；它更慢，输出也更大。\n- 使用 Click、Type、Scroll 或 Move 执行操作，按 loc=[x, y] 或上一次\n  Snapshot 中的 label=<element id> 定位；组合键请使用 Shortcut。使用截图响应中给出的缩放比例和原点\n  将图像像素换算为屏幕坐标。\n- 等待文本、窗口或元素时，请使用 WaitFor，而不是反复调用 Snapshot。\n- 传入 display=[i] 或 region=[l, t, r, b] 以缩小截取范围并节省 token。\n- AI 控制会一直持续到被释放：桌面操作完成时或在等待用户之前，请以 release=true 调用 ControlStatus。\n  如果用户收回控制权，请停止并\n  检查 ControlStatus；不要与用户争夺鼠标或键盘。\n\nPowerShell、FileSystem、Registry 和 Process 直接作用于真实系统，且无法撤销。破坏性更改\n请先征得用户确认。",
       "tools": {
         "App": {
@@ -84,6 +94,16 @@
         "zh-HK",
         "zh-MO"
       ],
+      "gui": {
+        "title": "AI 正在控制這台電腦",
+        "mouse_hint": "移動滑鼠一段距離",
+        "hint": "或按 {shortcut} 接管",
+        "consent_title": "AI 即將接管這台電腦",
+        "consent_note": "如果你不作答而繼續使用電腦，控制權仍在你手上。",
+        "consent_countdown": "{seconds} 秒後開始",
+        "consent_allow": "現在允許",
+        "consent_deny": "拒絕"
+      },
       "instructions": "使用 Windows-MCP 查看並操作使用者的 Windows 桌面：原生應用程式、視窗、\n對話方塊和瀏覽器頁面，透過螢幕擷取畫面、UI 自動化樹狀結構，以及真實的滑鼠\n和鍵盤輸入。若 shell、檔案或 API 工具不需 GUI 即可完成工作，請優先使用。\n\n工作流程：\n- 先使用 Screenshot 快速取得視覺上下文。需要元素 id、\n  可捲動區域或瀏覽器 DOM 文字（use_dom=True）時使用 Snapshot；它較慢，輸出也較大。\n- 使用 Click、Type、Scroll 或 Move 執行動作，依據 loc=[x, y] 或上一次\n  Snapshot 的 label=<element id> 定位；按鍵組合請使用 Shortcut。使用擷取回應中列出的縮放比例和原點\n  將影像像素換算為螢幕座標。\n- 等待文字、視窗或元素時，請使用 WaitFor，而不要重複呼叫 Snapshot。\n- 傳入 display=[i] 或 region=[l, t, r, b] 以縮小擷取範圍並節省 token。\n- AI 控制權會持續到釋放為止：桌面工作完成時或等待使用者之前，請以 release=true 呼叫 ControlStatus。\n  若使用者收回控制權，請停止並\n  檢查 ControlStatus；不要與使用者爭奪滑鼠或鍵盤。\n\nPowerShell、FileSystem、Registry 和 Process 會直接作用於真實系統，且無法復原。破壞性變更\n請先與使用者確認。",
       "tools": {
         "App": {

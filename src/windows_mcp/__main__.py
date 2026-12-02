@@ -579,6 +579,9 @@ def _run_server(
         _control_notifier.push_enabled = not (transport == "streamable-http" and stateless_http)
     if explicit_tools or exclude_tools:
         _apply_tool_filter(mcp, explicit_tools, exclude_tools)
+    # The on-screen prompts follow the same setting, and the consent dialog runs
+    # in another process, so it is told the tag through its command line.
+    text_language.set_gui_tag(language)
     # English is what the code registers, so only another language changes anything.
     text = text_language.text_for(language)
     if text is not None:

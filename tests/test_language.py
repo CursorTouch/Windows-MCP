@@ -198,6 +198,30 @@ def test_shipped_language_files_are_well_formed() -> None:
         assert len(seen) == len(set(seen)), f"{name}: a tag is listed in two variants"
 
 
+def test_on_screen_prompts_are_english_until_translated() -> None:
+    assert language.gui_text("en-US") == {}
+    assert language.gui_text("it-IT") == {}
+
+    prompts = language.gui_text("zh-CN")
+    english = language._read("en")["variants"][0]["gui"]
+
+    assert prompts["consent_allow"] != english["consent_allow"]
+    # A placeholder holds a value the code fills in, so a translation keeps it.
+    assert "{shortcut}" in prompts["hint"] and prompts["hint"] != english["hint"]
+
+
+def test_on_screen_prompts_follow_the_language_setting(monkeypatch) -> None:
+    monkeypatch.setattr(language, "display_language", lambda: "zh-CN")
+    monkeypatch.setattr(language, "_gui_tag", "")
+
+    assert language.gui_tag() == "zh-CN"  # "" reads the display language
+
+    language.set_gui_tag("auto")
+    assert language.gui_tag() == "zh-CN"
+    language.set_gui_tag("en")
+    assert language.gui_tag() == "en"
+
+
 def test_display_language_is_a_windows_tag() -> None:
     assert re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]+)*", language.display_language())
 

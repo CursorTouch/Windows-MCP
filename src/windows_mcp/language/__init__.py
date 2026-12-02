@@ -67,6 +67,40 @@ class Text:
     params: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
+# The tag the on-screen prompts are shown in; "" reads the display language.
+_gui_tag = ""
+
+
+def set_gui_tag(tag: str) -> None:
+    """Choose the language of the on-screen prompts; ``auto`` reads the display language."""
+    global _gui_tag
+    _gui_tag = resolve(tag)
+
+
+def gui_tag() -> str:
+    """The tag the on-screen prompts are shown in."""
+    return _gui_tag or display_language()
+
+
+def gui_text(tag: str) -> dict[str, str]:
+    """The prompt text a translation supplies for a tag, by key.
+
+    The code registers each prompt in English, so a missing key or language
+    returns nothing and the caller keeps its English text.
+    """
+    language = tag.split("-")[0].lower()
+    data = _read(language) if language != ENGLISH else None
+    if not data:
+        return {}
+    found: dict[str, str] = {}
+    # A tag's own variant wins over ``"*"``, so merge the general one first.
+    for variant in reversed(_variants_for(data, tag)):
+        for key, value in variant.get("gui", {}).items():
+            if isinstance(value, str) and value:
+                found[key] = value
+    return found
+
+
 def _read(language: str) -> dict | None:
     """Load ``<language>.json`` from this package, or None when there is none."""
     path = resources.files(__name__).joinpath(f"{language}.json")
