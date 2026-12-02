@@ -5,6 +5,12 @@ import pytest
 from windows_mcp.desktop import control_overlay, control_overlay_art, flash_overlay
 
 
+@pytest.fixture(autouse=True)
+def english_notice(monkeypatch):
+    """The notice follows the display language; these checks are the English one."""
+    monkeypatch.setattr("windows_mcp.language._gui_tag", "en")
+
+
 def _assert_premultiplied(bgra: bytes) -> None:
     for offset in range(0, len(bgra), 4):
         blue, green, red, alpha = bgra[offset : offset + 4]
@@ -16,12 +22,12 @@ def _alpha_at(bgra: bytes, width: int, x: int, y: int) -> int:
 
 
 def test_notice_uses_clear_english_and_transparent_corners():
-    assert control_overlay_art._NOTICE_TITLE == "AI is controlling this computer"
-    assert control_overlay_art._NOTICE_MOUSE_HINT == "Move the mouse a significant distance"
-    assert (
-        control_overlay_art._NOTICE_HINT == "or press Ctrl + Alt + Shift + Backspace to take over"
-    )
-    assert control_overlay_art._NOTICE_SHORTCUT == "Ctrl + Alt + Shift + Backspace"
+    assert control_overlay_art._notice_text() == {
+        "title": "AI is controlling this computer",
+        "mouse_hint": "Move the mouse a significant distance",
+        "hint": "or press Ctrl + Alt + Shift + Backspace to take over",
+        "shortcut": "Ctrl + Alt + Shift + Backspace",
+    }
     notice = control_overlay_art._notice_bitmap(1920)
     assert notice is not None
     width, height, bgra = notice
@@ -55,6 +61,23 @@ def test_notice_uses_clear_english_and_transparent_corners():
     )
     narrow = control_overlay_art._notice_bitmap(300)
     assert narrow is not None and narrow[0] <= 268
+
+
+def test_notice_follows_the_language_setting(monkeypatch):
+    language_text = {"title": "AI 正在控制这台电脑", "hint": "或按 {shortcut} 接管"}
+    monkeypatch.setattr(
+        "windows_mcp.language.gui_text", lambda tag: language_text if tag == "zh-CN" else {}
+    )
+    monkeypatch.setattr("windows_mcp.language.gui_tag", lambda: "zh-CN")
+
+    text = control_overlay_art._notice_text()
+
+    assert text["title"] == "AI 正在控制这台电脑"
+    # The translated sentence keeps the system's shortcut verbatim inside it.
+    assert text["hint"] == "或按 Ctrl + Alt + Shift + Backspace 接管"
+    # A translated notice still fits the same panel, with its own font family.
+    translated = control_overlay_art._notice_bitmap(1920)
+    assert translated is not None and translated[0] < 1920
 
 
 def test_notice_outer_glow_fades_without_changing_the_panel():

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from windows_mcp import language as text_language
 from windows_mcp.desktop.overlay_bitmap import premultiplied_bgra
 
 _BORDER = 56
@@ -17,10 +18,19 @@ _FONT_DIR = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
 _NOTICE_GLOW_PAD = 32
 _BREATH_PERIOD_SECONDS = 3.0
 _BREATH_MIN_ALPHA = 140
-_NOTICE_TITLE = "AI is controlling this computer"
-_NOTICE_SHORTCUT = "Ctrl + Alt + Shift + Backspace"
-_NOTICE_MOUSE_HINT = "Move the mouse a significant distance"
-_NOTICE_HINT = f"or press {_NOTICE_SHORTCUT} to take over"
+_NOTICE_DEFAULTS = {
+    "title": "AI is controlling this computer",
+    "shortcut": "Ctrl + Alt + Shift + Backspace",
+    "mouse_hint": "Move the mouse a significant distance",
+    "hint": "or press {shortcut} to take over",
+}
+# A font without the notice's letters renders empty boxes, so a translated
+# notice asks for a family that has them and only then falls back to Segoe UI.
+_NOTICE_FONTS = {
+    "zh": ("msyhbd.ttc", "msyh.ttc"),
+    "ja": ("YuGothB.ttc", "YuGothR.ttc"),
+    "ko": ("malgunbd.ttf", "malgun.ttf"),
+}
 
 
 def _breath_opacity(elapsed: float) -> int:
@@ -145,27 +155,59 @@ def _notice_panel_mask(width: int, height: int) -> Image.Image:
     return ImageChops.multiply(_notice_shape_mask(width, height), fade_mask)
 
 
+def _notice_text() -> dict[str, str]:
+    """The notice's words in the chosen language; English where it is untranslated."""
+    text = dict(_NOTICE_DEFAULTS)
+    text.update(text_language.gui_text(text_language.gui_tag()))
+    # The shortcut stays as the system names it, so a translation cannot break it.
+    text["shortcut"] = _NOTICE_DEFAULTS["shortcut"]
+    text["hint"] = text["hint"].replace("{shortcut}", text["shortcut"])
+    # A translated hint must still mark where the key label sits, or the sentence
+    # cannot be split around it.
+    if text["shortcut"] not in text["hint"]:
+        text = {**_NOTICE_DEFAULTS}
+        text["hint"] = _NOTICE_DEFAULTS["hint"].replace("{shortcut}", _NOTICE_DEFAULTS["shortcut"])
+    return text
+
+
+def _notice_fonts(size: int) -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
+    """Title and hint fonts that have the letters the chosen language needs."""
+    title_name, hint_name = _NOTICE_FONTS.get(
+        text_language.gui_tag().split("-")[0].lower(), ("seguisb.ttf", "segoeui.ttf")
+    )
+    return _load_font(title_name, size + 8), _load_font(hint_name, size)
+
+
+def _load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    try:
+        return ImageFont.truetype(str(_FONT_DIR / name), size)
+    except OSError:
+        try:
+            return ImageFont.truetype(str(_FONT_DIR / "segoeui.ttf"), size)
+        except OSError:
+            return ImageFont.load_default()
+
+
 def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
     """Render both takeover methods below the ownership title."""
+    text = _notice_text()
+    title_text, mouse_text = text["title"], text["mouse_hint"]
+    hint_text, shortcut = text["hint"], text["shortcut"]
     available_width = screen_width - 32
     if available_width < 200:
         return None
     horizontal_padding = 32 if screen_width >= 640 else 20
     # Prefer presentation-sized text, then shrink only when a monitor is narrow.
     for hint_size in range(24, 7, -1):
-        try:
-            title_font = ImageFont.truetype(str(_FONT_DIR / "seguisb.ttf"), hint_size + 8)
-            hint_font = ImageFont.truetype(str(_FONT_DIR / "segoeui.ttf"), hint_size)
-        except OSError:
-            title_font = hint_font = ImageFont.load_default()
+        title_font, hint_font = _notice_fonts(hint_size)
         measure = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-        title_box = measure.textbbox((0, 0), _NOTICE_TITLE, font=title_font)
-        hint_box = measure.textbbox((0, 0), _NOTICE_HINT, font=hint_font)
-        mouse_box = measure.textbbox((0, 0), _NOTICE_MOUSE_HINT, font=hint_font)
+        title_box = measure.textbbox((0, 0), title_text, font=title_font)
+        hint_box = measure.textbbox((0, 0), hint_text, font=hint_font)
+        mouse_box = measure.textbbox((0, 0), mouse_text, font=hint_font)
         mouse_width, mouse_height = mouse_box[2] - mouse_box[0], mouse_box[3] - mouse_box[1]
-        hint_prefix, _, hint_suffix = _NOTICE_HINT.partition(_NOTICE_SHORTCUT)
+        hint_prefix, _, hint_suffix = hint_text.partition(shortcut)
         prefix_width = math.ceil(measure.textlength(hint_prefix, font=hint_font))
-        shortcut_width = math.ceil(measure.textlength(_NOTICE_SHORTCUT, font=hint_font))
+        shortcut_width = math.ceil(measure.textlength(shortcut, font=hint_font))
         suffix_width = math.ceil(measure.textlength(hint_suffix, font=hint_font))
         title_width, title_height = title_box[2] - title_box[0], title_box[3] - title_box[1]
         hint_width, hint_height = (
@@ -187,13 +229,13 @@ def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
     hint_y = 36 + title_height + mouse_height - hint_box[1]
     draw.text(
         ((width - mouse_width) // 2 - mouse_box[0], 28 + title_height - mouse_box[1]),
-        _NOTICE_MOUSE_HINT,
+        mouse_text,
         font=hint_font,
         fill=(225, 240, 255, 255),
     )
     draw.text(
         ((width - title_width) // 2 - title_box[0], title_y),
-        _NOTICE_TITLE,
+        title_text,
         font=title_font,
         fill=(248, 251, 255, 255),
     )
@@ -211,7 +253,7 @@ def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
         fill=(0, 0, 0, 255),
     )
     draw.text((hint_x, hint_y), hint_prefix, font=hint_font, fill=(225, 240, 255, 255))
-    draw.text((badge_left + 8, hint_y), _NOTICE_SHORTCUT, font=hint_font, fill=(255, 255, 255, 255))
+    draw.text((badge_left + 8, hint_y), shortcut, font=hint_font, fill=(255, 255, 255, 255))
     draw.text(
         (badge_left + shortcut_width + 16, hint_y),
         hint_suffix,

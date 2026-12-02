@@ -5,6 +5,16 @@
       "tags": [
         "*"
       ],
+      "gui": {
+        "title": "AI is controlling this computer",
+        "mouse_hint": "Move the mouse a significant distance",
+        "hint": "or press {shortcut} to take over",
+        "consent_title": "AI is about to take control of this computer",
+        "consent_note": "If you keep using the computer without answering, you stay in control.",
+        "consent_countdown": "Starting in {seconds} s",
+        "consent_allow": "Allow now",
+        "consent_deny": "Deny"
+      },
       "instructions": "Use Windows-MCP to see and operate the user's Windows desktop: native apps, windows,\ndialogs, and browser pages, through screenshots, the UI Automation tree, and real mouse\nand keyboard input. Prefer a shell, file, or API tool when one can do the job without the GUI.\n\nWorkflow:\n- Screenshot first for fast visual context. Use Snapshot when you need element ids,\n  scrollable areas, or browser DOM text (use_dom=True); it is slower and its output is larger.\n- Act with Click, Type, Scroll, or Move, by loc=[x, y] or label=<element id> from the last\n  Snapshot; use Shortcut for key combinations. Convert image pixels to screen coordinates with the scale and origin\n  printed in the capture response.\n- Use WaitFor instead of repeated Snapshots when waiting for text, a window, or an element.\n- Pass display=[i] or region=[l, t, r, b] to capture less and save tokens.\n- AI control lasts until released: call ControlStatus with release=true when the desktop\n  work is done or before waiting on the user. If the user takes back control, stop and\n  check ControlStatus; do not fight the user for the mouse or keyboard.\n\nPowerShell, FileSystem, Registry, and Process act on the real system with no undo. Confirm\ndestructive changes with the user first.",
       "tools": {
         "App": {

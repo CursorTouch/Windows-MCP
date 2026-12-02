@@ -63,13 +63,13 @@ def check(code: str, en: dict) -> list[str]:
     tools = sorted(en["tools"])
     problems: list[str] = []
 
-    def compare(where: str, english: str, translated: object) -> None:
+    def compare(where: str, english: str, translated: object, names: list[str]) -> None:
         if not isinstance(translated, str) or not translated.strip():
             problems.append(f"{where}: missing")
             return
         if translated.strip() == english.strip():
             problems.append(f"{where}: identical to English (not translated)")
-        lost = sorted(t for t in tokens(english, tools) if t not in translated)
+        lost = sorted(t for t in tokens(english, names) if t not in translated)
         if lost:
             problems.append(f"{where}: code tokens changed or missing: {lost}")
 
@@ -85,7 +85,7 @@ def check(code: str, en: dict) -> list[str]:
             if tag != "*" and tag.lower().split("-")[0] != code:
                 problems.append(f"{name}: tag {tag} is not {code}-*")
         seen += [t.lower() for t in tags]
-        compare(f"{name} instructions", en["instructions"], variant.get("instructions"))
+        compare(f"{name} instructions", en["instructions"], variant.get("instructions"), tools)
         entries = variant.get("tools", {})
         extra = sorted(set(entries) - set(tools))
         if extra:
@@ -93,12 +93,36 @@ def check(code: str, en: dict) -> list[str]:
         for tool in tools:
             entry = entries.get(tool, {})
             english = en["tools"][tool]
-            compare(f"{name} {tool}.description", english["description"], entry.get("description"))
+            compare(
+                f"{name} {tool}.description",
+                english["description"],
+                entry.get("description"),
+                tools,
+            )
             for param, text in english.get("params", {}).items():
-                compare(f"{name} {tool}.params.{param}", text, entry.get("params", {}).get(param))
+                compare(
+                    f"{name} {tool}.params.{param}",
+                    text,
+                    entry.get("params", {}).get(param),
+                    tools,
+                )
             unknown = sorted(set(entry.get("params", {})) - set(english.get("params", {})))
             if unknown:
                 problems.append(f"{name} {tool}: unknown params {unknown}")
+        # On-screen text: a key a language leaves out is shown in English.
+        gui = variant.get("gui", {})
+        unknown = sorted(set(gui) - set(en.get("gui", {})))
+        if unknown:
+            problems.append(f"{name}: unknown gui text {unknown}")
+        for key, english in en.get("gui", {}).items():
+            if key not in gui:
+                continue
+            # On-screen text names no tool, so a word such as "Move" is prose here.
+            compare(f"{name} gui.{key}", english, gui[key], [])
+            # A placeholder holds a value the code fills in, such as the shortcut.
+            for placeholder in re.findall(r"\{\w+\}", english):
+                if placeholder not in gui[key]:
+                    problems.append(f"{name} gui.{key}: missing {placeholder}")
     if len(seen) != len(set(seen)):
         problems.append("a tag is listed in more than one variant")
     return problems
