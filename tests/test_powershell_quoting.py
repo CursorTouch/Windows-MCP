@@ -28,5 +28,7 @@ TEXTS = [
 @pytest.mark.parametrize("shell", [None, "powershell"])
 @pytest.mark.parametrize("text", TEXTS)
 def test_value_round_trips(text, shell):
-    output, code = PowerShellExecutor.execute_command(f"Write-Output {ps_quote(text)}", shell=shell)
+    output, code = PowerShellExecutor.execute_command(
+        f"Write-Output {ps_quote(text)}", timeout=60, shell=shell
+    )
     assert (output.strip(), code) == (text, 0)

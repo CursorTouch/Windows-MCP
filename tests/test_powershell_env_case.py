@@ -56,5 +56,7 @@ def test_missing_values_are_still_added(registry_env):
 
 def test_child_sees_the_inherited_value(registry_env, monkeypatch):
     monkeypatch.setenv(NAME, "inherited")
-    output, code = PowerShellExecutor.execute_command(f"$env:{NAME}", shell="powershell")
+    output, code = PowerShellExecutor.execute_command(
+        f"$env:{NAME}", timeout=60, shell="powershell"
+    )
     assert (output.strip(), code) == ("inherited", 0)
