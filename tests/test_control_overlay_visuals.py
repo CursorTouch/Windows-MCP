@@ -101,6 +101,27 @@ def test_japanese_notice_uses_a_cjk_fallback_without_yu_gothic(monkeypatch):
     assert loaded == ["msyhbd.ttc", "msyh.ttc"]
 
 
+@pytest.mark.parametrize("screen_width", [280, 300])
+def test_narrow_japanese_notice_keeps_readable_english_text(monkeypatch, screen_width):
+    monkeypatch.setattr("windows_mcp.language._gui_tag", "ja-JP")
+    monkeypatch.setattr(
+        "windows_mcp.language.gui_text",
+        lambda tag: {"title": "日本語" * 100} if tag == "ja-JP" else {},
+    )
+    drawn_titles = []
+    notice_fonts = control_overlay_art._notice_fonts
+
+    def fonts(size, text, tag):
+        drawn_titles.append(text["title"])
+        return notice_fonts(size, text, tag)
+
+    monkeypatch.setattr(control_overlay_art, "_notice_fonts", fonts)
+
+    notice = control_overlay_art._notice_bitmap(screen_width)
+    assert notice is not None and notice[0] <= screen_width - 32
+    assert drawn_titles[-1] == "AI is controlling this computer"
+
+
 def test_a_hint_without_the_shortcut_falls_back_alone(monkeypatch):
     # A translation that drops the placeholder keeps its title and mouse hint.
     language_text = {"title": "AI 正在控制这台电脑", "hint": "或按快捷键接管"}

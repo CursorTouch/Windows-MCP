@@ -159,10 +159,10 @@ def _notice_panel_mask(width: int, height: int) -> Image.Image:
     return ImageChops.multiply(_notice_shape_mask(width, height), fade_mask)
 
 
-def _notice_text() -> dict[str, str]:
+def _notice_text(tag: str | None = None) -> dict[str, str]:
     """The notice's words in the chosen language; English where it is untranslated."""
     text = dict(_NOTICE_DEFAULTS)
-    text.update(text_language.gui_text(text_language.gui_tag()))
+    text.update(text_language.gui_text(tag or text_language.gui_tag()))
     # The shortcut stays as the system names it, so a translation cannot break it.
     text["shortcut"] = _NOTICE_DEFAULTS["shortcut"]
     text["hint"] = text["hint"].replace("{shortcut}", text["shortcut"])
@@ -200,14 +200,23 @@ def _load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
 
 def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
     """Render both takeover methods below the ownership title."""
-    text = _notice_text()
     tag = text_language.gui_tag()
+    notice = _render_notice(screen_width, tag)
+    if notice is None and tag.partition("-")[0].lower() == "ja":
+        return _render_notice(screen_width, "en", compact=True)
+    return notice
+
+
+def _render_notice(
+    screen_width: int, tag: str, *, compact: bool = False
+) -> tuple[int, int, bytes] | None:
+    text = _notice_text(tag)
     title_text, mouse_text = text["title"], text["mouse_hint"]
     hint_text, shortcut = text["hint"], text["shortcut"]
     available_width = screen_width - 32
     if available_width < 200:
         return None
-    horizontal_padding = 32 if screen_width >= 640 else 20
+    horizontal_padding = 10 if compact else (32 if screen_width >= 640 else 20)
     # Prefer presentation-sized text, then shrink only when a monitor is narrow.
     for hint_size in range(24, 7, -1):
         title_font, hint_font = _notice_fonts(hint_size, text, tag)
