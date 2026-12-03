@@ -248,7 +248,7 @@ class TestRegistryArrayValuesRoundTrip:
 
     def _stored(self, key):
         output, status = PowerShellExecutor.execute_command(
-            f"(Get-Item -LiteralPath {ps_quote(key)}).GetValue('V') -join '|'"
+            f"(Get-Item -LiteralPath {ps_quote(key)}).GetValue('V') -join '|'", timeout=60
         )
         assert status == 0, output
         return output.strip()

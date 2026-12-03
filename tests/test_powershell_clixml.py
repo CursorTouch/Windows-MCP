@@ -66,7 +66,7 @@ def test_decode_clixml_preserves_localized_error_text(message):
 @pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
 def test_failing_command_returns_text_with_error_id():
     output, status = PowerShellExecutor.execute_command(
-        "Get-Item -LiteralPath 'C:\\windows-mcp-no-such-item'", shell="powershell"
+        "Get-Item -LiteralPath 'C:\\windows-mcp-no-such-item'", timeout=60, shell="powershell"
     )
     assert status != 0
     assert "CLIXML" not in output

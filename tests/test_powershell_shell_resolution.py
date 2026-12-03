@@ -43,16 +43,18 @@ def popen_spy(monkeypatch):
 
 class TestStrippedServerPath:
     def test_command_runs(self, stripped_server_path):
-        output, code = PowerShellExecutor.execute_command("Write-Output ok")
+        output, code = PowerShellExecutor.execute_command("Write-Output ok", timeout=60)
         assert (output.strip(), code) == ("ok", 0)
 
     def test_explicitly_named_shell_runs(self, stripped_server_path):
         # The notification service asks for Windows PowerShell by name.
-        output, code = PowerShellExecutor.execute_command("Write-Output ok", shell="powershell")
+        output, code = PowerShellExecutor.execute_command(
+            "Write-Output ok", timeout=60, shell="powershell"
+        )
         assert (output.strip(), code) == ("ok", 0)
 
     def test_launches_an_absolute_existing_executable(self, stripped_server_path, popen_spy):
-        PowerShellExecutor.execute_command("Write-Output ok")
+        PowerShellExecutor.execute_command("Write-Output ok", timeout=60)
         executable = popen_spy[0][0]
         assert os.path.isabs(executable), executable
         assert os.path.isfile(executable), executable
