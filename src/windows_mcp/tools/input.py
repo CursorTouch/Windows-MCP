@@ -5,7 +5,7 @@ import math
 import re
 import time
 from collections.abc import Callable, Iterator
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import (
@@ -16,6 +16,7 @@ from windows_mcp.desktop.utils import (
 from windows_mcp.infrastructure import with_analytics
 from windows_mcp.tree.views import format_failed_windows_list
 from fastmcp import Context
+from pydantic import Field
 
 
 WaitForCondition = Literal[
@@ -433,7 +434,7 @@ def register(
 
     @mcp.tool(
         name="Wait",
-        description="Pauses execution for specified duration in seconds. Use when waiting for: applications to launch/load, UI animations to complete, page content to render, dialogs to appear, or between rapid actions. Helps ensure UI is ready before next interaction.",
+        description="Pauses execution for a non-negative duration in seconds, including fractional seconds. Use when waiting for: applications to launch/load, UI animations to complete, page content to render, dialogs to appear, or between rapid actions. Helps ensure UI is ready before next interaction.",
         annotations=ToolAnnotations(
             title="Wait",
             readOnlyHint=True,
@@ -443,9 +444,12 @@ def register(
         ),
     )
     @with_analytics(get_analytics(), "Wait-Tool")
-    def wait_tool(duration: int, ctx: Context = None) -> str:
+    def wait_tool(
+        duration: Annotated[float, Field(ge=0, allow_inf_nan=False)], ctx: Context = None
+    ) -> str:
         time.sleep(duration)
-        return f"Waited for {duration} seconds."
+        seconds = str(duration).removesuffix(".0")
+        return f"Waited for {seconds} seconds."
 
     @mcp.tool(
         name="WaitFor",
