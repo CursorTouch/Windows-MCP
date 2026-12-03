@@ -1,5 +1,7 @@
 """Regression checks for the accepted AI-control glow and notice."""
 
+from pathlib import Path
+
 import pytest
 
 from windows_mcp.desktop import control_overlay, control_overlay_art, flash_overlay
@@ -78,6 +80,25 @@ def test_notice_follows_the_language_setting(monkeypatch):
     # A translated notice still fits the same panel, with its own font family.
     translated = control_overlay_art._notice_bitmap(1920)
     assert translated is not None and translated[0] < 1920
+
+
+def test_japanese_notice_uses_a_cjk_fallback_without_yu_gothic(monkeypatch):
+    monkeypatch.setattr("windows_mcp.language._gui_tag", "ja-JP")
+    image_font = control_overlay_art.ImageFont
+    drawable = image_font.load_default()
+    loaded = []
+
+    def truetype(path, size):
+        name = Path(path).name
+        if name not in {"msyhbd.ttc", "msyh.ttc", "segoeui.ttf"}:
+            raise OSError("font not installed")
+        loaded.append(name)
+        return drawable
+
+    monkeypatch.setattr(image_font, "truetype", truetype)
+
+    assert control_overlay_art._notice_bitmap(800) is not None
+    assert loaded == ["msyhbd.ttc", "msyh.ttc"]
 
 
 def test_a_hint_without_the_shortcut_falls_back_alone(monkeypatch):
