@@ -1160,7 +1160,14 @@ class Desktop:
             else text.casefold() in value.casefold()
         )
         if not landed:
-            return f"The typed text did not arrive: the field reads back '{shown}'.", False
+            # An input method in Chinese, Japanese or Korean mode keeps typed keys in
+            # its composition instead of sending them to the field (#655).
+            return (
+                f"The typed text did not arrive: the field reads back '{shown}'."
+                " If an input method editor (IME) is in Chinese, Japanese or Korean mode,"
+                " it can hold the typed keys back; switch it to English mode and try again.",
+                False,
+            )
         if clear and value != text:
             return f"Warning: the field reads back '{shown}', not the typed text.", True
         return f"Field reads back '{shown}'.", True
