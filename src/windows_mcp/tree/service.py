@@ -244,7 +244,8 @@ class Tree:
         are skipped before any UIA call, so their accessibility providers are never
         entered. Skipped windows are neither traversed nor reported as failures.
         The windows of the program that launched this server are skipped the same
-        way unless ``WINDOWS_MCP_EXCLUDE_HOST_PROCESS`` switches that off.
+        way where that applies: by default on the stdio transport, and on any
+        transport as ``WINDOWS_MCP_EXCLUDE_HOST_PROCESS`` says.
 
         A window that closes after the window list was taken (a dialog, menu or
         notification going away) fails every UIA call. When a window's capture fails
