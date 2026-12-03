@@ -31,6 +31,10 @@ _NOTICE_FONTS = {
     "ja": ("YuGothB.ttc", "YuGothR.ttc"),
     "ko": ("malgunbd.ttf", "malgun.ttf"),
 }
+_NOTICE_FONT_FALLBACKS = {
+    "YuGothB.ttc": ("meiryob.ttc", "msgothic.ttc", "msyhbd.ttc"),
+    "YuGothR.ttc": ("meiryo.ttc", "msgothic.ttc", "msyh.ttc"),
+}
 
 
 def _breath_opacity(elapsed: float) -> int:
@@ -186,13 +190,12 @@ def _notice_fonts(
 
 
 def _load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
-    try:
-        return ImageFont.truetype(str(_FONT_DIR / name), size)
-    except OSError:
+    for candidate in (name, *_NOTICE_FONT_FALLBACKS.get(name, ()), "segoeui.ttf"):
         try:
-            return ImageFont.truetype(str(_FONT_DIR / "segoeui.ttf"), size)
+            return ImageFont.truetype(str(_FONT_DIR / candidate), size)
         except OSError:
-            return ImageFont.load_default()
+            continue
+    return ImageFont.load_default()
 
 
 def _notice_bitmap(screen_width: int) -> tuple[int, int, bytes] | None:
