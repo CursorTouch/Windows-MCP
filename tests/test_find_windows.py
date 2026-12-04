@@ -63,6 +63,13 @@ def test_a_closed_handle_is_not_looked_up_as_a_title() -> None:
     assert find_windows(12345, [log]) == []
 
 
+def test_a_number_can_be_a_whole_title() -> None:
+    game = _window(600, "2048", "game.exe", 60)
+
+    assert find_windows("2048", [*WINDOWS, game]) == [game]
+    assert find_windows("300", [_window(700, "300", "film.exe", 70), *WINDOWS])[0] is PLAYER
+
+
 def test_the_main_window_comes_before_dialogs_menus_and_minimized_windows() -> None:
     menu = _window(302, "", "vlc.exe", 30, is_menu=True, owner=300)
     minimized = _window(303, "Playlist", "vlc.exe", 30, status=Status.MINIMIZED)

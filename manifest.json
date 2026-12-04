@@ -93,7 +93,7 @@
     },
     {
       "name": "App",
-      "description": "Manages Windows applications with three modes: 'launch' (opens the prescibed application), 'resize' (adjusts the size/position of a named window or the active window if name is omitted), 'switch' (brings specific window into focus)."
+      "description": "Manages Windows applications with these modes: 'launch' (opens the prescibed application), 'resize' (adjusts the size/position of a named window or the active window if name is omitted), 'switch' (brings specific window into focus), 'minimize', 'maximize' and 'restore' (change the state of a named or active window)."
     },
     {
       "name": "PowerShell",
