@@ -576,7 +576,7 @@ def capture(
             continue
         try:
             image = inst.capture(capture_rect)
-        except (OSError, RuntimeError, ValueError, IndexError, COMError):
+        except (OSError, RuntimeError, ValueError, IndexError, ImportError, COMError):
             logger.warning(
                 "Screenshot backend '%s' failed; trying next backend",
                 inst.name,
