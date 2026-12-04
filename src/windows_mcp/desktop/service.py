@@ -19,6 +19,13 @@ from windows_mcp.tree.views import (
 )
 from PIL import ImageFont, ImageDraw, Image
 from windows_mcp.tree.service import Tree, _excluded_process_names, _window_process_name
+from windows_mcp.tree.host_process import (
+    FOCUSED_HOST_WINDOW_NOTE,
+    count_host_windows,
+    host_exclusion_enabled,
+    host_windows_note,
+    is_host_window,
+)
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import get_controller
 from windows_mcp.desktop import flash_overlay
@@ -203,12 +210,21 @@ class Desktop:
             windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
             active_window = self.get_active_window(windows=windows)  # Active Window
             active_window_handle = active_window.handle if active_window else None
+            # Host windows are left out on purpose. Say so, or the lists read as if the
+            # windows were not there: the one in front under the focused window, the
+            # others with the window list.
+            host_handles = [handle for handle in controls_handles if is_host_window(handle)]
+            focused_host_handle = (
+                self.get_foreground_host_window() if active_window is None else None
+            )
         else:
             controls_handles = []
             windows = []
             windows_handles = set()
             active_window = None
             active_window_handle = None
+            host_handles = []
+            focused_host_handle = None
 
         try:
             active_desktop = get_current_desktop()
@@ -287,6 +303,16 @@ class Desktop:
         if screenshot_region:
             active_window = self._filter_window_to_region(active_window, screenshot_region)
             windows = self._filter_windows_to_region(windows, screenshot_region)
+            # Outside the region a host window would not be listed either way.
+            host_handles = [
+                handle
+                for handle in host_handles
+                if self._window_handle_in_region(handle, screenshot_region)
+            ]
+            if focused_host_handle is not None and not self._window_handle_in_region(
+                focused_host_handle, screenshot_region
+            ):
+                focused_host_handle = None
             if use_ui_tree:
                 tree_state = self._filter_tree_state_to_region(tree_state, screenshot_region)
 
@@ -373,6 +399,10 @@ class Desktop:
             if use_vision
             else None,
             capture_sec=time() - start_time,
+            host_windows_not_listed=sum(
+                1 for handle in host_handles if handle != focused_host_handle
+            ),
+            active_window_is_host=focused_host_handle is not None,
         )
         if update_labels:
             # Click, Type, Scroll, Move and the Multi tools resolve label=<id> against the
@@ -521,14 +551,25 @@ class Desktop:
                 if w is not None
             ]
         if not window_list:
-            return None, "No windows found on the desktop."
+            return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
         windows = {window.name: window for window in window_list}
         matched_window = process.extractOne(name, list(windows.keys()), score_cutoff=70)
         if matched_window is None:
-            return None, f"Application {name.title()} not found."
+            return None, f"Application {name.title()} not found.{self._host_windows_suffix()}"
         window_name, _ = matched_window
         return windows.get(window_name), ""
+
+    def _host_windows_suffix(self) -> str:
+        """Return the "Not listed" note to add when a window could not be found by name.
+
+        The name may be the launching program's own window, which is in no window list.
+        Empty when no such window is open.
+        """
+        if not host_exclusion_enabled():
+            return ""
+        note = host_windows_note(count_host_windows(self.get_controls_handles()))
+        return f" {note}" if note else ""
 
     def resize_app(
         self, name: str | None = None, size: tuple[int, int] = None, loc: tuple[int, int] = None
@@ -544,6 +585,8 @@ class Desktop:
             target_window = self.get_active_window()
 
             if target_window is None:
+                if self.get_foreground_host_window() is not None:
+                    return f"No active window found. {FOCUSED_HOST_WINDOW_NOTE}", 1
                 return "No active window found", 1
 
         # target_window is guaranteed to be non-None here
@@ -1518,6 +1561,10 @@ class Desktop:
                     windows, _ = self.get_windows()
                 active_window = self.get_foreground_window()
                 if active_window is None:
+                    if self.get_foreground_host_window() is not None:
+                        # Left out on purpose, not a transient NULL: a retry
+                        # would only wait and find the same window.
+                        return None
                     # NULL foreground — retry, this often clears on the
                     # next pass once whatever was transitioning settles.
                     sleep(self._UIA_RETRY_SLEEP_MS / 1000.0)
@@ -1569,12 +1616,25 @@ class Desktop:
         # don't pass that into ControlFromHandle, which would raise.
         if not handle:
             return None
+        if is_host_window(handle):
+            return None
         excluded_processes = _excluded_process_names()
         if excluded_processes:
             process_name = _window_process_name(handle)
             if process_name and process_name.casefold() in excluded_processes:
                 return None
         return self.get_window_from_element_handle(handle)
+
+    def get_foreground_host_window(self) -> int | None:
+        """Return the foreground window's handle if the program that launched this server owns it.
+
+        Such a window is kept out of UI Automation, so `get_foreground_window` reports
+        None for it, as it does when nothing is in front.
+        """
+        handle = uia.GetForegroundWindow()
+        if handle and is_host_window(handle):
+            return handle
+        return None
 
     def get_window_from_element_handle(self, element_handle: int) -> uia.Control:
         current = uia.ControlFromHandle(element_handle)
@@ -1596,6 +1656,8 @@ class Desktop:
                 controls_handles = self.get_controls_handles()
             excluded_processes = _excluded_process_names()
             for depth, hwnd in enumerate(controls_handles):
+                if is_host_window(hwnd):
+                    continue
                 if excluded_processes:
                     process_name = _window_process_name(hwnd)
                     if process_name and process_name.casefold() in excluded_processes:
@@ -1911,6 +1973,21 @@ class Desktop:
     def _point_in_region(point: tuple[int, int], region: BoundingBox) -> bool:
         x, y = point
         return region.left <= x < region.right and region.top <= y < region.bottom
+
+    @staticmethod
+    def _window_handle_in_region(handle: int, region: BoundingBox) -> bool:
+        """Return whether the window overlaps `region`, asking Win32 only.
+
+        For a window that UI Automation must not be asked about. A window whose
+        rectangle cannot be read counts as inside.
+        """
+        try:
+            left, top, right, bottom = win32gui.GetWindowRect(handle)
+        except Exception:
+            return True
+        overlaps_across = min(right, region.right) > max(left, region.left)
+        overlaps_down = min(bottom, region.bottom) > max(top, region.top)
+        return overlaps_across and overlaps_down
 
     @staticmethod
     def _clip_bounding_box_to_region(

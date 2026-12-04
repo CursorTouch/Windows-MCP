@@ -572,6 +572,11 @@ def _run_server(
     language: str = text_language.ENGLISH,
 ) -> None:
     mcp = _build_mcp()
+    from windows_mcp.tree import host_process
+
+    # Only a stdio server is started by its client: the client's windows are kept out of
+    # UI Automation by default there, and nowhere else (#383).
+    host_process.set_transport(transport)
     if _control_notifier is not None:
         # stdio has one session until process exit; stateless HTTP has no
         # durable session to which a later ownership event can be pushed.
