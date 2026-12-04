@@ -204,10 +204,15 @@ class ControlCoordinator:
         if not restored or (self._health_probe is not None and not self._health_probe()):
             self._fail_open()
             return
-        with self._lock:
-            if generation == self._generation:
-                self._visual_paused = False
-            self._arm_visible_locked(generation)
+        try:
+            with self._lock:
+                if generation == self._generation:
+                    self._visual_paused = False
+                self._arm_visible_locked(generation)
+        except RuntimeError as exc:
+            # A remaining ledger hold can prevent re-arming. Make the lease
+            # visibly unavailable and let fail-open recovery release the hold.
+            self._fail_open(reason=describe_failure(exc))
 
     def _snapshot_locked(self, now: float) -> dict:
         state = (
