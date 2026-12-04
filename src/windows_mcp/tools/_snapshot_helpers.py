@@ -14,7 +14,7 @@ from fastmcp.utilities.types import Image
 from textwrap import dedent
 from windows_mcp.desktop.service import Desktop, Size
 from windows_mcp.desktop.utils import remove_private_use_chars, repair_surrogates
-from windows_mcp.desktop.views import DesktopState
+from windows_mcp.desktop.views import DesktopState, Status
 from windows_mcp.desktop.window_list import windows_to_string
 
 
@@ -152,6 +152,7 @@ def capture_desktop_state(
     display: list[int] | None,
     region: list[int] | None,
     tool_name: str,
+    window: int | str | None = None,
 ):
     profile_enabled = _snapshot_profile_enabled()
     profile_started_at = time.perf_counter()
@@ -185,6 +186,7 @@ def capture_desktop_state(
         # Labels number the elements a capture lists. Without the UI tree it lists none,
         # so the labels of the last Snapshot that did stay valid.
         update_labels=use_ui_tree,
+        window=window,
     )
     _log_capped_scale(scale, desktop_state, max_image_size)
     if profile_enabled:
@@ -194,7 +196,15 @@ def capture_desktop_state(
     interactive_elements = desktop_state.tree_state.interactive_elements_to_string()
     scrollable_elements = desktop_state.tree_state.scrollable_elements_to_string()
     semantic_tree = desktop_state.tree_state.semantic_tree_to_string()
-    if use_ui_tree:
+    captured_window = None if window in (None, "") else desktop_state.captured_window
+    if captured_window is not None:
+        # Only this window was looked at: active_window names it, windows its other matches.
+        others = [w for w in desktop_state.window_list if w is not captured_window]
+        active_window = windows_to_string([captured_window])
+        windows = windows_to_string(others) if others else ""
+        if not use_ui_tree:
+            semantic_tree = UI_TREE_NOT_LISTED
+    elif use_ui_tree:
         windows = desktop_state.windows_to_string()
         active_window = desktop_state.active_window_to_string()
     else:
@@ -251,6 +261,7 @@ def capture_desktop_state(
         "all_desktops": all_desktops,
         "screenshot_bytes": screenshot_bytes,
         "use_ui_tree": use_ui_tree,
+        "captured_window": captured_window,
     }
 
 
@@ -270,6 +281,7 @@ def build_snapshot_response(
     active_desktop = capture_result["active_desktop"]
     all_desktops = capture_result["all_desktops"]
     screenshot_bytes = capture_result["screenshot_bytes"]
+    captured_window = capture_result.get("captured_window")
 
     # Some applications (e.g. VS Code) embed Unicode Private Use Area characters in the
     # Automation Element Name property of certain UI elements (e.g. navigation bar items in VS Code).
@@ -298,7 +310,8 @@ def build_snapshot_response(
         )
 
     metadata_text = f"Cursor Position: {desktop_state.cursor_position}\n"
-    if desktop_state.screenshot_original_size:
+    minimized_capture = captured_window is not None and captured_window.status == Status.MINIMIZED
+    if desktop_state.screenshot_original_size and not minimized_capture:
         orig = desktop_state.screenshot_original_size
         scale = desktop_state.screenshot_scale or 1.0
         origin_x, origin_y = _image_origin(desktop_state)
@@ -335,7 +348,7 @@ def build_snapshot_response(
     if desktop_state.screenshot_region:
         metadata_text += f"Screenshot Region: {desktop_state.screenshot_region.xyxy_to_string()}\n"
         metadata_text += "Coordinate Space: Virtual desktop coordinates\n"
-        if include_ui_details and capture_result["use_ui_tree"]:
+        if captured_window is None and include_ui_details and capture_result["use_ui_tree"]:
             metadata_text += (
                 "UI Tree Scope: Region-filtered. Windows and UI elements outside this region "
                 "are omitted. Omit region and display to inspect the full desktop.\n"
@@ -347,7 +360,15 @@ def build_snapshot_response(
     if ui_detail_note:
         metadata_text += f"{ui_detail_note}\n"
 
-    response_text = dedent(f'''
+    if captured_window is not None:
+        notes = "".join(f"{note}\n" for note in desktop_state.capture_notes)
+        response_text = (
+            f"{metadata_text}{repair_surrogates(notes)}\nCaptured Window:\n{active_window}\n"
+        )
+        if windows:
+            response_text += f"\nOther Matches:\n{windows}\n"
+    else:
+        response_text = dedent(f'''
     {metadata_text}
     Active Desktop:
     {active_desktop}

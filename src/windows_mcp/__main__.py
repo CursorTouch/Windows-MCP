@@ -90,7 +90,7 @@ Workflow:
   Snapshot; use Shortcut for key combinations. Convert image pixels to screen coordinates with the scale and origin
   printed in the capture response.
 - Use WaitFor instead of repeated Snapshots when waiting for text, a window, or an element.
-- Pass display=[i] or region=[l, t, r, b] to capture less and save tokens.
+- Pass window="name" to capture one window, or display=[i] or region=[l, t, r, b], to save tokens.
 - AI control lasts until released: call ControlStatus with release=true when the desktop
   work is done or before waiting on the user. If the user takes back control, stop and
   check ControlStatus; do not fight the user for the mouse or keyboard.

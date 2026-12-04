@@ -9,6 +9,7 @@ any other.
 import ctypes
 import logging
 import os
+import re
 from collections.abc import Iterable
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ import psutil
 import win32con
 import win32gui
 import win32process
+from fuzzywuzzy import fuzz
 from tabulate import tabulate
 
 import windows_mcp.uia as uia
@@ -26,13 +28,22 @@ from windows_mcp.tree.views import BoundingBox
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["WindowInfo", "list_windows", "windows_in_region", "windows_to_string"]
+__all__ = [
+    "WindowInfo",
+    "find_windows",
+    "list_windows",
+    "window_at",
+    "windows_in_region",
+    "windows_to_string",
+]
 
 _DWMWA_EXTENDED_FRAME_BOUNDS = 9
 _DWMWA_CLOAKED = 14
 
 #: Smaller windows are helpers such as a 16x16 pin button, not something to look at.
 _MIN_WINDOW_SIZE = 20
+#: Lowest similarity (0-100) at which a misspelled name still counts as a match.
+_FUZZY_CUTOFF = 75
 #: Points per axis at which the visible share of a window is sampled.
 _VISIBILITY_GRID = 16
 
@@ -325,6 +336,102 @@ def list_windows() -> list[WindowInfo]:
         except win32gui.error as error:
             logger.debug("Skipping window %s, it closed meanwhile: %s", handle, error)
     return windows
+
+
+def _normalize(text: str) -> str:
+    """Lower case, without ".exe", spaces and punctuation, so "VLC.exe" is "vlc"."""
+    return re.sub(r"[\W_]+", "", text.strip().casefold().removesuffix(".exe"))
+
+
+def _preference(window: WindowInfo) -> tuple[bool, bool, bool, bool, int]:
+    """Sort key that puts the main window of a program before its dialogs and tool windows."""
+    box = window.bounding_box
+    return (
+        window.status != Status.MINIMIZED,
+        not window.is_menu,
+        not window.owner,
+        window.is_foreground,
+        box.width * box.height,
+    )
+
+
+def find_windows(target: int | str, windows: list[WindowInfo]) -> list[WindowInfo]:
+    """Find the windows meant by *target*, the most likely one first.
+
+    The first rule that matches decides: handle (12345 or 0x3039), process ID, process name with
+    or without ".exe", title (equal, beginning, part of it), beginning of the process name, and
+    finally a similar name, for typing errors. Case, spaces and punctuation do not matter.
+
+    Args:
+        target: Handle, process ID, process name or title.
+        windows: The windows to search, from :func:`list_windows`.
+
+    Returns:
+        The matching windows, or an empty list.
+    """
+    text = str(target).strip()
+    number = None
+    if re.fullmatch(r"\d+|0[xX][0-9a-fA-F]+", text):
+        number = int(text, 0) if text[:2].lower() == "0x" else int(text)
+    name = _normalize(text)
+    if number is None and not name:
+        return []
+    rules = [
+        lambda window: window.handle == number,
+        lambda window: window.process_id == number,
+        lambda window: _normalize(window.process_name) == name,
+        lambda window: _normalize(window.title) == name,
+        lambda window: _normalize(window.title).startswith(name),
+        lambda window: name in _normalize(window.title),
+        lambda window: _normalize(window.process_name).startswith(name),
+    ]
+    if number is not None and text[:2].lower() == "0x":
+        rules = rules[:1]
+    elif number is not None:
+        rules = rules[:2]  # A numeric ID must never fall back to a partial title.
+    for matches in rules:
+        if found := [window for window in windows if matches(window)]:
+            return sorted(found, key=_preference, reverse=True)
+    if number is not None:
+        return []
+
+    def similarity(window: WindowInfo) -> int:
+        return max(
+            fuzz.ratio(name, _normalize(window.process_name)),
+            fuzz.ratio(name, _normalize(window.title)),
+        )
+
+    similar = [window for window in windows if similarity(window) >= _FUZZY_CUTOFF]
+    return sorted(similar, key=lambda w: (similarity(w), *_preference(w)), reverse=True)
+
+
+def window_at(x: int, y: int) -> int:
+    """Return the top-level window that gets a click at a screen position, 0 if there is none."""
+    handle = win32gui.WindowFromPoint((x, y))
+    return win32gui.GetAncestor(handle, win32con.GA_ROOT) if handle else 0
+
+
+def is_fully_visible(window: WindowInfo) -> bool:
+    """Conservatively check the screen bounds and every potentially covering window."""
+    box = window.bounding_box
+    if not any(
+        display.rect.left <= box.left
+        and display.rect.top <= box.top
+        and display.rect.right >= box.right
+        and display.rect.bottom >= box.bottom
+        for display in uia.GetDisplays()
+    ):
+        return False
+    for handle in _enumerate_handles():
+        if handle == window.handle:
+            return get_frame_box(handle) == box and not win32gui.IsIconic(handle)
+        try:
+            if win32gui.IsWindowVisible(handle) and not win32gui.IsIconic(handle):
+                if not _is_cloaked(handle) and _overlap_area(get_frame_box(handle), box):
+                    return False
+        except win32gui.error:
+            return False
+    return False
 
 
 def windows_in_region(windows: list[WindowInfo], region: BoundingBox) -> list[WindowInfo]:

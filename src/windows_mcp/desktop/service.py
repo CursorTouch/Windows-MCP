@@ -22,11 +22,13 @@ from windows_mcp.tree.service import Tree, _excluded_process_names, _window_proc
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import get_controller
 from windows_mcp.desktop import flash_overlay
+from windows_mcp.desktop import window_capture
 from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
 from urllib.parse import urljoin
 from locale import getpreferredencoding
+from collections.abc import Callable
 from typing import Literal
 from markdownify import markdownify
 from fuzzywuzzy import process
@@ -158,6 +160,7 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        window: int | str | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -173,6 +176,21 @@ class Desktop:
 
         if use_dom and not use_ui_tree:
             raise ValueError("use_dom=True requires use_ui_tree=True")
+
+        if window is not None and window != "":
+            if display_indices or region:
+                raise ValueError("window cannot be combined with display or region")
+            return self._get_window_state(
+                window,
+                use_annotation=use_annotation,
+                use_vision=use_vision,
+                use_dom=use_dom,
+                use_ui_tree=use_ui_tree,
+                scale=scale,
+                grid_lines=grid_lines,
+                max_image_size=max_image_size,
+                update_labels=update_labels,
+            )
 
         start_time = time()
         profile_enabled = _snapshot_profile_enabled()
@@ -333,25 +351,7 @@ class Desktop:
                 screenshot_capture_ms = (perf_counter() - stage_started_at) * 1000
                 stage_started_at = perf_counter()
 
-            if max_image_size:
-                scale_width = (
-                    max_image_size.width / screenshot.width
-                    if screenshot.width > max_image_size.width
-                    else 1.0
-                )
-                scale_height = (
-                    max_image_size.height / screenshot.height
-                    if screenshot.height > max_image_size.height
-                    else 1.0
-                )
-                scale = min(scale, scale_width, scale_height)
-
-            applied_scale = scale
-            if scale != 1.0:
-                screenshot = screenshot.resize(
-                    (int(screenshot.width * scale), int(screenshot.height * scale)),
-                    Image.LANCZOS,
-                )
+            screenshot, applied_scale = self._scale_screenshot(screenshot, scale, max_image_size)
 
             if profile_enabled:
                 screenshot_resize_ms = (perf_counter() - stage_started_at) * 1000
@@ -411,6 +411,168 @@ class Desktop:
         end_time = time()
         logger.info(f"Desktop State capture took {end_time - start_time:.2f} seconds")
         return desktop_state
+
+    @staticmethod
+    def _scale_screenshot(
+        screenshot: Image.Image, scale: float, max_image_size: Size | None
+    ) -> tuple[Image.Image, float]:
+        """Scale a screenshot down by *scale*, or further if it is still above the cap.
+
+        Returns:
+            The screenshot and the scale that was applied.
+        """
+        if max_image_size:
+            scale = min(
+                scale,
+                max_image_size.width / screenshot.width,
+                max_image_size.height / screenshot.height,
+            )
+        if scale != 1.0:
+            screenshot = screenshot.resize(
+                (int(screenshot.width * scale), int(screenshot.height * scale)),
+                Image.LANCZOS,
+            )
+        return screenshot, scale
+
+    def _get_window_state(
+        self,
+        target: int | str,
+        *,
+        use_annotation: bool,
+        use_vision: bool,
+        use_dom: bool,
+        use_ui_tree: bool,
+        scale: float,
+        grid_lines: tuple[int, int] | None,
+        max_image_size: Size | None,
+        update_labels: bool,
+    ) -> DesktopState:
+        """Capture one window with its open menus instead of the desktop.
+
+        The window may be covered or minimized, and it stays that way. The UI tree holds only
+        elements that a click reaches: those of other windows, and those that another window
+        covers, are left out.
+
+        Args:
+            target: Handle, process ID, process name or title, see find_windows().
+
+        Returns:
+            The state of that window. Its position is the screenshot_region, which is None for a
+            minimized window.
+
+        Raises:
+            ValueError: If there is no such window or no picture of it can be taken.
+        """
+        start_time = time()
+        windows = win32_windows.list_windows()
+        matches = win32_windows.find_windows(target, windows)
+        if not matches:
+            names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
+            raise ValueError(f"No window found for {target!r}. Open windows: {names or 'none'}")
+        window = matches[0]
+
+        capture = None
+        menus = window_capture.open_menus_of(window, windows)
+        box = window_capture.union_box([window.bounding_box, *(m.bounding_box for m in menus)])
+        notes = []
+        if use_vision:
+            capture = window_capture.capture_window(
+                window,
+                windows,
+                lambda part: self.get_screenshot(
+                    uia.Rect(part.left, part.top, part.right, part.bottom)
+                ),
+            )
+            menus, box, notes = capture.menus, capture.bounding_box, capture.notes
+        minimized = window.status == Status.MINIMIZED
+        if capture is not None and not capture.from_screen and not minimized:
+            # get_screenshot() shows the flash for a picture that was copied from the screen.
+            flash_overlay.show_capture_flash(uia.Rect(box.left, box.top, box.right, box.bottom))
+
+        tree_state = TreeState(
+            status=True,
+            root_node=TreeElementNode(
+                name="Desktop",
+                control_type="PaneControl",
+                bounding_box=box,
+                center=box.get_center(),
+                window_name="Desktop",
+                metadata={},
+            ),
+        )
+        if use_ui_tree and minimized:
+            notes.append("UI elements are not available while the window is minimized.")
+        elif use_ui_tree:
+            own_handles = {window.handle, *(menu.handle for menu in menus)}
+            tree_state = self.tree.get_state(
+                window.handle, [menu.handle for menu in menus], use_dom=use_dom
+            )
+            inside = self._filter_tree_state_to_region(tree_state, box)
+            tree_state = self._filter_tree_state_to_region(
+                tree_state, box, lambda x, y: win32_windows.window_at(x, y) in own_handles
+            )
+            covered = (len(inside.interactive_nodes) + len(inside.scrollable_nodes)) - (
+                len(tree_state.interactive_nodes) + len(tree_state.scrollable_nodes)
+            )
+            if covered:
+                notes.append(
+                    f"{covered} UI elements are left out because other windows cover them. "
+                    'App mode="switch" brings the window to the front.'
+                )
+        if not minimized and window.visible_percent < 100:
+            notes.append(
+                f"Only {window.visible_percent}% of the window is visible on the screen. "
+                "A click reaches only the visible part."
+            )
+
+        cursor_position = self.get_cursor_location()
+        if minimized or not self._point_in_region(cursor_position, box):
+            cursor_position = None
+
+        screenshot = original_size = applied_scale = None
+        if capture is not None:
+            screenshot = capture.image
+            if use_annotation and not minimized:
+                screenshot = self.get_annotated_screenshot(
+                    nodes=tree_state.interactive_nodes,
+                    cursor_pos=cursor_position,
+                    grid_lines=grid_lines,
+                    capture_rect=uia.Rect(box.left, box.top, box.right, box.bottom),
+                    screenshot=screenshot,
+                )
+            elif grid_lines:
+                self._draw_grid_lines(screenshot, grid_lines)
+            original_size = Size(width=screenshot.width, height=screenshot.height)
+            screenshot, applied_scale = self._scale_screenshot(screenshot, scale, max_image_size)
+
+        desktop_state = DesktopState(
+            active_desktop={},
+            all_desktops=[],
+            active_window=None,
+            windows=[],
+            screenshot=screenshot,
+            cursor_position=cursor_position,
+            screenshot_original_size=original_size,
+            screenshot_scale=applied_scale,
+            screenshot_region=None if minimized else box,
+            screenshot_backend=self._window_backend(capture),
+            tree_state=tree_state,
+            capture_sec=time() - start_time,
+            window_list=matches,
+            captured_window=window,
+            capture_notes=notes,
+        )
+        if update_labels:
+            self.desktop_state = desktop_state
+        logger.info(f"Window capture took {desktop_state.capture_sec:.2f} seconds")
+        return desktop_state
+
+    def _window_backend(self, capture: "window_capture.WindowCapture | None") -> str | None:
+        if capture is None:
+            return None
+        if capture.from_screen:
+            return getattr(self, "_last_screenshot_backend", None)
+        return "printwindow"
 
     def get_window_status(self, control: uia.Control) -> Status:
         if uia.IsIconic(control.NativeWindowHandle):
@@ -1813,8 +1975,10 @@ class Desktop:
         cursor_pos: tuple[int, int] | None = None,
         grid_lines: tuple[int, int] | None = None,
         capture_rect: uia.Rect | None = None,
+        screenshot: Image.Image | None = None,
     ) -> Image.Image:
-        screenshot = self.get_screenshot(capture_rect=capture_rect)
+        if screenshot is None:
+            screenshot = self.get_screenshot(capture_rect=capture_rect)
         annotated_screenshot = screenshot.copy()
         draw = ImageDraw.Draw(annotated_screenshot)
         image_width, image_height = annotated_screenshot.size
@@ -1968,10 +2132,13 @@ class Desktop:
         return filtered_windows
 
     def _filter_tree_node_to_region(
-        self, node: TreeElementNode, region: BoundingBox
+        self,
+        node: TreeElementNode,
+        region: BoundingBox,
+        is_reachable: Callable[[int, int], bool] | None = None,
     ) -> TreeElementNode | None:
         clipped_box = self._clip_bounding_box_to_region(node.bounding_box, region)
-        if clipped_box is None:
+        if clipped_box is None or not self._is_center_reachable(clipped_box, is_reachable):
             return None
         return TreeElementNode(
             name=node.name,
@@ -1982,9 +2149,21 @@ class Desktop:
             metadata=node.metadata,
         )
 
-    def _filter_scroll_node_to_region(self, node, region: BoundingBox):
+    @staticmethod
+    def _is_center_reachable(
+        box: BoundingBox, is_reachable: Callable[[int, int], bool] | None
+    ) -> bool:
+        center = box.get_center()
+        return is_reachable is None or is_reachable(center.x, center.y)
+
+    def _filter_scroll_node_to_region(
+        self,
+        node,
+        region: BoundingBox,
+        is_reachable: Callable[[int, int], bool] | None = None,
+    ):
         clipped_box = self._clip_bounding_box_to_region(node.bounding_box, region)
-        if clipped_box is None:
+        if clipped_box is None or not self._is_center_reachable(clipped_box, is_reachable):
             return None
         return node.__class__(
             name=node.name,
@@ -2018,6 +2197,9 @@ class Desktop:
 
         if node.element_type != "desktop" and clipped_box is None and not filtered_children:
             return None
+        if node.element is not None and id(node.element) not in clipped_elements:
+            if not filtered_children:
+                return None  # A click does not reach it, see is_reachable.
 
         filtered_node = SemanticNode(
             control_type=node.control_type,
@@ -2034,19 +2216,29 @@ class Desktop:
         filtered_node.children = filtered_children
         return filtered_node
 
-    def _filter_tree_state_to_region(self, tree_state, region: BoundingBox):
+    def _filter_tree_state_to_region(
+        self,
+        tree_state,
+        region: BoundingBox,
+        is_reachable: Callable[[int, int], bool] | None = None,
+    ):
+        """Keep the elements inside *region*, clipped to it.
+
+        With *is_reachable*, elements are also left out if it returns False for their center,
+        the point a click on their label goes to.
+        """
         # Each kept element's clipped copy, by the original's id(), for the filtered UI tree.
         clipped_elements = {}
         filtered_interactive_nodes = []
         for node in tree_state.interactive_nodes:
-            filtered_node = self._filter_tree_node_to_region(node, region)
+            filtered_node = self._filter_tree_node_to_region(node, region, is_reachable)
             if filtered_node is not None:
                 filtered_interactive_nodes.append(filtered_node)
                 clipped_elements[id(node)] = filtered_node
 
         filtered_scrollable_nodes = []
         for node in tree_state.scrollable_nodes:
-            filtered_node = self._filter_scroll_node_to_region(node, region)
+            filtered_node = self._filter_scroll_node_to_region(node, region, is_reachable)
             if filtered_node is not None:
                 filtered_scrollable_nodes.append(filtered_node)
                 clipped_elements[id(node)] = filtered_node
