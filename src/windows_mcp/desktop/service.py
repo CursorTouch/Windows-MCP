@@ -35,6 +35,7 @@ from windows_mcp.tree.host_process import (
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
+from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
 from collections.abc import Callable, Iterator
@@ -384,9 +385,10 @@ class Desktop:
         )
         screenshot_region = self._rect_to_bounding_box(capture_rect) if capture_rect else None
 
-        # Fast path for Screenshot tool (use_ui_tree=False): skip window enumeration.
+        # Fast path for Screenshot tool (use_ui_tree=False): list the windows with Win32.
         # UIAutomation calls (get_controls_handles / get_windows / get_active_window)
         # can hang when an app is launching and not responding to WM messages.
+        window_list = None
         if use_ui_tree:
             controls_handles = self.get_controls_handles()  # Taskbar,Program Manager,Apps, Dialogs
             windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
@@ -411,6 +413,13 @@ class Desktop:
             active_window_handle = None
             host_handles = []
             focused_host_handle = None
+            try:
+                window_list = win32_windows.list_windows()
+                if screenshot_region:
+                    window_list = win32_windows.windows_in_region(window_list, screenshot_region)
+            except Exception:
+                # The picture is what was asked for, so it is returned without the list.
+                logger.warning("Could not list the windows", exc_info=True)
 
         try:
             active_desktop = get_current_desktop()
@@ -657,6 +666,7 @@ class Desktop:
                 1 for handle in host_handles if handle != focused_host_handle
             ),
             active_window_is_host=focused_host_handle is not None,
+            window_list=window_list,
         )
         if update_labels:
             # Click, Type, Scroll, Move and the Multi tools resolve label=<id> against the

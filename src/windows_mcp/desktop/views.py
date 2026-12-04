@@ -3,7 +3,11 @@ from windows_mcp.tree.views import TreeState, BoundingBox
 from dataclasses import dataclass
 from tabulate import tabulate
 from PIL.Image import Image
+from typing import TYPE_CHECKING
 from enum import Enum
+
+if TYPE_CHECKING:
+    from windows_mcp.desktop.window_list import WindowInfo
 
 
 class Browser(Enum):
@@ -87,6 +91,8 @@ class DesktopState:
     # The one in front is not counted here: `active_window_is_host` stands for it.
     host_windows_not_listed: int = 0
     active_window_is_host: bool = False
+    #: Windows read with Win32, for captures without the UI tree. None if they were not read.
+    window_list: "list[WindowInfo] | None" = None
 
     def active_desktop_to_string(self):
         desktop_name = self.active_desktop.get("name")
