@@ -78,7 +78,7 @@ def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="App",
         description=(
-            "Open, switch to, or resize an application. Keywords: open, start, launch, program, application, window, focus, resize. Modes: 'launch' (Start Menu name), 'launch_executable' (executable path plus argv and optional cwd), 'switch' (focus a window), 'resize'. Prefer background launches; ask before an action known to take focus from the user, unless they already agreed."
+            "Open, switch to, resize, minimize, maximize or restore an application. Keywords: open, start, launch, program, application, window, focus, resize, minimize, maximize, restore. Modes: 'launch' (Start Menu name), 'launch_executable' (executable path plus argv and optional cwd), 'switch' (focus a window), 'resize', 'minimize', 'maximize', 'restore'; without a name the last four act on the active window. Prefer background launches; ask before an action known to take focus from the user, unless they already agreed."
         ),
         annotations=ToolAnnotations(
             title="App",
@@ -90,8 +90,10 @@ def register(mcp, *, get_desktop, get_analytics):
     )
     @with_analytics(get_analytics(), "App-Tool", run_sync_in_thread=False)
     def app_tool(
-        mode: Literal["launch", "launch_executable", "resize", "switch"] = "launch",
-        name: str | None = None,
+        mode: Literal[
+            "launch", "launch_executable", "resize", "switch", "minimize", "maximize", "restore"
+        ] = "launch",
+        name: str | int | None = None,
         window_loc: list[int] | str | None = None,
         window_size: list[int] | str | None = None,
         executable: str | None = None,
@@ -113,6 +115,10 @@ def register(mcp, *, get_desktop, get_analytics):
                 )
             return _launch_executable(executable, args, cwd)
 
+        # A window handle or process ID may arrive as a number.
+        name = str(name) if isinstance(name, int) else name
         window_loc = _as_int_list(window_loc, "window_loc")
         window_size = _as_int_list(window_size, "window_size")
+        if mode in ("minimize", "maximize", "restore") and (window_loc or window_size):
+            raise ValueError('window_loc and window_size require mode="resize"')
         return get_desktop().app(mode, name, window_loc, window_size)

@@ -934,12 +934,14 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by program or title. Returns (window, error_msg).
+        """Find a window by program, title, handle or process ID. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
         otherwise do so only when desktop_state is absent or empty.
         """
+        if win32_windows.is_window_id(name) and (window := self._find_unlisted_window(name)):
+            return window, ""
         if refresh_state or self.desktop_state is None or not self.desktop_state.windows:
             # Matching a title needs only the top-level windows. get_state() would also walk
             # the UI tree of every window, and one app that does not answer a UIA request
@@ -952,10 +954,14 @@ class Desktop:
                 if w is not None
             ]
         if not window_list:
+            if window := self._find_unlisted_window(name):
+                return window, ""
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
         window = self._match_window(name, window_list)
         if window is None:
+            if window := self._find_unlisted_window(name):
+                return window, ""
             titles = [window.name for window in window_list]
             message = f"Application {name.title()} not found."
             similar = process.extractBests(
@@ -1067,6 +1073,43 @@ class Desktop:
         note = host_windows_note(count_host_windows(self.get_controls_handles()))
         return f" {note}" if note else ""
 
+    @staticmethod
+    def _find_win32_window(
+        name: str, windows: list[win32_windows.WindowInfo]
+    ) -> win32_windows.WindowInfo | None:
+        """Find a window by handle, process ID, process name or title in the Win32 list.
+
+        Titles follow the same rules as in _find_window_by_name(): a similar name is not enough,
+        since the caller wants to change the window. A number is never a part of a title: the
+        handle of a closed window must not hit "Report 200".
+        """
+        if win32_windows.is_window_id(name):
+            return next(iter(win32_windows.find_windows(name, windows)), None)
+        if found := win32_windows.windows_of_process(name, windows):
+            return found[0]
+        browsers = {w.title for w in windows if Browser.has_process(w.process_name)}
+        title = find_window_title(name, [w.title for w in windows if w.title], browsers)
+        return next((w for w in windows if title and w.title == title), None)
+
+    def _find_unlisted_window(self, name: str) -> "Window | None":
+        """Find a window that UI Automation does not list, such as a minimized Qt program.
+
+        The windows of the program that launched the server stay out, see is_host_window().
+        """
+        windows = [w for w in win32_windows.list_windows() if not is_host_window(w.handle)]
+        window = self._find_win32_window(name, windows)
+        if window is None:
+            return None
+        return Window(
+            name=window.title or window.process_name,
+            is_browser=Browser.has_process(window.process_name),
+            depth=window.z_order,
+            status=window.status,
+            bounding_box=window.bounding_box,
+            handle=window.handle,
+            process_id=window.process_id,
+        )
+
     def resize_app(
         self, name: str | None = None, size: tuple[int, int] = None, loc: tuple[int, int] = None
     ) -> tuple[str, int]:
@@ -1105,9 +1148,73 @@ class Desktop:
             window_control.MoveWindow(x, y, width, height)
             return (f"{target_window.name} resized to {width}x{height} at {x},{y}.", 0)
 
+    def change_window_state(
+        self, mode: Literal["minimize", "maximize", "restore"], name: str | None = None
+    ) -> str:
+        """Minimize, maximize or restore a window.
+
+        Restore works like the button in the title bar: a minimized window comes back as it was
+        before, which may be maximized, and a maximized one becomes a normal window.
+
+        Args:
+            mode: What to do.
+            name: Title, process name, handle or process ID. None means the window in front.
+
+        Returns:
+            What the window is now.
+
+        Raises:
+            ValueError: If there is no such window or it did not change within a second.
+        """
+        windows = win32_windows.list_windows()
+        if name is not None:
+            window = self._find_win32_window(name, windows)
+            if window is None:
+                raise ValueError(f"No window found for {name!r}.")
+        else:
+            window = next((window for window in windows if window.is_foreground), None)
+            if window is None:
+                raise ValueError("No active window found")
+        handle, title = window.handle, window.title or window.process_name
+
+        def current() -> Status:
+            if not win32gui.IsWindow(handle):
+                raise ValueError(f"The window {title} has closed.")
+            if uia.IsIconic(handle):
+                return Status.MINIMIZED
+            return Status.MAXIMIZED if uia.IsZoomed(handle) else Status.NORMAL
+
+        before = current()
+        reached = {
+            "minimize": {Status.MINIMIZED},
+            "maximize": {Status.MAXIMIZED},
+            "restore": {Status.NORMAL, Status.MAXIMIZED} - {before},
+        }[mode]
+        if before in reached or (mode == "restore" and before == Status.NORMAL):
+            return f"{title} is already {before.value.lower()}."
+
+        command = {
+            "minimize": win32con.SW_MINIMIZE,
+            "maximize": win32con.SW_MAXIMIZE,
+            "restore": win32con.SW_RESTORE,
+        }[mode]
+        # ShowWindow waits for the program. The Async version only asks it, so a hung program
+        # cannot hold the call, and the state is read back instead.
+        if not ctypes.windll.user32.ShowWindowAsync(handle, command):
+            raise ValueError(f"Windows could not change the state of {title}.")
+        deadline = perf_counter() + 1.0
+        while (status := current()) not in reached:
+            if perf_counter() >= deadline:
+                raise ValueError(
+                    f"{title} is still {status.value.lower()} after 1 second. "
+                    "The program may be busy or not support this."
+                )
+            sleep(0.05)
+        return f"{title} is now {status.value.lower()}."
+
     def app(
         self,
-        mode: Literal["launch", "switch", "resize"],
+        mode: Literal["launch", "switch", "resize", "minimize", "maximize", "restore"],
         name: str | None = None,
         loc: tuple[int, int] | None = None,
         size: tuple[int, int] | None = None,
@@ -1146,6 +1253,8 @@ class Desktop:
                     raise ValueError(response)
                 else:
                     return response
+            case "minimize" | "maximize" | "restore":
+                return self.change_window_state(mode, name)
 
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""

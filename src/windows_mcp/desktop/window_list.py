@@ -358,12 +358,25 @@ def _preference(window: WindowInfo) -> tuple[bool, bool, bool, bool, int]:
     )
 
 
+def is_window_id(target: int | str) -> bool:
+    """True if *target* has the form of a window handle or process ID, such as 12345 or 0x3039."""
+    return re.fullmatch(r"\d+|0[xX][0-9a-fA-F]+", str(target).strip()) is not None
+
+
+def windows_of_process(name: str, windows: list[WindowInfo]) -> list[WindowInfo]:
+    """Return the windows of the program *name*, with or without ".exe", the main window first."""
+    wanted = name.strip().casefold().removesuffix(".exe")
+    found = [w for w in windows if w.process_name.casefold().removesuffix(".exe") == wanted]
+    return sorted(found, key=_preference, reverse=True) if wanted else []
+
+
 def find_windows(target: int | str, windows: list[WindowInfo]) -> list[WindowInfo]:
     """Find the windows meant by *target*, the most likely one first.
 
     The first rule that matches decides: handle (12345 or 0x3039), process ID, process name with
     or without ".exe", title (equal, beginning, part of it), beginning of the process name, and
-    finally a similar name, for typing errors. Case, spaces and punctuation do not matter.
+    finally a similar name, for typing errors. Case, spaces and punctuation do not matter. A plain
+    number can be a whole title too ("2048"), but never a part of one.
 
     Args:
         target: Handle, process ID, process name or title.
@@ -374,7 +387,7 @@ def find_windows(target: int | str, windows: list[WindowInfo]) -> list[WindowInf
     """
     text = str(target).strip()
     number = None
-    if re.fullmatch(r"\d+|0[xX][0-9a-fA-F]+", text):
+    if is_window_id(text):
         number = int(text, 0) if text[:2].lower() == "0x" else int(text)
     name = _normalize(text)
     if number is None and not name:
@@ -391,7 +404,7 @@ def find_windows(target: int | str, windows: list[WindowInfo]) -> list[WindowInf
     if number is not None and text[:2].lower() == "0x":
         rules = rules[:1]
     elif number is not None:
-        rules = rules[:2]  # A numeric ID must never fall back to a partial title.
+        rules = rules[:4]  # A numeric ID must never fall back to a partial title.
     for matches in rules:
         if found := [window for window in windows if matches(window)]:
             return sorted(found, key=_preference, reverse=True)

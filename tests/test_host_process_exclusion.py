@@ -8,6 +8,7 @@ import pytest
 import windows_mcp.uia as uia
 from windows_mcp.desktop.service import Desktop
 from windows_mcp.desktop.views import DesktopState, Status, Window
+from windows_mcp.desktop.window_list import WindowInfo
 from windows_mcp.tools import _snapshot_helpers as helpers
 from windows_mcp.tools.input import _matches_wait_condition
 from windows_mcp.tree import host_process
@@ -434,6 +435,29 @@ class TestSnapshotSaysWhatItLeftOut:
 
 class TestAppSaysWhatItLeftOut:
     """`App` cannot find the launching program's window by name; it says why."""
+
+    @pytest.fixture(autouse=True)
+    def _win32_windows(self, monkeypatch):
+        """The Win32 list names every window, those of the launching program too."""
+        box = BoundingBox(left=0, top=0, right=800, bottom=600, width=800, height=600)
+        windows = [
+            WindowInfo(
+                handle=handle,
+                title="main.py - Visual Studio Code",
+                class_name="Chrome_WidgetWin_1",
+                process_id=handle,
+                process_name="Code.exe",
+                status=Status.NORMAL,
+                bounding_box=box,
+            )
+            for handle in (1013, 1012)
+        ]
+        # With the check switched off they would be found, and the test for that needs a name
+        # that is not found.
+        monkeypatch.setattr(
+            "windows_mcp.desktop.window_list.list_windows",
+            lambda: windows if host_process.host_exclusion_enabled() else [],
+        )
 
     @staticmethod
     def _desktop(listed: list[Window]) -> Desktop:
