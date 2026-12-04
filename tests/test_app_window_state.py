@@ -1,0 +1,178 @@
+"""App modes minimize, maximize and restore."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import win32con
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
+
+from windows_mcp.desktop import service
+from windows_mcp.desktop.service import Desktop
+from windows_mcp.desktop.views import Status
+from windows_mcp.desktop.window_list import WindowInfo
+from windows_mcp.tools import app
+from windows_mcp.tree.views import BoundingBox
+
+NORMAL, MAXIMIZED, MINIMIZED = Status.NORMAL, Status.MAXIMIZED, Status.MINIMIZED
+
+
+def _window(title: str, handle: int, is_foreground: bool = False) -> WindowInfo:
+    return WindowInfo(
+        title=title,
+        class_name="AppClass",
+        process_name=f"app{handle}.exe",
+        is_foreground=is_foreground,
+        status=Status.NORMAL,
+        bounding_box=BoundingBox(left=0, top=0, right=800, bottom=600, width=800, height=600),
+        handle=handle,
+        process_id=handle,
+    )
+
+
+EDITOR, PLAYER = (
+    _window("Untitled - Notepad", 100, is_foreground=True),
+    _window("Media Player", 200),
+)
+
+
+@pytest.fixture
+def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
+    """A Desktop with two windows. *delay* is how often the old state is read after a command."""
+    desktop = Desktop.__new__(Desktop)
+    desktop.desktop_state = None
+    desktop.get_windows = Mock(return_value=([], set()))  # UI Automation is not needed.
+    desktop.windows = [EDITOR, PLAYER]
+    desktop.states = {100: NORMAL, 200: NORMAL}
+    desktop.before_minimizing = NORMAL
+    monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: h in desktop.states)
+    desktop.commands = []
+    desktop.delay = 0
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(service.win32_windows, "list_windows", lambda: desktop.windows)
+
+    def show_window_async(handle: int, command: int) -> int:
+        desktop.commands.append((handle, command))
+        target = {win32con.SW_MINIMIZE: MINIMIZED, win32con.SW_MAXIMIZE: MAXIMIZED}.get(command)
+        if target is None:
+            was_minimized = desktop.states[handle] == MINIMIZED
+            target = desktop.before_minimizing if was_minimized else NORMAL
+        desktop.pending = (handle, target)
+        return 1
+
+    def sleep(seconds: float) -> None:
+        clock.now += seconds
+        desktop.delay -= 1
+
+    def state(handle: int) -> Status:
+        if getattr(desktop, "pending", None) and desktop.delay <= 0:
+            changed, target = desktop.pending
+            desktop.states[changed], desktop.pending = target, None
+        return desktop.states[handle]
+
+    monkeypatch.setattr(service.uia, "IsIconic", lambda handle: state(handle) == MINIMIZED)
+    monkeypatch.setattr(service.uia, "IsZoomed", lambda handle: state(handle) == MAXIMIZED)
+    monkeypatch.setattr(
+        service.ctypes,
+        "windll",
+        SimpleNamespace(user32=SimpleNamespace(ShowWindowAsync=show_window_async)),
+    )
+    monkeypatch.setattr(service, "perf_counter", lambda: clock.now)
+    monkeypatch.setattr(service, "sleep", sleep)
+    return desktop
+
+
+@pytest.mark.parametrize(
+    ("mode", "before", "after", "command"),
+    [
+        ("minimize", NORMAL, MINIMIZED, win32con.SW_MINIMIZE),
+        ("minimize", MAXIMIZED, MINIMIZED, win32con.SW_MINIMIZE),
+        ("maximize", NORMAL, MAXIMIZED, win32con.SW_MAXIMIZE),
+        ("maximize", MINIMIZED, MAXIMIZED, win32con.SW_MAXIMIZE),
+        ("restore", MINIMIZED, NORMAL, win32con.SW_RESTORE),
+        ("restore", MAXIMIZED, NORMAL, win32con.SW_RESTORE),
+    ],
+)
+def test_state_changes(desktop, mode, before, after, command) -> None:
+    desktop.states[PLAYER.handle] = before
+    desktop.delay = 3  # The program reacts a little later.
+
+    assert desktop.app(mode, "media player") == f"Media Player is now {after.value.lower()}."
+
+    assert desktop.states == {100: NORMAL, 200: after}
+    assert desktop.commands == [(PLAYER.handle, command)]
+
+
+def test_restore_brings_back_a_window_that_was_maximized(desktop) -> None:
+    desktop.states[PLAYER.handle] = MINIMIZED
+    desktop.before_minimizing = MAXIMIZED
+
+    assert desktop.app("restore", "media player") == "Media Player is now maximized."
+
+
+@pytest.mark.parametrize(
+    ("mode", "state"), [("minimize", MINIMIZED), ("maximize", MAXIMIZED), ("restore", NORMAL)]
+)
+def test_nothing_to_do(desktop, mode, state) -> None:
+    desktop.states[PLAYER.handle] = state
+
+    expected = f"Media Player is already {state.value.lower()}."
+    assert desktop.app(mode, "media player") == expected
+    assert desktop.commands == []
+
+
+@pytest.mark.parametrize("name", ["app200.exe", "200", "Media Player"])
+def test_window_is_found_by_process_name_handle_or_title(desktop, name) -> None:
+    assert desktop.app("minimize", name) == "Media Player is now minimized."
+
+
+def test_without_a_name_the_window_in_front_is_changed(desktop) -> None:
+    assert desktop.app("minimize") == "Untitled - Notepad is now minimized."
+
+
+def test_a_program_that_does_not_react_is_an_error_after_one_second(desktop) -> None:
+    desktop.delay = 1000
+
+    with pytest.raises(ValueError, match="Media Player is still normal after 1 second"):
+        desktop.app("maximize", "media player")
+
+
+@pytest.mark.parametrize(("name", "error"), [("photoshop", "No window found"), (None, "No active")])
+def test_no_such_window(desktop, name, error) -> None:
+    desktop.windows = [PLAYER]
+
+    with pytest.raises(ValueError, match=error):
+        desktop.app("minimize", name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["media player", "200", 200])
+async def test_app_tool(desktop, name) -> None:
+    server = FastMCP("app-window-state-test")
+    app.register(server, get_desktop=lambda: desktop, get_analytics=lambda: None)
+
+    async with Client(server) as client:
+        result = await client.call_tool("App", {"mode": "maximize", "name": name})
+        with pytest.raises(ToolError, match="require mode"):
+            await client.call_tool("App", {"mode": "minimize", "window_size": [640, 480]})
+
+    assert result.content[0].text == "Media Player is now maximized."
+
+
+def test_switch_finds_a_window_that_ui_automation_does_not_list(desktop, monkeypatch) -> None:
+    # A minimized Qt program such as VLC has no WindowPattern, so get_windows() leaves it out.
+    desktop.states[PLAYER.handle] = MINIMIZED
+    desktop.get_windows.return_value = ([SimpleNamespace(name=EDITOR.title)], {EDITOR.handle})
+    desktop.bring_window_to_top = Mock()
+    monkeypatch.setattr(service.win32gui, "GetForegroundWindow", lambda: PLAYER.handle)
+
+    assert "Restored Media Player" in desktop.app("switch", "media player")
+
+    desktop.bring_window_to_top.assert_called_once_with(PLAYER.handle)
+
+
+def test_closed_window_cannot_report_success(desktop, monkeypatch) -> None:
+    monkeypatch.setattr(service.win32gui, "IsWindow", lambda _: False)
+    with pytest.raises(ValueError, match="has closed"):
+        desktop.app("restore", "media player")
