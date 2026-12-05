@@ -94,6 +94,8 @@ Workflow:
 - AI control lasts until released: call ControlStatus with release=true when the desktop
   work is done or before waiting on the user. If the user takes back control, stop and
   check ControlStatus; do not fight the user for the mouse or keyboard.
+  If ControlStatus reports enabled=false (state="disabled"), control coordination is off:
+  every tool still works and there is nothing to take or release.
 
 PowerShell, FileSystem, Registry, and Process act on the real system with no undo. Confirm
 destructive changes with the user first.
