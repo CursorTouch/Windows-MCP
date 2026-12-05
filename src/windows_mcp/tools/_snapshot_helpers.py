@@ -15,6 +15,7 @@ from textwrap import dedent
 from windows_mcp.desktop.service import Desktop, Size
 from windows_mcp.desktop.utils import remove_private_use_chars, repair_surrogates
 from windows_mcp.desktop.views import DesktopState
+from windows_mcp.desktop.window_list import windows_to_string
 
 
 logger = logging.getLogger(__name__)
@@ -113,7 +114,7 @@ def _as_region(value: list | str | None) -> list | None:
     return json.loads(value)
 
 
-WINDOWS_NOT_LISTED = "Not listed: Screenshot skips window enumeration. Call Snapshot for windows."
+WINDOWS_NOT_LISTED = "Not listed: the windows could not be read. Call Snapshot for windows."
 UI_TREE_NOT_LISTED = (
     "Not listed: use_ui_tree=False skips the UI tree. Call Snapshot with use_ui_tree=True "
     "for elements."
@@ -197,10 +198,16 @@ def capture_desktop_state(
         windows = desktop_state.windows_to_string()
         active_window = desktop_state.active_window_to_string()
     else:
-        # The fast path never enumerates windows or walks the UI tree (see
-        # Desktop.get_state), so empty lists here mean "not looked at", not "there are none".
-        windows = active_window = WINDOWS_NOT_LISTED
+        # The fast path reads the windows with Win32 and never walks the UI tree (see
+        # Desktop.get_state), so an empty tree means "not looked at", not "there are none".
         semantic_tree = UI_TREE_NOT_LISTED
+        window_list = desktop_state.window_list
+        if window_list is None:
+            windows = active_window = WINDOWS_NOT_LISTED
+        else:
+            focused = [window for window in window_list if window.is_foreground]
+            active_window = windows_to_string(focused) if focused else "No active window found"
+            windows = windows_to_string([w for w in window_list if not w.is_foreground])
     active_desktop = desktop_state.active_desktop_to_string()
     all_desktops = desktop_state.desktops_to_string()
     if profile_enabled:
