@@ -131,12 +131,14 @@ def test_find_window_by_name_lists_windows_without_tree_walk(sample_window, refr
     desktop.get_windows.assert_called_once_with()
 
 
-def test_find_window_by_name_reports_empty_window_list():
+def test_find_window_by_name_reports_empty_window_list(monkeypatch):
+    from windows_mcp.desktop import window_list
+    monkeypatch.setattr(window_list, "list_windows", lambda: [])
     desktop = Desktop.__new__(Desktop)
     desktop.desktop_state = None
     desktop.get_windows = Mock(return_value=([], set()))
 
-    assert desktop._find_window_by_name("Notepad") == (None, "No windows found on the desktop.")
+    assert desktop._find_window_by_name("Notepad") == (None, "Application Notepad not found.")
 
 
 def _window(

@@ -73,10 +73,11 @@ def register(mcp, *, get_desktop, get_analytics):
         name="App",
         description=(
             "Open/start/launch applications and manage windows. Keywords: open, start, launch, program, "
-            "application, window, foreground, focus, resize. Four modes: 'launch' (opens an application "
+            "application, window, foreground, focus, resize, minimize, maximize, restore. Modes: 'launch' (opens an application "
             "by Start Menu name), 'launch_executable' (strictly launches one executable path with separated "
-            "argv and optional cwd), 'resize' (adjusts a named or active window), and 'switch' (brings a "
-            "specific window into focus). Prefer background execution when supported. If launching an application is known to take focus or disrupt the user, obtain permission first, reusing existing authorization. Relaxed policy does not gate launch modes; this guidance is not server-enforced approval."
+            "argv and optional cwd), 'resize' (adjusts a named or active window), 'switch' (brings a "
+            "specific window into focus), and 'minimize', 'maximize' and 'restore' (change the state of a "
+            "named or active window). Prefer background execution when supported. If launching an application is known to take focus or disrupt the user, obtain permission first, reusing existing authorization. Relaxed policy does not gate launch modes; this guidance is not server-enforced approval."
         ),
         annotations=ToolAnnotations(
             title="App",
@@ -88,8 +89,10 @@ def register(mcp, *, get_desktop, get_analytics):
     )
     @with_analytics(get_analytics(), "App-Tool", run_sync_in_thread=False)
     def app_tool(
-        mode: Literal["launch", "launch_executable", "resize", "switch"] = "launch",
-        name: str | None = None,
+        mode: Literal[
+            "launch", "launch_executable", "resize", "switch", "minimize", "maximize", "restore"
+        ] = "launch",
+        name: str | int | None = None,
         window_loc: list[int] | str | None = None,
         window_size: list[int] | str | None = None,
         executable: str | None = None,
@@ -111,6 +114,10 @@ def register(mcp, *, get_desktop, get_analytics):
                 )
             return _launch_executable(executable, args, cwd)
 
+        # A window handle or process ID may arrive as a number.
+        name = str(name) if isinstance(name, int) else name
         window_loc = _as_int_list(window_loc, "window_loc")
         window_size = _as_int_list(window_size, "window_size")
+        if mode in ("minimize", "maximize", "restore") and (window_loc or window_size):
+            raise ValueError('window_loc and window_size require mode="resize"')
         return get_desktop().app(mode, name, window_loc, window_size)
