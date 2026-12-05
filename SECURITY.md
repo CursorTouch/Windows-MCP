@@ -156,7 +156,7 @@ These tools only read information without making changes:
 ### 5. **Data Protection**
 
 - Be aware that **Snapshot** captures screenshots that may contain sensitive information
-- **Scrape** may fetch content from untrusted websites
+- **Scrape** may fetch content from untrusted websites. A page can carry text written to steer the AI agent (indirect prompt injection), for example into running commands with Shell or writing files. Scrape returns page text inside `<untrusted_web_content>` tags and marks it as data, not instructions, which lowers this risk but cannot remove it: keep your MCP client's confirmation step on for high-risk tools when the agent browses the web
 - Avoid using Windows-MCP in environments with highly sensitive data
 - Consider disabling screenshot functionality (`use_vision=False`) when handling confidential information
 
