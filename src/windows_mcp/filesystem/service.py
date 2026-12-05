@@ -118,6 +118,15 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
                             return f'Error: The requested lines add up to more than {MAX_READ_SIZE:,} characters. Use a smaller limit or the PowerShell tool.'
                         selected.append(piece)
                 content = ''.join(selected)
+                if not selected:
+                    # A range that starts past EOF used to print an inverted header
+                    # such as "Lines 5-3 of 3". Report the requested range and say
+                    # explicitly that it selected nothing.
+                    requested_end = start + limit if limit is not None else start + 1
+                    return (
+                        f'File: {file_path}\n'
+                        f'Lines {start + 1}-{requested_end} of {total} (no lines in range):\n'
+                    )
                 return f'File: {file_path}\nLines {start + 1}-{min(end, total)} of {total}:\n{content}'
             else:
                 content = f.read()
