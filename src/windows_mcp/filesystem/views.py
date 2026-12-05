@@ -66,9 +66,10 @@ def format_size(size_bytes: int) -> str:
     """Format bytes into a human-readable string."""
     if size_bytes < 1024:
         return f'{size_bytes} B'
-    elif size_bytes < 1024 ** 2:
-        return f'{size_bytes / 1024:.1f} KB'
-    elif size_bytes < 1024 ** 3:
-        return f'{size_bytes / (1024 ** 2):.1f} MB'
-    else:
-        return f'{size_bytes / (1024 ** 3):.1f} GB'
+    value = float(size_bytes)
+    for unit in ('KB', 'MB'):
+        value /= 1024
+        # Compare the rounded value, so 1048575 bytes reads "1.0 MB", not "1024.0 KB".
+        if round(value, 1) < 1024:
+            return f'{value:.1f} {unit}'
+    return f'{value / 1024:.1f} GB'
