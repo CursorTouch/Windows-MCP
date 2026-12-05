@@ -357,7 +357,10 @@ def test_wrong_characters_fail_and_are_not_submitted(
         desktop.type(loc=(100, 100), text="notepad", press_enter=True)
 
     assert str(error.value) == (
-        "The typed text did not arrive: the field reads back 'mlgvkzw'. Enter was not pressed."
+        "The typed text did not arrive: the field reads back 'mlgvkzw'."
+        " If an input method editor (IME) is in Chinese, Japanese or Korean mode,"
+        " it can hold the typed keys back; switch it to English mode and try again."
+        " Enter was not pressed."
     )
     assert "{Enter}" not in keys
 
@@ -374,6 +377,8 @@ def test_text_lost_after_a_clear_fails_with_the_clear_note(
     assert str(error.value) == (
         "Cleared EditControl with Home, Shift+End, Backspace."
         " The typed text did not arrive: the field reads back ''."
+        " If an input method editor (IME) is in Chinese, Japanese or Korean mode,"
+        " it can hold the typed keys back; switch it to English mode and try again."
         " Enter was not pressed."
     )
     assert "{Enter}" not in keys
@@ -398,6 +403,18 @@ def test_a_field_that_changes_the_text_around_it_does_not_fail(
 
     assert f"reads back '{read_back}'" in note
     assert keys[-1] == "{Enter}"
+
+
+def test_a_failed_type_points_at_the_ime_and_a_landed_one_does_not(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    # #655: with a Chinese IME in Chinese mode the keys went into its composition.
+    focus(FakeField("", on_type=lambda key: ""))
+    with pytest.raises(RuntimeError, match=r"switch it to English mode"):
+        desktop.type(loc=(100, 100), text="notepad")
+
+    focus(FakeField(""))
+    assert "IME" not in desktop.type(loc=(100, 100), text="notepad")
 
 
 def _separated(after: dict[int, str], replace: dict[int, str] | None = None):
