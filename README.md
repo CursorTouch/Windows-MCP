@@ -164,9 +164,10 @@ npm install -g @anthropic-ai/mcpb
 
   **Claude Desktop MSIX (Windows Store)**
 
-  The MSIX-packaged Claude Desktop (Microsoft Store version) virtualizes `%APPDATA%`. This causes two main issues:
+  The MSIX-packaged Claude Desktop (Microsoft Store version) virtualizes `%APPDATA%`. This causes several issues:
   1. The config file is located at: `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json` (not `%APPDATA%\Claude\`).
   2. Automatic installation from the "Claude Directory" will fail because the `${__dirname}` variable resolves to the incorrect (non-virtualized) path.
+  3. Processes started by Windows-MCP inherit the MSIX filesystem virtualization. PowerShell writes to `%APPDATA%` or `%LOCALAPPDATA%` can succeed inside the package while landing under `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\...`, so applications outside the package do not see them. For files that other applications must read, use a non-virtualized location such as `C:\Users\Public`.
 
   **To configure Windows-MCP on the Windows Store version of Claude:**
   
