@@ -2,6 +2,7 @@
 
 Supports:
 - RFC 8414  /.well-known/oauth-authorization-server  metadata
+- RFC 9728  /.well-known/oauth-protected-resource    metadata
 - RFC 7591  POST /oauth/register  (disabled — pre-provisioned clients only)
 - RFC 7636  Authorization Code + PKCE (S256 required)
 - GET  /oauth/authorize   authorization endpoint
@@ -10,6 +11,7 @@ Supports:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import hashlib
 import base64
 import ipaddress
@@ -99,17 +101,150 @@ def _str_field(body: dict, name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _is_loopback_redirect_uri(redirect_uri: str) -> bool:
-    parsed = urllib.parse.urlparse(redirect_uri)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.fragment:
-        return False
-    host = parsed.hostname.lower()
+def _has_unsafe_uri_chars(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _is_loopback_hostname(hostname: str) -> bool:
+    host = hostname.lower()
     if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _is_loopback_redirect_uri(redirect_uri: str) -> bool:
+    if not redirect_uri or _has_unsafe_uri_chars(redirect_uri) or "#" in redirect_uri:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(redirect_uri)
+        _ = parsed.port
+    except ValueError:
+        return False
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return False
+    return _is_loopback_hostname(parsed.hostname)
+
+
+def validate_oauth_public_url(url: str) -> str:
+    """Validate and normalize a public base URL for OAuth metadata endpoints.
+
+    Accepts ``http`` or ``https`` URLs with a hostname and optional path prefix,
+    rejecting query strings, fragments, embedded credentials, wildcard hostnames,
+    and whitespace/control characters. Trailing slashes are stripped so the result
+    can be used directly as an RFC 8414 ``issuer`` identifier.
+    """
+    value = url.strip()
+    if not value:
+        raise ValueError("OAuth public URL must not be empty")
+    if _has_unsafe_uri_chars(value) or '"' in value or "\\" in value:
+        raise ValueError(f"OAuth public URL contains invalid characters: {url!r}")
+    if "?" in value or "#" in value:
+        raise ValueError(f"OAuth public URL must not contain a query string or fragment: {url!r}")
+    try:
+        parsed = urllib.parse.urlparse(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"Invalid OAuth public URL {url!r}: {exc}") from None
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError(f"OAuth public URL scheme must be http or https, got {parsed.scheme!r}")
+    if not parsed.hostname or "*" in parsed.hostname:
+        raise ValueError(f"OAuth public URL must have a valid hostname: {url!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("OAuth public URL must not contain embedded credentials")
+
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    netloc = f"{host}:{port}" if port is not None else host
+    path = parsed.path.rstrip("/")
+    return f"{parsed.scheme}://{netloc}{path}"
+
+
+def oauth_public_url_host(url: str) -> str:
+    """Return the host portion of an OAuth public URL formatted for Host header checks."""
+    parsed = urllib.parse.urlparse(url)
+    hostname = parsed.hostname or ""
+    return f"[{hostname}]" if ":" in hostname else hostname
+
+
+def validate_oauth_redirect_uri(uri: str) -> str:
+    """Validate an explicitly allowed OAuth redirect URI (RFC 6749 §3.1.2 / OAuth 2.1).
+
+    Non-loopback redirect URIs must use ``https``; loopback URIs may use ``http``
+    or ``https``. Fragments, embedded credentials, wildcard hostnames, and
+    whitespace/control characters are rejected. Matching at authorization time is
+    exact string comparison.
+    """
+    value = uri.strip()
+    if not value:
+        raise ValueError("OAuth redirect URI must not be empty")
+    if _has_unsafe_uri_chars(value):
+        raise ValueError(f"OAuth redirect URI contains invalid characters: {uri!r}")
+    if "#" in value:
+        raise ValueError(f"OAuth redirect URI must not contain a fragment: {uri!r}")
+    try:
+        parsed = urllib.parse.urlparse(value)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"Invalid OAuth redirect URI {uri!r}: {exc}") from None
+    if not parsed.hostname or "*" in parsed.hostname:
+        raise ValueError(f"OAuth redirect URI must have a valid hostname: {uri!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("OAuth redirect URI must not contain embedded credentials")
+    if _is_loopback_hostname(parsed.hostname):
+        if parsed.scheme not in {"http", "https"}:
+            raise ValueError(
+                f"Loopback OAuth redirect URI must use http or https, got {parsed.scheme!r}"
+            )
+    elif parsed.scheme != "https":
+        raise ValueError(f"Non-loopback OAuth redirect URI must use https, got {uri!r}")
+    return value
+
+
+def parse_oauth_redirect_uris(raw_entries: Sequence[str]) -> list[str]:
+    """Validate a sequence of OAuth redirect URIs, preserving order without duplicates."""
+    validated: list[str] = []
+    seen: set[str] = set()
+    errors: list[str] = []
+    for entry in raw_entries:
+        value = entry.strip()
+        if not value:
+            continue
+        try:
+            uri = validate_oauth_redirect_uri(value)
+        except ValueError as exc:
+            errors.append(str(exc))
+        else:
+            if uri not in seen:
+                validated.append(uri)
+                seen.add(uri)
+    if errors:
+        raise ValueError("Invalid OAuth redirect URIs: " + "; ".join(errors))
+    return validated
+
+
+def build_protected_resource_metadata_url(issuer: str, resource_path: str | None = None) -> str:
+    """Build the RFC 9728 §3.1 protected resource metadata URL for *issuer* and *resource_path*.
+
+    Inserts ``/.well-known/oauth-protected-resource`` between the origin
+    (scheme + authority) and the resource's path component.
+    """
+    normalized = issuer.rstrip("/")
+    parsed = urllib.parse.urlparse(normalized)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    issuer_path = parsed.path.rstrip("/")
+    suffix = ""
+    if resource_path:
+        cleaned = resource_path.strip("/")
+        if cleaned:
+            suffix = f"/{cleaned}"
+    return f"{origin}/.well-known/oauth-protected-resource{issuer_path}{suffix}"
 
 
 # ---------------------------------------------------------------------------
@@ -122,25 +257,43 @@ def build_oauth_routes(
     issuer: str,
     configured_client_id: str | None = None,
     configured_client_secret: str | None = None,
+    allowed_redirect_uris: Sequence[str] | None = None,
+    resource_path: str | None = None,
 ):
     """Return a dict of {path: (handler, methods)} for OAuth endpoints."""
+    normalized_issuer = issuer.rstrip("/")
+    validated_redirects = parse_oauth_redirect_uris(allowed_redirect_uris or ())
+    allowed_redirect_set = frozenset(validated_redirects)
 
     if configured_client_id:
         store.clients[configured_client_id] = RegisteredClient(
             client_id=configured_client_id,
             client_secret=configured_client_secret,
+            redirect_uris=list(validated_redirects),
         )
 
     async def metadata(request: Request):
         return JSONResponse({
-            "issuer": issuer,
-            "authorization_endpoint": f"{issuer}/oauth/authorize",
-            "token_endpoint": f"{issuer}/oauth/token",
+            "issuer": normalized_issuer,
+            "authorization_endpoint": f"{normalized_issuer}/oauth/authorize",
+            "token_endpoint": f"{normalized_issuer}/oauth/token",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["client_secret_post"],
         })
+
+    def _make_protected_resource_handler(resource_url: str):
+        async def protected_resource_metadata(request: Request):
+            return JSONResponse(
+                {
+                    "resource": resource_url,
+                    "authorization_servers": [normalized_issuer],
+                    "bearer_methods_supported": ["header"],
+                }
+            )
+
+        return protected_resource_metadata
 
     async def register(request: Request):
         return JSONResponse(
@@ -178,9 +331,14 @@ def build_oauth_routes(
                 status_code=400,
             )
 
-        if not _is_loopback_redirect_uri(redirect_uri):
+        if not (_is_loopback_redirect_uri(redirect_uri) or redirect_uri in allowed_redirect_set):
+            description = (
+                "redirect_uri must be a loopback http(s) URI or an explicitly allowed redirect URI"
+                if allowed_redirect_set
+                else "redirect_uri must be a loopback http(s) URI"
+            )
             return JSONResponse(
-                {"error": "invalid_request", "error_description": "redirect_uri must be a loopback http(s) URI"},
+                {"error": "invalid_request", "error_description": description},
                 status_code=400,
             )
 
@@ -310,12 +468,52 @@ def build_oauth_routes(
             "expires_in": TOKEN_LIFETIME,
         })
 
-    return {
+    parsed_issuer = urllib.parse.urlparse(normalized_issuer)
+    issuer_path = parsed_issuer.path.rstrip("/")
+
+    routes: dict = {
         "/.well-known/oauth-authorization-server": (metadata, ["GET"]),
+        "/.well-known/oauth-protected-resource": (
+            _make_protected_resource_handler(normalized_issuer),
+            ["GET"],
+        ),
         "/oauth/register": (register, ["POST"]),
         "/oauth/authorize": (authorize, ["GET"]),
         "/oauth/token": (token, ["POST"]),
     }
+
+    if issuer_path:
+        routes[f"/.well-known/oauth-authorization-server{issuer_path}"] = (metadata, ["GET"])
+        routes[f"/.well-known/oauth-protected-resource{issuer_path}"] = (
+            _make_protected_resource_handler(normalized_issuer),
+            ["GET"],
+        )
+
+    if resource_path:
+        cleaned_path = resource_path.strip("/")
+        if cleaned_path:
+            suffixed = f"/{cleaned_path}"
+            resource_url = f"{normalized_issuer}{suffixed}"
+            resource_url_slash = f"{resource_url}/"
+            routes[f"/.well-known/oauth-protected-resource{suffixed}"] = (
+                _make_protected_resource_handler(resource_url),
+                ["GET"],
+            )
+            routes[f"/.well-known/oauth-protected-resource{suffixed}/"] = (
+                _make_protected_resource_handler(resource_url_slash),
+                ["GET"],
+            )
+            if issuer_path:
+                routes[f"/.well-known/oauth-protected-resource{issuer_path}{suffixed}"] = (
+                    _make_protected_resource_handler(resource_url),
+                    ["GET"],
+                )
+                routes[f"/.well-known/oauth-protected-resource{issuer_path}{suffixed}/"] = (
+                    _make_protected_resource_handler(resource_url_slash),
+                    ["GET"],
+                )
+
+    return routes
 
 
 # ---------------------------------------------------------------------------
