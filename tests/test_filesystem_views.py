@@ -20,6 +20,10 @@ class TestFormatSize:
 
     def test_gigabytes(self):
         assert format_size(1024 ** 3) == "1.0 GB"
+
+    def test_rounding_up_moves_to_next_unit(self):
+        assert format_size(1024 ** 2 - 1) == "1.0 MB"
+        assert format_size(1024 ** 3 - 1) == "1.0 GB"
         assert format_size(2 * 1024 ** 3) == "2.0 GB"
 
 
