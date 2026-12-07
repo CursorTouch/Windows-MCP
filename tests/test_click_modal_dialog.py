@@ -122,3 +122,34 @@ def test_the_click_tool_repeats_the_warning(monkeypatch: pytest.MonkeyPatch) -> 
     assert answer == (
         "Single left clicked at (10,20). Warning: the window under the point is disabled."
     )
+
+
+def test_type_on_a_disabled_window_is_refused_before_any_input(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The modal's focused field would take the keys, so Type must not click or send any (#700)."""
+    _window_at(monkeypatch, enabled=False, title="Save As")
+    send_keys = MagicMock(name="SendKeys")
+    click = MagicMock(name="Click")
+    monkeypatch.setattr(service.uia, "SendKeys", send_keys)
+    monkeypatch.setattr(service.uia, "Click", click)
+
+    with pytest.raises(RuntimeError, match="Save As"):
+        desktop.type(loc=[100, 200], text="hello", press_enter=True)
+
+    click.assert_not_called()
+    send_keys.assert_not_called()
+
+
+def test_type_on_a_disabled_window_without_a_popup_still_types(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window_at(monkeypatch, enabled=False)
+    click = MagicMock(name="Click")
+    monkeypatch.setattr(service.uia, "Click", click)
+    monkeypatch.setattr(service.uia, "SendKeys", MagicMock(name="SendKeys"))
+    monkeypatch.setattr(desktop, "_read_back", lambda *args: ("", True))
+
+    desktop.type(loc=[100, 200], text="hi")
+
+    click.assert_called_once_with(100, 200)

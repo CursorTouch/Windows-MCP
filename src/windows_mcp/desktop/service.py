@@ -826,6 +826,25 @@ class Desktop:
         except Exception:
             return ""
 
+    @staticmethod
+    def _blocking_popup(x: int, y: int) -> str | None:
+        """Describe the enabled popup that blocks the disabled window at (x, y), else None.
+
+        None also covers a failed lookup and a disabled window with no distinct enabled
+        popup, so only a confirmed block is reported (#700).
+        """
+        try:
+            root = win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), win32con.GA_ROOT)
+            if not root or win32gui.IsWindowEnabled(root):
+                return None
+            popup = win32gui.GetWindow(root, win32con.GW_ENABLEDPOPUP)
+            if not popup or popup == root:
+                return None
+            title = win32gui.GetWindowText(popup)
+            return f"the modal dialog '{title}'" if title else "an open modal dialog"
+        except Exception:
+            return None
+
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         owner = get_controller()
         owner.checkpoint_current()
@@ -892,6 +911,8 @@ class Desktop:
             RuntimeError: The field can be read and the typed text is not in it
                 (wrong characters or nothing arrived). Enter is then not pressed, so a
                 wrong value is never submitted.
+            RuntimeError: The window at loc is disabled by an enabled popup. No input
+                is sent.
         """
         clear = as_bool(clear, "clear")
         press_enter = as_bool(press_enter, "press_enter")
@@ -899,6 +920,13 @@ class Desktop:
         owner.checkpoint_current()
         x, y = loc
         self._validate_screen_point(x, y)
+        # The modal's focused field would take the keys, so refuse before any input.
+        popup = self._blocking_popup(x, y)
+        if popup:
+            raise RuntimeError(
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                "target the dialog instead."
+            )
         uia.Click(x, y)
         owner.record_step_current()
         if caret_position in ("start", "end"):
