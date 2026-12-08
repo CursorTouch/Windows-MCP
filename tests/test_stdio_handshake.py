@@ -44,6 +44,8 @@ pytestmark = pytest.mark.skipif(
 # Every tool the server is expected to advertise. Doubles as a regression
 # guard on the tool surface: adding or renaming a tool must update this list.
 EXPECTED_TOOLS = {
+    "VanatorResolveApp",
+    "VanatorResolveTarget",
     "App",
     "Click",
     "Clipboard",

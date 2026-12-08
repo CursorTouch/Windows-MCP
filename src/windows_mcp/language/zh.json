@@ -85,6 +85,12 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "VanatorResolveApp": {
+          "description": "VANATOR 内部工具。按名称精确（不区分大小写）解析开始菜单项，但不启动它。返回 exact {name, app_id, executable} 或 null、ambiguous（该名称对应多个应用）以及 closest（普通启动会选中的模糊匹配）。"
+        },
+        "VanatorResolveTarget": {
+          "description": "VANATOR 内部工具。在不执行操作的情况下说明该操作会作用于什么：前台窗口、每个点下的元素和窗口（标签与输入工具一样通过上一次 Snapshot 解析），以及 window_name 会匹配到的窗口。"
         }
       }
     },
@@ -173,6 +179,12 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "VanatorResolveApp": {
+          "description": "VANATOR 內部工具。依名稱精確（不分大小寫）解析開始功能表項目，但不啟動它。傳回 exact {name, app_id, executable} 或 null、ambiguous（該名稱對應多個應用程式）以及 closest（一般啟動會選中的模糊比對）。"
+        },
+        "VanatorResolveTarget": {
+          "description": "VANATOR 內部工具。在不執行操作的情況下說明該操作會作用於什麼：前景視窗、每個點下方的元素與視窗（標籤與輸入工具一樣透過上一次 Snapshot 解析），以及 window_name 會比對到的視窗。"
         }
       }
     }

@@ -84,6 +84,12 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "VanatorResolveApp": {
+          "description": "VANATOR 内部用。スタートメニューの名前を起動せずに完全一致（大文字小文字を区別しない）で解決します。exact {name, app_id, executable} または null、ambiguous（名前が複数のアプリに対応する）、closest（通常の起動が選ぶあいまい一致）を返します。"
+        },
+        "VanatorResolveTarget": {
+          "description": "VANATOR 内部用。操作を実行せずに、その操作が触れる対象を示します：前面のウィンドウ、各座標の要素とウィンドウ（ラベルは入力ツールと同様に直前の Snapshot で解決）、window_name が一致するウィンドウ。"
         }
       }
     }

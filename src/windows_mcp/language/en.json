@@ -84,6 +84,12 @@
         },
         "WaitFor": {
           "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+        },
+        "VanatorResolveApp": {
+          "description": "VANATOR internal. Resolve a Start Menu name exactly (case-insensitive) without launching it. Returns exact {name, app_id, executable} or null, ambiguous (the name maps to several apps), and closest (the fuzzy match a plain launch would pick)."
+        },
+        "VanatorResolveTarget": {
+          "description": "VANATOR internal. Describe what an action would touch without acting: the foreground window, the element and window under each point (labels resolve through the last Snapshot, as the input tools do), and the window a window_name would match."
         }
       }
     }

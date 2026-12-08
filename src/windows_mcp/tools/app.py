@@ -95,8 +95,16 @@ def register(mcp, *, get_desktop, get_analytics):
         executable: str | None = None,
         args: list[str] | str | None = None,
         cwd: str | None = None,
+        app_id: str | None = None,
+        window_handle: int | None = None,
         ctx: Context = None,
     ):
+        # VANATOR: `app_id` pins a launch to one exact Start Menu entry and `window_handle`
+        # pins switch/resize to one window, so what the user approved is what runs.
+        if app_id is not None and (mode != "launch" or name is None):
+            raise ValueError('app_id requires mode="launch" and a name')
+        if window_handle is not None and mode not in ("switch", "resize"):
+            raise ValueError('window_handle requires mode="switch" or mode="resize"')
         exact_launch_inputs = (executable, args, cwd)
         if mode != "launch_executable" and any(value is not None for value in exact_launch_inputs):
             raise ValueError('executable, args, and cwd require mode="launch_executable"')
@@ -113,4 +121,9 @@ def register(mcp, *, get_desktop, get_analytics):
 
         window_loc = _as_int_list(window_loc, "window_loc")
         window_size = _as_int_list(window_size, "window_size")
-        return get_desktop().app(mode, name, window_loc, window_size)
+        pinned = {
+            key: value
+            for key, value in (("app_id", app_id), ("window_handle", window_handle))
+            if value is not None
+        }
+        return get_desktop().app(mode, name, window_loc, window_size, **pinned)

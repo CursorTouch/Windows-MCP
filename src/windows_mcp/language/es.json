@@ -84,6 +84,12 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "VanatorResolveApp": {
+          "description": "Interno de VANATOR. Resuelve un nombre del menú Inicio de forma exacta (sin distinguir mayúsculas) sin iniciarlo. Devuelve exact {name, app_id, executable} o null, ambiguous (el nombre corresponde a varias apps) y closest (la coincidencia aproximada que elegiría un inicio normal)."
+        },
+        "VanatorResolveTarget": {
+          "description": "Interno de VANATOR. Describe lo que tocaría una acción sin ejecutarla: la ventana en primer plano, el elemento y la ventana bajo cada punto (las etiquetas se resuelven con el último Snapshot, como en las herramientas de entrada) y la ventana con la que coincidiría un window_name."
         }
       }
     }

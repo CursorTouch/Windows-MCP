@@ -13,6 +13,8 @@ VANATOR's own permission checkpoint and approval flow first.
 | Change | Why |
 |---|---|
 | Telemetry is opt-in: PostHog starts only when `ANONYMIZED_TELEMETRY=true` (upstream: on unless `false`) | No data leaves the machine by default |
+| `VanatorResolveApp` and `VanatorResolveTarget` (`tools/vanator.py`), read-only, VANATOR-internal (D3) | VANATOR's checkpoint must know the real target before it asks the user: the exact Start Menu entry and executable, the foreground window, and the element, window and password flag under each point |
+| `App(mode="launch", app_id=...)` launches only if the exact name still maps to that AppID; `App(mode="switch"\|"resize", window_handle=...)` acts on exactly that window (D3) | Upstream fuzzy-matches names (score cutoff 70), so "Command Promp" launched Command Prompt. What the user approves is what runs |
 
 ## How VANATOR runs it (D1, no code change needed)
 

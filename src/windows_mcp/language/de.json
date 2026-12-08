@@ -84,6 +84,12 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "VanatorResolveApp": {
+          "description": "VANATOR-intern. Löst einen Startmenü-Namen exakt auf (ohne Beachtung der Groß-/Kleinschreibung), ohne ihn zu starten. Gibt exact {name, app_id, executable} oder null zurück, dazu ambiguous (der Name gehört zu mehreren Apps) und closest (den unscharfen Treffer, den ein normaler Start wählen würde)."
+        },
+        "VanatorResolveTarget": {
+          "description": "VANATOR-intern. Beschreibt, was eine Aktion berühren würde, ohne zu handeln: das Vordergrundfenster, das Element und Fenster unter jedem Punkt (Labels werden wie bei den Eingabe-Tools über den letzten Snapshot aufgelöst) und das Fenster, auf das ein window_name passen würde."
         }
       }
     }

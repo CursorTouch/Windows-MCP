@@ -417,33 +417,46 @@ class Desktop:
 
     def get_apps_from_start_menu(self) -> dict[str, str]:
         """Get installed apps. Tries Get-StartApps first, falls back to shortcut scanning."""
-        command = "Get-StartApps | ConvertTo-Csv -NoTypeInformation"
-        apps_info, status = PowerShellExecutor.execute_command(command)
-
-        apps: dict[str, str] = {}
-        if status == 0 and apps_info and apps_info.strip():
-            try:
-                reader = csv.DictReader(io.StringIO(apps_info.strip()))
-                apps = {
-                    row.get("Name", "").lower(): row.get("AppID", "")
-                    for row in reader
-                    if row.get("Name") and row.get("AppID")
-                }
-            except Exception as e:
-                logger.warning(f"Error parsing Get-StartApps output: {e}")
-
-        if not apps:
-            # Fallback: scan Start Menu shortcut folders (works on all Windows versions)
-            logger.info("Get-StartApps unavailable, falling back to Start Menu folder scan")
-            apps = self._get_apps_from_shortcuts()
-
+        primary_rows, folder_rows = self._start_menu_rows()
+        apps = dict(primary_rows)
         # AppsFolder supplies the display name rendered for the current Windows locale.
-        for name, appid in self._get_apps_folder_display_names().items():
+        for name, appid in dict(folder_rows).items():
             apps.setdefault(name, appid)
         return apps
 
+    def _start_menu_rows(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Lowercased (name, AppID) rows: Get-StartApps or the shortcut scan, then AppsFolder.
+
+        Rows keep duplicates so a caller can tell when one name maps to several apps.
+        """
+        command = "Get-StartApps | ConvertTo-Csv -NoTypeInformation"
+        apps_info, status = PowerShellExecutor.execute_command(command)
+
+        rows: list[tuple[str, str]] = []
+        if status == 0 and apps_info and apps_info.strip():
+            try:
+                reader = csv.DictReader(io.StringIO(apps_info.strip()))
+                rows = [
+                    (row.get("Name", "").lower(), row.get("AppID", ""))
+                    for row in reader
+                    if row.get("Name") and row.get("AppID")
+                ]
+            except Exception as e:
+                logger.warning(f"Error parsing Get-StartApps output: {e}")
+
+        if not rows:
+            # Fallback: scan Start Menu shortcut folders (works on all Windows versions)
+            logger.info("Get-StartApps unavailable, falling back to Start Menu folder scan")
+            rows = list(self._get_apps_from_shortcuts().items())
+
+        return rows, self._get_apps_folder_rows()
+
     def _get_apps_folder_display_names(self) -> dict[str, str]:
         """Return localized Start Menu display names mapped to AppUserModelIDs."""
+        return dict(self._get_apps_folder_rows())
+
+    def _get_apps_folder_rows(self) -> list[tuple[str, str]]:
+        """Lowercased (display name, AppUserModelID) rows from the AppsFolder, duplicates kept."""
         command = (
             "(New-Object -ComObject Shell.Application)."
             "NameSpace('shell:::{4234d49b-0245-4df3-b780-3893943456e1}').Items() "
@@ -454,14 +467,74 @@ class Desktop:
         if status == 0 and apps_info and apps_info.strip():
             try:
                 reader = csv.DictReader(io.StringIO(apps_info.strip()))
-                return {
-                    row.get("Name", "").lower(): row.get("AppID", "")
+                return [
+                    (row.get("Name", "").lower(), row.get("AppID", ""))
                     for row in reader
                     if row.get("Name") and row.get("AppID")
-                }
+                ]
             except Exception as e:
                 logger.warning(f"Error parsing AppsFolder display names: {e}")
-        return {}
+        return []
+
+    def resolve_start_menu_app(self, name: str) -> dict:
+        """Resolve a Start Menu name exactly, the way an `app_id`-pinned launch checks it.
+
+        Returns the exact entry (or None), whether the name maps to more than one app in the
+        source a launch reads it from, and the closest fuzzy match for error messages only.
+        """
+        key = name.strip().lower()
+        primary_rows, folder_rows = self._start_menu_rows()
+        apps = dict(primary_rows)
+        for row_name, appid in dict(folder_rows).items():
+            apps.setdefault(row_name, appid)
+
+        source = primary_rows if any(n == key for n, _ in primary_rows) else folder_rows
+        ids = {appid for n, appid in source if n == key}
+        appid = apps.get(key)
+        exact = None
+        if appid is not None:
+            # Rows are lowercased, as the launch lookup compares them.
+            exact = {
+                "name": key,
+                "app_id": appid,
+                "executable": self._start_menu_executable(appid),
+            }
+        closest = None
+        if apps:
+            matched = process.extractOne(name, list(apps.keys()), score_cutoff=70)
+            if matched is not None:
+                closest = {"name": matched[0], "app_id": apps[matched[0]]}
+        return {
+            "query": name,
+            "exact": exact,
+            "ambiguous": len(ids) > 1,
+            "closest": closest,
+        }
+
+    @staticmethod
+    def _start_menu_executable(appid: str) -> str | None:
+        """Full path for a path-style AppID (a shortcut resolves to its target); None for AUMIDs."""
+        if not (os.path.exists(appid) or "\\" in appid):
+            return None
+        path = resolve_known_folder_guid_path(appid)
+        if path.lower().endswith(".lnk"):
+            try:
+                import win32com.client
+
+                target = win32com.client.Dispatch("WScript.Shell").CreateShortcut(path).TargetPath
+                if target:
+                    return target
+            except Exception:
+                pass
+        return path
+
+    def _find_window_by_handle(self, handle: int) -> tuple["Window | None", str]:
+        """The current top-level window with exactly this handle, without fuzzy matching."""
+        window_list, _ = self.get_windows()
+        for window in window_list:
+            if window.handle == handle:
+                return window, ""
+        return None, f"No window with handle {handle} is open now."
 
     def _get_apps_from_shortcuts(self) -> dict[str, str]:
         """Scan Start Menu folders for .lnk shortcuts as a fallback for Get-StartApps."""
@@ -531,9 +604,17 @@ class Desktop:
         return windows.get(window_name), ""
 
     def resize_app(
-        self, name: str | None = None, size: tuple[int, int] = None, loc: tuple[int, int] = None
+        self,
+        name: str | None = None,
+        size: tuple[int, int] = None,
+        loc: tuple[int, int] = None,
+        window_handle: int | None = None,
     ) -> tuple[str, int]:
-        if name is not None:
+        if window_handle is not None:
+            target_window, error = self._find_window_by_handle(window_handle)
+            if target_window is None:
+                return error, 1
+        elif name is not None:
             target_window, error = self._find_window_by_name(name, refresh_state=True)
             if target_window is None:
                 return error, 1
@@ -572,10 +653,12 @@ class Desktop:
         name: str | None = None,
         loc: tuple[int, int] | None = None,
         size: tuple[int, int] | None = None,
+        app_id: str | None = None,
+        window_handle: int | None = None,
     ):
         match mode:
             case "launch":
-                response, status, pid = self.launch_app(name)
+                response, status, pid = self.launch_app(name, app_id=app_id)
                 if status != 0:
                     return response
 
@@ -597,13 +680,15 @@ class Desktop:
                     return f"{name.title()} launched."
                 return f"Launching {name.title()} sent, but window not detected yet."
             case "resize":
-                response, status = self.resize_app(name=name, size=size, loc=loc)
+                response, status = self.resize_app(
+                    name=name, size=size, loc=loc, window_handle=window_handle
+                )
                 if status != 0:
                     return response
                 else:
                     return response
             case "switch":
-                response, status = self.switch_app(name)
+                response, status = self.switch_app(name, window_handle=window_handle)
                 if status != 0:
                     raise ValueError(response)
                 else:
@@ -619,13 +704,23 @@ class Desktop:
         response, status = PowerShellExecutor.execute_command(command)
         return status == 0 and response.strip().lower() == "true"
 
-    def launch_app(self, name: str) -> tuple[str, int, int]:
+    def launch_app(self, name: str, app_id: str | None = None) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
-        matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
-        if matched_app is None:
-            return (f"{name.title()} not found in start menu.", 1, 0)
-        app_name, _ = matched_app
-        appid = apps_map.get(app_name)
+        if app_id is not None:
+            # Pinned launch: the exact name must still map to exactly this AppID; no fuzzy match.
+            if apps_map.get(name.strip().lower()) != app_id:
+                return (
+                    f"The Start Menu entry {name.title()} no longer matches the requested app.",
+                    1,
+                    0,
+                )
+            appid = app_id
+        else:
+            matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
+            if matched_app is None:
+                return (f"{name.title()} not found in start menu.", 1, 0)
+            app_name, _ = matched_app
+            appid = apps_map.get(app_name)
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
 
@@ -647,11 +742,14 @@ class Desktop:
 
         return response, status, pid
 
-    def switch_app(self, name: str):
+    def switch_app(self, name: str | None, window_handle: int | None = None):
         try:
             # Match against the windows open now, as resize does. The last capture's list misses
             # windows opened or reopened since, and everything outside a display/region capture.
-            window, error = self._find_window_by_name(name, refresh_state=True)
+            if window_handle is not None:
+                window, error = self._find_window_by_handle(window_handle)
+            else:
+                window, error = self._find_window_by_name(name, refresh_state=True)
             if window is None:
                 return error, 1
 

@@ -17,6 +17,8 @@ OTHER = frozenset(
         "Wait",
         "WaitFor",
         "DisplayInventory",
+        "VanatorResolveApp",
+        "VanatorResolveTarget",
     }
 )
 MODES = {

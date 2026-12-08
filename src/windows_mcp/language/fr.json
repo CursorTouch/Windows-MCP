@@ -84,6 +84,12 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "VanatorResolveApp": {
+          "description": "Interne à VANATOR. Résout exactement un nom du menu Démarrer (sans tenir compte de la casse) sans le lancer. Renvoie exact {name, app_id, executable} ou null, ambiguous (le nom correspond à plusieurs applications) et closest (la correspondance approximative qu'un lancement normal choisirait)."
+        },
+        "VanatorResolveTarget": {
+          "description": "Interne à VANATOR. Décrit ce qu'une action toucherait sans agir : la fenêtre au premier plan, l'élément et la fenêtre sous chaque point (les étiquettes sont résolues via le dernier Snapshot, comme pour les outils de saisie) et la fenêtre qui correspondrait à un window_name."
         }
       }
     }

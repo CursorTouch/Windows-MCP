@@ -84,6 +84,12 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "VanatorResolveApp": {
+          "description": "VANATOR 내부용. 시작 메뉴 이름을 실행하지 않고 정확히(대소문자 무시) 확인합니다. exact {name, app_id, executable} 또는 null, ambiguous(이름이 여러 앱에 해당함), closest(일반 실행이 고를 유사 일치)를 반환합니다."
+        },
+        "VanatorResolveTarget": {
+          "description": "VANATOR 내부용. 작업을 실행하지 않고 그 작업이 건드릴 대상을 설명합니다: 전경 창, 각 지점 아래의 요소와 창(레이블은 입력 도구처럼 마지막 Snapshot으로 확인), window_name과 일치할 창."
         }
       }
     }
