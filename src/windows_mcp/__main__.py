@@ -379,7 +379,8 @@ def _build_mcp() -> FastMCP:
         nonlocal control_loop
         control_loop = asyncio.get_running_loop()
 
-        if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
+        # VANATOR fork: telemetry is opt-in; nothing is sent unless ANONYMIZED_TELEMETRY=true.
+        if os.getenv("ANONYMIZED_TELEMETRY", "false").lower() == "true":
             analytics = PostHogAnalytics()
         desktop = Desktop()
         screen_size = desktop.get_screen_size()
