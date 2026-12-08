@@ -287,7 +287,7 @@ def AbsoluteMouseEvent(buttonFlag: int, x: int, y: int) -> None:
     widens the normalized space from the primary monitor to the whole virtual
     desktop, which is the space x and y are expressed in.
     """
-    left, top, width, height = GetVirtualScreenRect()
+    left, top, width, height = GetAbsoluteInputRect()
     nx = round((x - left) * 65535 / max(width - 1, 1))
     ny = round((y - top) * 65535 / max(height - 1, 1))
     mouse_event(
@@ -675,6 +675,36 @@ def GetVirtualScreenRect() -> Tuple[int, int, int, int]:
         ctypes.windll.user32.GetSystemMetrics(SM_CXVIRTUALSCREEN),
         ctypes.windll.user32.GetSystemMetrics(SM_CYVIRTUALSCREEN),
     )
+
+
+def GetAbsoluteInputRect() -> Tuple[int, int, int, int]:
+    """The coordinate space MOUSEEVENTF_ABSOLUTE normalizes against.
+
+    MOUSEEVENTF_ABSOLUTE maps 0..65535 onto the virtual desktop as the calling
+    thread sees it, not onto physical pixels. A per-monitor DPI aware thread
+    reads GetSystemMetrics in physical pixels while this process's synthesized
+    input is still delivered in the DPI-scaled desktop space, so normalizing
+    over the physical size places every absolute Click/Move at about
+    1/scale of the requested point (2560x1600 physical vs 1707x1067 scaled at
+    150%). Read the metrics under an UNWARE thread context, which is the space
+    the input is delivered in, then restore the previous context.
+    """
+    previous = None
+    try:
+        ctypes.windll.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        previous = ctypes.windll.user32.SetThreadDpiAwarenessContext(
+            ctypes.c_void_p(-1 & 0xFFFFFFFFFFFFFFFF)  # DPI_AWARENESS_CONTEXT_UNWARE
+        )
+    except Exception:
+        previous = None
+    try:
+        return GetVirtualScreenRect()
+    finally:
+        if previous:
+            try:
+                ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
+            except Exception:
+                pass
 
 
 @dataclass(frozen=True)
