@@ -92,6 +92,29 @@ def list_processes(
     return f"Processes ({len(procs)} shown):\n{table}"
 
 
+def _server_pids() -> set[int]:
+    """Return the PIDs whose end would end this server.
+
+    That is the server's own process and the launchers above it with the same
+    name: a virtual environment's python.exe starts the real interpreter, also
+    python.exe, and ends it when it exits.
+    """
+    import psutil
+
+    pids: set[int] = set()
+    try:
+        server = psutil.Process()
+        pids = {server.pid}
+        server_name = server.name().lower()
+        for parent in server.parents():
+            if parent.name().lower() != server_name:
+                break
+            pids.add(parent.pid)
+    except psutil.Error:
+        pass
+    return pids
+
+
 def kill_process(
     name: str | None = None, pid: int | None = None, force: bool = False
 ) -> str:
@@ -99,8 +122,17 @@ def kill_process(
 
     if pid is None and name is None:
         return "Error: Provide either pid or name parameter for kill mode."
+    # name="python" matched the server's own python.exe, so the call ended the
+    # server: no answer came back, and the processes after it were left running.
+    server_pids = _server_pids()
     killed = []
+    skipped = []
     if pid is not None:
+        if pid in server_pids:
+            return (
+                f"PID {pid} runs this Windows-MCP server; ending it would end the server. "
+                "Nothing was terminated."
+            )
         try:
             p = psutil.Process(pid)
             pname = p.name()
@@ -121,6 +153,9 @@ def kill_process(
         for p in psutil.process_iter(["pid", "name"]):
             try:
                 if p.info["name"] and p.info["name"].lower() in targets:
+                    if p.info["pid"] in server_pids:
+                        skipped.append(f"{p.info['name']} (PID {p.info['pid']})")
+                        continue
                     if force:
                         p.kill()
                     else:
@@ -128,6 +163,10 @@ def kill_process(
                     killed.append(f"{p.info['name']} (PID {p.info['pid']})")
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
+    note = f"Skipped (runs this Windows-MCP server): {', '.join(skipped)}." if skipped else ""
     if not killed:
-        return f'No process matching "{name}" found or access denied.'
-    return f"{'Force killed' if force else 'Terminated'}: {', '.join(killed)}"
+        other = "other " if skipped else ""
+        missing = f'No {other}process matching "{name}" found or access denied.'
+        return f"{note} {missing}" if note else missing
+    result = f"{'Force killed' if force else 'Terminated'}: {', '.join(killed)}"
+    return f"{result}\n{note}" if note else result
