@@ -22,6 +22,13 @@ from windows_mcp.desktop.control_win32 import (
 # recovery could never clear them and control stayed blocked (#474, #668).
 _NLS_MODE_SCANCODES = frozenset({0x29, 0x3A, 0x70})
 _DBE_MODE_VKS = range(0xF0, 0xF7)
+# The Korean keyboard's Hangul/English key (VK_HANGUL, 0x15) and Hanja key (VK_HANJA,
+# 0x19) send a down on every press and never an up, whichever IME is active, so their
+# async state also stays "down" from the first press on, in either input mode. The down
+# stayed in the held set and stale-key recovery could never clear it, blocking control the
+# same way. They are matched on the VK alone: a layout that maps right Alt or right Ctrl to
+# them does send ups, and these VKs are neither modifiers nor part of the takeover chord.
+_KOREAN_IME_VKS = frozenset({0x15, 0x19})
 
 
 def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
@@ -86,10 +93,10 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
         owner._last_physical_event = time.monotonic()
         vk = int(data.vkCode)
         down = wparam in (0x100, 0x104)
-        # Japanese NLS mode keys report the active input mode, not physical holds.
-        # Keep activity and suppression handling, but do not record these as
-        # held/delivered keys.
-        mode_switch = (
+        # Japanese NLS mode keys report the active input mode and the Korean Hangul/Hanja
+        # keys never send an up: neither is a physical hold. Keep activity and suppression
+        # handling, but do not record these as held/delivered keys.
+        mode_switch = vk in _KOREAN_IME_VKS or (
             vk in _DBE_MODE_VKS and data.scanCode in _NLS_MODE_SCANCODES and not data.flags & 0x01
         )
         was_down = vk in owner._pressed

@@ -1,4 +1,4 @@
-"""Replay Japanese NLS mode events without installing hooks or sending input."""
+"""Replay Japanese and Korean IME key events without installing hooks or sending input."""
 
 import ctypes
 from unittest.mock import Mock
@@ -182,3 +182,43 @@ def test_other_japanese_mode_keys_do_not_latch_control(case, vk, scan):
     token = owner.begin_call("App")
     owner.checkpoint(token)
     owner.end_call(token)
+
+
+# On a Korean 103/106-key keyboard, Hangul/English (VK_HANGUL, scan 0xF2) and Hanja
+# (VK_HANJA, scan 0xF1) send an extended down on each press and never an up, and Windows
+# keeps their async state down, so the down latched control (PHYSICAL_INPUT_HELD, then
+# USER_CONTROL with no wait left). The VK is matched whatever key sends it, such as right
+# Alt or right Ctrl on 101-key layouts, so the scan code must not matter.
+@pytest.mark.parametrize(
+    "vk,scan,flags",
+    [(0x15, 0xF2, 0x01), (0x19, 0xF1, 0x01), (0x15, 0x38, 0x01), (0x19, 0x1D, 0x01)],
+)
+def test_korean_ime_key_does_not_latch_control(case, vk, scan, flags):
+    owner, clock, _ = case
+    send_key(owner, vk, 0x100, scan, flags)
+    drain(owner)
+    assert not owner._pressed
+    assert not owner._delivered_keys
+    assert not owner.physical_key_down(vk)
+    assert owner.status()["state"] == "user"  # Still counts as the user's activity.
+
+    recovery = StaleInputRecovery()
+    for i in range(7):
+        clock[0] = 103.0 + i * 0.11
+        recovery.sample(owner, clock[0], lambda key: -32768 if key == vk else 0)
+    assert owner.status()["state"] == "ready"
+    token = owner.begin_call("Type")
+    owner.checkpoint(token)
+    owner.end_call(token)
+
+
+@pytest.mark.parametrize("vk,scan", [(0x15, 0xF2), (0x19, 0xF1)])
+def test_korean_ime_key_does_not_release_another_held_key(case, vk, scan):
+    owner, clock, _ = case
+    send_key(owner, 0x41, 0x100, scan=0x1E)
+    send_key(owner, vk, 0x100, scan, 0x01)
+    drain(owner)
+    clock[0] += 20
+    assert owner._pressed == {0x41}
+    with pytest.raises(control.ControlBlocked, match="PHYSICAL_INPUT_HELD"):
+        owner.begin_call("Move")
