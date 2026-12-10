@@ -803,7 +803,7 @@ windows-mcp auth --transport streamable-http --host 0.0.0.0 --port 8000 --with-t
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | `dxcam` 백엔드가 디스플레이의 마지막 스크린샷 이후 해당 디스플레이의 캡처 카메라와 마지막 프레임(디스플레이당 6–25MB)을 유지하는 시간(초)입니다. 이 시간 안에 연달아 찍은 스크린샷은 카메라를 재사용하고, 시간이 지나면 둘 다 해제되어 다음 캡처에서 한 번 약 0.1초의 설정 시간이 듭니다. 설정하지 않거나 비워 두면 조용히 기본값을 사용합니다. 숫자가 아닌 값, `nan`/`inf` 또는 `<= 0`인 값은 경고를 기록하고 기본값을 사용합니다. 플랫폼 타이머 최대값(약 49.7일)을 넘는 값은 경고와 함께 최대값으로 제한됩니다. 시작 시 한 번 읽습니다. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | `1`, `true`, `yes` 또는 `on`으로 설정하면 Screenshot/Snapshot 호출의 단계별 시간 로그를 출력합니다. 느린 캡처를 진단할 때 유용합니다. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | `1`, `true`, `yes` 또는 `on`으로 설정하면 스크린샷을 찍을 때마다 캡처한 영역을 잠시 강조하는 주황빛 빨간색 테두리를 표시하지 않습니다. 깜박임은 캡처 *후에* 항상 위에 표시되는 투명 창에 그려지므로 캡처한 이미지에는 나타나지 않습니다. |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | `1`, `true`, `yes` 또는 `on`으로 설정하면 같은 텍스트 줄에 인접한 `Word` 리프를 하나의 노드로 병합합니다. Electron/Chromium 앱은 글리프마다 단어 하나를 보고할 수 있어(CJK 문자 하나하나가 각각 노드가 됨) `Snapshot` 출력의 대부분을 차지할 수 있습니다. 병합하면 텍스트 런마다 클릭 가능한 노드가 하나씩 유지됩니다. 개별 단어를 클릭해야 하면 끈 상태로 둡니다. |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | Chromium/Electron은 켜짐 | 같은 텍스트 줄에 인접한 `Word` 리프를 하나의 노드로 병합합니다. Chromium과 Electron 창에서는 기본적으로 켜집니다. 최상위 창 클래스 이름이 `Chrome_WidgetWin`으로 시작하거나 `Chrome_RenderWidgetHostHWND`와 같으면 해당합니다(Chrome, Edge, VS Code, Cursor, Slack, Discord 등). 이런 앱은 글리프마다 단어 하나를 보고할 수 있어(CJK 문자 하나하나가 각각 노드가 됨) `Snapshot` 출력의 대부분을 차지할 수 있습니다. 병합하면 텍스트 런마다 클릭 가능한 노드가 하나씩 유지됩니다. Firefox와 메모장을 포함한 다른 앱은 기본적으로 꺼져 있어 개별 단어를 클릭할 수 있습니다. `1`, `true`, `yes`, `on`이면 모든 창에서 병합하고, `0`, `false`, `no`, `off`이면 어떤 창에서도 병합하지 않습니다. 설정하지 않았거나 비어 있거나 인식할 수 없는 값은 이 기본값을 유지합니다. |
 
 ### UI 자동화 탐색에서 프로세스 제외
 
