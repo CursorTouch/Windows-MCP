@@ -106,6 +106,18 @@ class TestReadFile:
         assert read_file(str(f), offset=2, limit=1).endswith("\nLines 2-2 of 2:\nlast\n")
         assert read_file(str(f), limit=1).startswith("Error: The requested lines add up to")
 
+    def test_read_range_past_end_reports_empty_not_inverted_range(self, tmp_path):
+        f = tmp_path / "lines.txt"
+        f.write_text("line1\nline2\nline3\n", encoding="utf-8")
+
+        limited = read_file(str(f), offset=5, limit=2)
+        assert "Lines 5-6 of 3 (no lines in range):" in limited
+        assert "Lines 5-3 of 3" not in limited
+
+        unbounded = read_file(str(f), offset=5)
+        assert "Lines 5-5 of 3 (no lines in range):" in unbounded
+        assert "Lines 5-3 of 3" not in unbounded
+
     @pytest.mark.parametrize("limit", [0, -1], ids=["zero", "negative"])
     def test_read_rejects_limit_below_one(self, tmp_path, limit):
         f = tmp_path / "lines.txt"
