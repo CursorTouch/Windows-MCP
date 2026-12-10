@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+
 from windows_mcp.desktop.utils import (
     as_bool,
     resolve_known_folder_guid_path,
@@ -20,7 +23,8 @@ from windows_mcp.tree.views import (
 from PIL import ImageFont, ImageDraw, Image
 from windows_mcp.tree.service import Tree, _excluded_process_names, _window_process_name
 from windows_mcp.desktop import screenshot as screenshot_capture
-from windows_mcp.desktop.control import get_controller
+from windows_mcp.desktop.control import ControlBlocked, get_controller
+from windows_mcp.desktop.control_context import current_request_closed, get_step_count
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
@@ -29,7 +33,8 @@ from locale import getpreferredencoding
 from typing import Literal
 from markdownify import markdownify
 from fuzzywuzzy import process
-from time import sleep, time, perf_counter
+from threading import RLock
+from time import monotonic, sleep, time, perf_counter
 from psutil import Process
 import math
 import win32process
@@ -87,6 +92,40 @@ _SENDKEYS_SYNTAX_CHARS = set("{}()")
 
 # Scrape converts only these to Markdown; any other body is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# Capture can run on a different worker from a held gesture. get_state re-enters
+# this guard through get_screenshot so its cursor sample belongs to the image.
+_held_input_capture_lock = RLock()
+_HELD_INPUT_WAIT_SECONDS = 1.0
+_CAPTURE_WAIT_SECONDS = 15.0  # Allow a normal drag of up to 10 seconds to finish.
+_CAPTURE_LOCK_POLL_SECONDS = 0.05
+
+
+@contextmanager
+def _capture_input_guard(*, for_input: bool = False) -> Iterator[None]:
+    owner = get_controller()
+    request_closed = current_request_closed.get()
+    deadline = monotonic() + (_HELD_INPUT_WAIT_SECONDS if for_input else _CAPTURE_WAIT_SECONDS)
+
+    def preempted() -> ControlBlocked:
+        return ControlBlocked(
+            "CONTROL_PREEMPTED", {**owner.status(), "executed_steps": get_step_count()}
+        )
+
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0 or (request_closed is not None and request_closed.is_set()):
+            raise preempted()
+        if _held_input_capture_lock.acquire(timeout=min(remaining, _CAPTURE_LOCK_POLL_SECONDS)):
+            break
+        if for_input:
+            owner.checkpoint_current()
+    try:
+        if request_closed is not None and request_closed.is_set():
+            raise preempted()
+        yield
+    finally:
+        _held_input_capture_lock.release()
 
 
 def _shortcut_to_sendkeys(shortcut: str) -> str:
@@ -290,33 +329,35 @@ class Desktop:
             if use_ui_tree:
                 tree_state = self._filter_tree_state_to_region(tree_state, screenshot_region)
 
-        # Desktop queries and UI tree traversal can be slow. Sample the cursor
-        # afterwards to keep the metadata and annotation close to capture time.
-        cursor_position = self.get_cursor_location()
-        if screenshot_region and not self._point_in_region(cursor_position, screenshot_region):
-            cursor_position = None
-
         if profile_enabled:
             region_filter_ms = (perf_counter() - stage_started_at) * 1000
             stage_started_at = perf_counter()
 
+        # Sample after tree collection and any capture wait. Keep the sample and
+        # pixel read together so a held gesture cannot move the cursor in between.
+        screenshot = None
+        with _capture_input_guard() if use_vision else nullcontext():
+            cursor_position = self.get_cursor_location()
+            if screenshot_region and not self._point_in_region(cursor_position, screenshot_region):
+                cursor_position = None
+            if use_vision:
+                if use_annotation:
+                    screenshot = self.get_annotated_screenshot(
+                        nodes=tree_state.interactive_nodes,
+                        cursor_pos=cursor_position,
+                        grid_lines=grid_lines,
+                        capture_rect=capture_rect,
+                    )
+                else:
+                    screenshot = self.get_screenshot(capture_rect=capture_rect)
+
         screenshot_original_size = None
         applied_scale = None
-        if use_vision:
-            if use_annotation:
-                nodes = tree_state.interactive_nodes
-                screenshot = self.get_annotated_screenshot(
-                    nodes=nodes,
-                    cursor_pos=cursor_position,
-                    grid_lines=grid_lines,
-                    capture_rect=capture_rect,
-                )
-            else:
-                screenshot = self.get_screenshot(capture_rect=capture_rect)
-                if grid_lines:
-                    # use_annotation=False leaves out the element boxes, not a requested grid.
-                    screenshot = screenshot.copy()
-                    self._draw_grid_lines(screenshot, grid_lines)
+        if screenshot is not None:
+            if grid_lines and not use_annotation:
+                # use_annotation=False leaves out the element boxes, not a requested grid.
+                screenshot = screenshot.copy()
+                self._draw_grid_lines(screenshot, grid_lines)
 
             screenshot_original_size = Size(width=screenshot.width, height=screenshot.height)
 
@@ -353,9 +394,6 @@ class Desktop:
                 screenshot.save(buffered, format="PNG", optimize=True, compress_level=6)
                 screenshot = buffered.getvalue()
                 buffered.close()
-        else:
-            screenshot = None
-
         desktop_state = DesktopState(
             active_window=active_window,
             windows=windows,
@@ -1238,35 +1276,22 @@ class Desktop:
                             uia.WheelDown(1)
                             owner.record_step_current()
             case "horizontal":
-                match direction:
-                    case "left":
-                        try:
-                            owner.input_ledger.press(
-                                "key:shift",
-                                lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
-                            )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelUp(1)
-                                owner.record_step_current()
-                        finally:
-                            owner.input_ledger.release("key:shift")
-                    case "right":
-                        try:
-                            owner.input_ledger.press(
-                                "key:shift",
-                                lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
-                            )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelDown(1)
-                                owner.record_step_current()
-                        finally:
-                            owner.input_ledger.release("key:shift")
+                wheel = uia.WheelUp if direction == "left" else uia.WheelDown
+                with _capture_input_guard(for_input=True):
+                    owner.checkpoint_current()
+                    try:
+                        owner.input_ledger.press(
+                            "key:shift",
+                            lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
+                            lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
+                            lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
+                        )
+                        for _ in range(wheel_times):
+                            owner.checkpoint_current()
+                            wheel(1)
+                            owner.record_step_current()
+                    finally:
+                        owner.input_ledger.release("key:shift")
 
     def _normalize_drag_duration(self, duration: float | int | str | None) -> float | None:
         if duration is None:
@@ -1311,36 +1336,37 @@ class Desktop:
         self._validate_screen_point(x, y)
         owner.checkpoint_current()
         sleep(0.5)
-        owner.checkpoint_current()
-        if normalized_from_loc is None:
-            cx, cy = uia.GetCursorPos()
-        else:
-            cx, cy = normalized_from_loc
-        try:
-            owner.input_ledger.press(
-                "mouse:left",
-                lambda: uia.PressMouse(cx, cy, waitTime=0.05),
-                lambda: uia.ReleaseMouse(waitTime=0.05),
-                lambda: owner.physical_mouse_down("left"),
-            )
-            owner.record_step_current()
-            # Keep both the legacy drag and duration-based drag interruptible.
-            steps = (
-                max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))
-                if effective_duration is None
-                else max(1, min(200, math.ceil(effective_duration / 0.01)))
-            )
-            interval = 0.01 if effective_duration is None else effective_duration / steps
-            for step in range(1, steps + 1):
-                owner.checkpoint_current()
-                uia.SetCursorPos(
-                    cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)
+        with _capture_input_guard(for_input=True):
+            owner.checkpoint_current()
+            if normalized_from_loc is None:
+                cx, cy = uia.GetCursorPos()
+            else:
+                cx, cy = normalized_from_loc
+            try:
+                owner.input_ledger.press(
+                    "mouse:left",
+                    lambda: uia.PressMouse(cx, cy, waitTime=0.05),
+                    lambda: uia.ReleaseMouse(waitTime=0.05),
+                    lambda: owner.physical_mouse_down("left"),
                 )
                 owner.record_step_current()
-                if interval:
-                    sleep(interval)
-        finally:
-            owner.input_ledger.release("mouse:left")
+                # Keep both the legacy drag and duration-based drag interruptible.
+                steps = (
+                    max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))
+                    if effective_duration is None
+                    else max(1, min(200, math.ceil(effective_duration / 0.01)))
+                )
+                interval = 0.01 if effective_duration is None else effective_duration / steps
+                for step in range(1, steps + 1):
+                    owner.checkpoint_current()
+                    uia.SetCursorPos(
+                        cx + round((x - cx) * step / steps), cy + round((y - cy) * step / steps)
+                    )
+                    owner.record_step_current()
+                    if interval:
+                        sleep(interval)
+            finally:
+                owner.input_ledger.release("mouse:left")
         return {"start": [cx, cy], "end": [x, y], "duration": effective_duration}
 
     def move(self, loc: tuple[int, int]):
@@ -1374,22 +1400,24 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
-        try:
-            if press_ctrl:
-                owner.input_ledger.press(
-                    "key:ctrl",
-                    lambda: uia.PressKey(uia.Keys.VK_CONTROL, waitTime=0.05),
-                    lambda: uia.ReleaseKey(uia.Keys.VK_CONTROL, waitTime=0.05),
-                    lambda: owner.physical_key_down(uia.Keys.VK_CONTROL),
-                )
-            for x, y in points:
-                owner.checkpoint_current()
-                uia.Click(x, y, waitTime=0.2)
-                owner.record_step_current()
-                sleep(0.5)
-        finally:
-            if press_ctrl:
-                owner.input_ledger.release("key:ctrl")
+        with _capture_input_guard(for_input=True) if press_ctrl else nullcontext():
+            try:
+                if press_ctrl:
+                    owner.checkpoint_current()
+                    owner.input_ledger.press(
+                        "key:ctrl",
+                        lambda: uia.PressKey(uia.Keys.VK_CONTROL, waitTime=0.05),
+                        lambda: uia.ReleaseKey(uia.Keys.VK_CONTROL, waitTime=0.05),
+                        lambda: owner.physical_key_down(uia.Keys.VK_CONTROL),
+                    )
+                for x, y in points:
+                    owner.checkpoint_current()
+                    uia.Click(x, y, waitTime=0.2)
+                    owner.record_step_current()
+                    sleep(0.5)
+            finally:
+                if press_ctrl:
+                    owner.input_ledger.release("key:ctrl")
 
     def multi_edit(self, locs: list[tuple[int, int, str]]) -> list[str]:
         # Check every field first. Type checks its own point too, but only after
@@ -1766,22 +1794,22 @@ class Desktop:
         )
 
     def get_screenshot(self, capture_rect: uia.Rect | None = None) -> Image.Image:
-        # The persistent AI indicator is hidden and acknowledged before any
-        # screenshot backend reads pixels. Physical input is released first so
-        # a stalled capture cannot leave the user blocked by an invisible AI.
         controller = get_controller()
-        capture_generation = controller.pause_for_capture()
-        restored = False
-        try:
-            with control_overlay.suspend_for_capture():
-                if not flash_overlay.cancel_active_flash():
-                    raise RuntimeError("Previous screenshot flash did not close before capture")
-                image, used_backend = screenshot_capture.capture(capture_rect)
-                self._last_screenshot_backend = used_backend
-            restored = True
-        finally:
-            controller.resume_after_capture(capture_generation, restored=restored)
-        flash_overlay.show_capture_flash(capture_rect)
+        # Let physical input through before hiding the indicator, once AI-held
+        # mouse buttons or modifiers have been released.
+        with _capture_input_guard():
+            capture_generation = controller.pause_for_capture()
+            restored = False
+            try:
+                with control_overlay.suspend_for_capture():
+                    if not flash_overlay.cancel_active_flash():
+                        raise RuntimeError("Previous screenshot flash did not close before capture")
+                    image, used_backend = screenshot_capture.capture(capture_rect)
+                    self._last_screenshot_backend = used_backend
+                restored = True
+            finally:
+                controller.resume_after_capture(capture_generation, restored=restored)
+            flash_overlay.show_capture_flash(capture_rect)
         return image
 
     @staticmethod
