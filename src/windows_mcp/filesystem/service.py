@@ -66,6 +66,37 @@ def _append_encoding(file_path: Path, encoding: str) -> str:
     return encoding
 
 
+# Windows refuses a path of MAX_PATH (260) characters or more, or 248 for a
+# directory it creates, unless LongPathsEnabled is set, and it is off by default.
+# The \\?\ form has no limit, but it skips the name rules Windows applies to
+# other paths, so a path takes it only when it is that long, or when an
+# operation reaches the entries below it, whose paths can be.
+_LONG_PATH = 248
+
+
+def _os_path(path: Path, tree: bool = False) -> Path:
+    """Return *path* in the form to hand to Windows: ``\\\\?\\`` when it is long.
+
+    Messages keep showing *path*. The path is normalized first, as Windows does
+    for other paths (``..``, ``/``, a trailing dot or space), because the
+    ``\\\\?\\`` form takes every character literally.
+
+    Args:
+        path: An absolute path.
+        tree: Use the ``\\\\?\\`` form whatever the length, for a walk, copy or
+            delete that goes below *path*.
+    """
+    text = str(path)
+    if text.startswith(('\\\\?\\', '\\\\.\\')) or (not tree and len(text) < _LONG_PATH):
+        return path
+    text = os.path.abspath(text)
+    if text.startswith('\\\\.\\'):  # a device name such as NUL
+        return Path(text)
+    if text.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + text[2:])
+    return Path('\\\\?\\' + text)
+
+
 def _rmtree(path: Path) -> None:
     """Remove a directory tree, including read-only entries, as `rd /s` does.
 
@@ -78,27 +109,28 @@ def _rmtree(path: Path) -> None:
         os.chmod(entry, stat.S_IWRITE)
         func(entry)
 
-    shutil.rmtree(str(path), onexc=clear_readonly)
+    shutil.rmtree(_os_path(path, tree=True), onexc=clear_readonly)
 
 
 def read_file(path: str, offset: int | None = None, limit: int | None = None, encoding: str = 'utf-8') -> str:
     """Read the contents of a text file."""
     file_path = Path(path).resolve()
+    os_file = _os_path(file_path)
 
-    if not file_path.exists():
+    if not os_file.exists():
         return f'Error: File not found: {file_path}'
-    if not file_path.is_file():
+    if not os_file.is_file():
         return f'Error: Path is not a file: {file_path}'
     if limit is not None and limit < 1:
         return 'Error: limit must be at least 1.'
     if offset is not None and offset < 1:
         return 'Error: offset must be at least 1.'
-    if offset is None and limit is None and file_path.stat().st_size > MAX_READ_SIZE:
-        return f'Error: File too large ({file_path.stat().st_size:,} bytes). Maximum is {MAX_READ_SIZE:,} bytes. Use offset/limit parameters or the PowerShell tool for large files.'
+    if offset is None and limit is None and os_file.stat().st_size > MAX_READ_SIZE:
+        return f'Error: File too large ({os_file.stat().st_size:,} bytes). Maximum is {MAX_READ_SIZE:,} bytes. Use offset/limit parameters or the PowerShell tool for large files.'
 
     try:
-        encoding = _bom_encoding(file_path, encoding)
-        with open(file_path, 'r', encoding=encoding, errors='replace') as f:
+        encoding = _bom_encoding(os_file, encoding)
+        with open(os_file, 'r', encoding=encoding, errors='replace') as f:
             if offset is not None or limit is not None:
                 start = (offset or 1) - 1  # Convert 1-based to 0-based
                 end = start + limit if limit is not None else float('inf')
@@ -136,22 +168,23 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
 def write_file(path: str, content: str, append: bool = False, encoding: str = 'utf-8', create_parents: bool = True) -> str:
     """Write or append text content to a file."""
     file_path = Path(path).resolve()
+    os_file = _os_path(file_path)
 
     try:
         if create_parents:
-            file_path.parent.mkdir(parents=True, exist_ok=True)
+            os_file.parent.mkdir(parents=True, exist_ok=True)
 
         mode = 'a' if append else 'w'
         if append:
             # Appending UTF-8 to a UTF-16 file (what Windows PowerShell's `>` writes)
             # would corrupt it, so continue in the encoding its BOM names.
-            encoding = _append_encoding(file_path, encoding)
-        with open(file_path, mode, encoding=encoding) as f:
+            encoding = _append_encoding(os_file, encoding)
+        with open(os_file, mode, encoding=encoding) as f:
             # Text mode turns '\n' into '\r\n', so CRLF content would be saved as '\r\r\n'.
             f.write(content.replace('\r\n', '\n'))
 
         action = 'Appended to' if append else 'Written to'
-        size = file_path.stat().st_size
+        size = os_file.stat().st_size
         return f'{action} {file_path} ({size:,} bytes)'
     except PermissionError:
         msg = f'Error: Permission denied: {file_path}'
@@ -164,7 +197,8 @@ def write_file(path: str, content: str, append: bool = False, encoding: str = 'u
 
 def _is_link(path: Path) -> bool:
     """Return whether *path* is a symbolic link or Windows directory junction."""
-    return path.is_symlink() or path.is_junction()
+    os_path = _os_path(path)
+    return os_path.is_symlink() or os_path.is_junction()
 
 
 def _normalize_preserve_link(path: str) -> Path:
@@ -177,10 +211,11 @@ def _normalize_preserve_link(path: str) -> Path:
 
 def _remove_link(path: Path) -> None:
     """Remove a symbolic link or directory junction without touching its target."""
-    if path.is_junction():
-        path.rmdir()
+    os_path = _os_path(path)
+    if os_path.is_junction():
+        os_path.rmdir()
     else:
-        path.unlink()
+        os_path.unlink()
 
 
 def _kind_mismatch(src: Path, dst: Path, verb: str) -> str | None:
@@ -189,9 +224,10 @@ def _kind_mismatch(src: Path, dst: Path, verb: str) -> str | None:
     An overwrite removes the destination first, so letting a file replace a directory
     would delete everything in it.
     """
-    if not dst.exists() or src.is_dir() == dst.is_dir():
+    os_src, os_dst = _os_path(src), _os_path(dst)
+    if not os_dst.exists() or os_src.is_dir() == os_dst.is_dir():
         return None
-    if dst.is_dir():
+    if os_dst.is_dir():
         return (
             f'Error: Destination is a directory: {dst}. A file cannot replace a directory; '
             f'to {verb} the file into it, use {dst / src.name} as the destination.'
@@ -203,13 +239,14 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
     """Copy a file or directory to a new location."""
     src = Path(source).resolve()
     dst = _normalize_preserve_link(destination)
+    os_src, os_dst = _os_path(src), _os_path(dst)
     dst_is_link = _is_link(dst)
-    dst_exists = dst_is_link or dst.exists()
+    dst_exists = dst_is_link or os_dst.exists()
 
-    if not src.exists():
+    if not os_src.exists():
         return f'Error: Source not found: {src}'
 
-    if src == dst or dst in src.parents or (src.is_dir() and src in dst.parents):
+    if src == dst or dst in src.parents or (os_src.is_dir() and src in dst.parents):
         return 'Error: Source and destination paths overlap.'
 
     if error := _kind_mismatch(src, dst, 'copy'):
@@ -219,19 +256,19 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
         return f'Error: Destination already exists: {dst}. Set overwrite=True to replace.'
 
     try:
-        if src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
+        if os_src.is_file():
+            os_dst.parent.mkdir(parents=True, exist_ok=True)
             if dst_is_link and overwrite:
                 _remove_link(dst)
-            shutil.copy2(str(src), str(dst))
+            shutil.copy2(os_src, os_dst)
             return f'Copied file: {src} -> {dst}'
-        elif src.is_dir():
+        elif os_src.is_dir():
             if dst_exists and overwrite:
                 if dst_is_link:
                     _remove_link(dst)
                 else:
                     _rmtree(dst)
-            shutil.copytree(str(src), str(dst))
+            shutil.copytree(_os_path(src, tree=True), _os_path(dst, tree=True))
             return f'Copied directory: {src} -> {dst}'
         else:
             return f'Error: Unsupported file type: {src}'
@@ -248,10 +285,11 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
     """Move or rename a file or directory."""
     src = _normalize_preserve_link(source)
     dst = _normalize_preserve_link(destination)
+    os_src, os_dst = _os_path(src), _os_path(dst)
     src_is_link = _is_link(src)
     dst_is_link = _is_link(dst)
-    src_exists = src_is_link or src.exists()
-    dst_exists = dst_is_link or dst.exists()
+    src_exists = src_is_link or os_src.exists()
+    dst_exists = dst_is_link or os_dst.exists()
 
     if not src_exists:
         return f'Error: Source not found: {src}'
@@ -265,7 +303,7 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
         and raw_dst.parent.resolve() == src.parent
     ):
         try:
-            src.rename(src.with_name(raw_dst.name))
+            os_src.rename(_os_path(src.with_name(raw_dst.name)))
             return f'Moved: {src} -> {src.with_name(raw_dst.name)}'
         except Exception as e:
             return f'Error moving: {e}'
@@ -277,7 +315,7 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
         or dst == link_target
         or dst in link_target.parents
         or (
-            (src.is_dir() or src.is_junction())
+            (os_src.is_dir() or os_src.is_junction())
             and (src in dst.parents or link_target in dst.parents)
         )
     ):
@@ -290,15 +328,16 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
         return f'Error: Destination already exists: {dst}. Set overwrite=True to replace.'
 
     try:
-        dst.parent.mkdir(parents=True, exist_ok=True)
+        os_dst.parent.mkdir(parents=True, exist_ok=True)
         if dst_exists and overwrite:
             if dst_is_link:
                 _remove_link(dst)
-            elif dst.is_dir():
+            elif os_dst.is_dir():
                 _rmtree(dst)
             else:
-                dst.unlink()
-        shutil.move(str(src), str(dst))
+                os_dst.unlink()
+        # A move to another drive copies the tree, so the paths below it count too.
+        shutil.move(_os_path(src, tree=True), _os_path(dst, tree=True))
         return f'Moved: {src} -> {dst}'
     except PermissionError:
         msg = 'Error: Permission denied.'
@@ -312,25 +351,26 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
 def delete_path(path: str, recursive: bool = False) -> str:
     """Delete a file or directory, removing links without following their targets."""
     target = Path(path).absolute()
+    os_target = _os_path(target)
 
     try:
-        if target.is_symlink():
-            target.unlink()
+        if os_target.is_symlink():
+            os_target.unlink()
             return f'Deleted file: {target}'
-        if target.is_junction():
-            target.rmdir()
+        if os_target.is_junction():
+            os_target.rmdir()
             return f'Deleted directory: {target}'
-        if not target.exists():
+        if not os_target.exists():
             return f'Error: Path not found: {target}'
-        if target.is_file():
-            target.unlink()
+        if os_target.is_file():
+            os_target.unlink()
             return f'Deleted file: {target}'
-        elif target.is_dir():
+        elif os_target.is_dir():
             if not recursive:
                 # Check if directory is empty
-                if any(target.iterdir()):
+                if any(os_target.iterdir()):
                     return f'Error: Directory is not empty: {target}. Set recursive=True to delete non-empty directories.'
-                target.rmdir()
+                os_target.rmdir()
             else:
                 _rmtree(target)
             return f'Deleted directory: {target}'
@@ -437,10 +477,11 @@ def _walk(root: Path, pattern: str, recursive: bool = True) -> Iterator[Path]:
 def list_directory(path: str, pattern: str | None = None, recursive: bool = False, show_hidden: bool = False) -> str:
     """List contents of a directory."""
     dir_path = Path(path).resolve()
+    os_dir = _os_path(dir_path, tree=True)
 
-    if not dir_path.exists():
+    if not os_dir.exists():
         return f'Error: Directory not found: {dir_path}'
-    if not dir_path.is_dir():
+    if not os_dir.is_dir():
         return f'Error: Path is not a directory: {dir_path}'
 
     try:
@@ -449,14 +490,14 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
         hidden: dict[Path, bool] = {}
 
         if recursive:
-            iterator = _walk(dir_path, pattern or '*')
+            iterator = _walk(os_dir, pattern or '*')
         else:
-            iterator = dir_path.iterdir()
+            iterator = os_dir.iterdir()
 
         for entry in sorted(iterator, key=lambda e: (not e.is_dir(), e.name.lower())):
             if pattern and not recursive and not fnmatch.fnmatch(entry.name, pattern):
                 continue
-            if not show_hidden and _is_hidden_below(dir_path, entry, hidden):
+            if not show_hidden and _is_hidden_below(os_dir, entry, hidden):
                 continue
 
             count += 1
@@ -469,7 +510,7 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
             except OSError:
                 size = 0
 
-            rel = str(entry.relative_to(dir_path)) if recursive else entry.name
+            rel = str(entry.relative_to(os_dir)) if recursive else entry.name
             dir_entry = Directory(name=entry.name, is_dir=entry.is_dir(), size=size)
             entries.append(dir_entry.to_string(relative_path=rel))
 
@@ -493,10 +534,11 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
 def search_files(path: str, pattern: str, recursive: bool = True) -> str:
     """Search for files matching a glob pattern."""
     search_root = Path(path).resolve()
+    os_root = _os_path(search_root, tree=True)
 
-    if not search_root.exists():
+    if not os_root.exists():
         return f'Error: Search path not found: {search_root}'
-    if not search_root.is_dir():
+    if not os_root.is_dir():
         return f'Error: Search path is not a directory: {search_root}'
 
     try:
@@ -504,12 +546,12 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
         count = 0
 
         if recursive:
-            iterator = _walk(search_root, pattern)
+            iterator = _walk(os_root, pattern)
         elif "**" in pattern:
             # A ** in the pattern makes glob recurse too, into junctions as well.
-            iterator = _walk(search_root, pattern, recursive=False)
+            iterator = _walk(os_root, pattern, recursive=False)
         else:
-            iterator = search_root.glob(pattern)
+            iterator = os_root.glob(pattern)
 
         for match in sorted(iterator, key=lambda e: e.name.lower()):
             count += 1
@@ -522,7 +564,7 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
             except OSError:
                 size = 0
 
-            rel = str(match.relative_to(search_root))
+            rel = str(match.relative_to(os_root))
             dir_entry = Directory(name=match.name, is_dir=match.is_dir(), size=size)
             results.append(dir_entry.to_string(relative_path=rel))
 
@@ -551,21 +593,22 @@ def _strip_nt_prefix(path: str) -> str:
 def get_file_info(path: str) -> str:
     """Get detailed metadata about a file or directory."""
     target = Path(path).absolute()
-    is_link = target.is_symlink() or target.is_junction()
+    is_link = _is_link(target)
     if not is_link:
         target = target.resolve()
+    os_target = _os_path(target)
 
-    if not is_link and not target.exists():
+    if not is_link and not os_target.exists():
         return f'Error: Path not found: {target}'
 
     try:
-        stat = target.lstat() if is_link else target.stat()
-        if target.is_symlink():
+        stat = os_target.lstat() if is_link else os_target.stat()
+        if os_target.is_symlink():
             file_type = 'Symlink'
-        elif target.is_junction():
+        elif os_target.is_junction():
             file_type = 'Junction'
         else:
-            file_type = 'Directory' if target.is_dir() else 'File' if target.is_file() else 'Other'
+            file_type = 'Directory' if os_target.is_dir() else 'File' if os_target.is_file() else 'Other'
 
         file = File(
             path=str(target),
@@ -574,22 +617,22 @@ def get_file_info(path: str) -> str:
             created=datetime.fromtimestamp(stat.st_ctime),
             modified=datetime.fromtimestamp(stat.st_mtime),
             accessed=datetime.fromtimestamp(stat.st_atime),
-            read_only=not os.access(target, os.W_OK),
+            read_only=not os.access(os_target, os.W_OK),
         )
 
-        if target.is_dir():
+        if os_target.is_dir():
             try:
-                items = list(target.iterdir())
+                items = list(_os_path(target, tree=True).iterdir())
                 file.contents_dirs = sum(1 for i in items if i.is_dir())
                 file.contents_files = sum(1 for i in items if i.is_file())
             except PermissionError:
                 pass
 
-        if target.is_file():
+        if os_target.is_file():
             file.extension = target.suffix or '(none)'
 
         if is_link:
-            file.link_target = _strip_nt_prefix(os.readlink(target))
+            file.link_target = _strip_nt_prefix(os.readlink(os_target))
 
         return file.to_string()
     except PermissionError:
