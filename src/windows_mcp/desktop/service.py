@@ -157,6 +157,7 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        tree_window_handle: int | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -250,6 +251,12 @@ class Desktop:
                     for window in windows
                     if self._filter_window_to_region(window, screenshot_region) is not None
                 )
+            if tree_window_handle is not None:
+                # Walk the window the caller asked about rather than the focused one.
+                # WaitFor uses this so a condition can match a background window, which
+                # the default walk (active window plus non-application handles) omits.
+                tree_active_window_handle = tree_window_handle
+                other_windows_handles.discard(tree_window_handle)
             # controls_handles is in z-order, front first. Keep that order: the tree walks the
             # windows in the order given and skips the rest once the element limit is reached.
             z_order = {handle: index for index, handle in enumerate(controls_handles)}
