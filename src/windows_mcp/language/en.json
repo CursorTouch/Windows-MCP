@@ -84,6 +84,15 @@
         },
         "WaitFor": {
           "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+        },
+        "Job": {
+          "description": "Run a command in the background and read it later. Keywords: background, job, long running, poll, tail, async. mode=\"start\" launches the command and returns a job id; mode=\"status\" reports state and the output after offset; mode=\"kill\" ends the job and its child processes. Omit job_id in status to list every job.",
+          "params": {
+            "mode": "mode=\"start\" launches command and returns a job id; mode=\"status\" reports state and the output after offset; mode=\"kill\" ends the job and its child processes.",
+            "command": "The PowerShell command to run when mode=\"start\".",
+            "job_id": "The id start returned. Omit it in status to list every job instead of reading one.",
+            "offset": "Byte offset already read. Pass the next offset the previous status returned to read only what is new."
+          }
         }
       }
     }

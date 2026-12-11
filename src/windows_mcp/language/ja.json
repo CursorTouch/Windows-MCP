@@ -84,6 +84,15 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "Job": {
+          "description": "コマンドをバックグラウンドで実行し、後から結果を読みます。Keywords: background, job, long running, poll, tail, async。mode=\"start\" はコマンドを起動して job id を返します。mode=\"status\" は状態と offset 以降の出力を返します。mode=\"kill\" は job とその子プロセスを終了します。status で job_id を省略するとすべての job を一覧します。",
+          "params": {
+            "mode": "mode=\"start\" は command を起動して job id を返します。mode=\"status\" は状態と offset 以降の出力を返します。mode=\"kill\" は job とその子プロセスを終了します。",
+            "command": "mode=\"start\" で実行する PowerShell コマンド。",
+            "job_id": "start が返した id。status で省略すると、代わりにすべての job を一覧します。",
+            "offset": "読み取り済みのバイト offset。前回の status が返した次の offset を渡すと、新しい出力だけを読み取れます。"
+          }
         }
       }
     }
