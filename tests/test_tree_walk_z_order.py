@@ -90,6 +90,56 @@ def test_tree_gets_the_other_windows_front_to_back(desktop):
     assert [NAMES[handle] for handle in other_handles] == ["Taskbar", "Find", "Program Manager"]
 
 
+def test_tree_window_name_walks_the_named_background_window(desktop):
+    desktop.get_state(use_vision=False, tree_window_name="Outlook")
+
+    desktop.tree.get_state.assert_called_once()
+    active_handle, other_handles = desktop.tree.get_state.call_args.args[:2]
+    assert active_handle == 0x00140C2E
+    assert [NAMES[handle] for handle in other_handles] == ["Taskbar", "Find", "Program Manager"]
+
+
+def test_tree_window_name_prefers_the_active_window_when_it_matches(desktop):
+    desktop.get_state(use_vision=False, tree_window_name="Notepad")
+
+    desktop.tree.get_state.assert_called_once()
+    active_handle, other_handles = desktop.tree.get_state.call_args.args[:2]
+    assert active_handle == NOTEPAD
+    assert [NAMES[handle] for handle in other_handles] == ["Taskbar", "Find", "Program Manager"]
+
+
+def test_tree_window_name_keeps_the_default_walk_when_nothing_matches(desktop):
+    desktop.get_state(use_vision=False, tree_window_name="Consent dialog")
+
+    desktop.tree.get_state.assert_called_once()
+    active_handle, other_handles = desktop.tree.get_state.call_args.args[:2]
+    assert active_handle == NOTEPAD
+    assert [NAMES[handle] for handle in other_handles] == ["Taskbar", "Find", "Program Manager"]
+
+
+def test_tree_window_name_matches_an_edge_title_with_a_zero_width_space(desktop):
+    edge_handle = 0x001D0E34
+    windows, _ = desktop.get_windows.return_value
+    edge = Window(
+        name="Microsoft\u200b Edge",
+        is_browser=True,
+        depth=len(windows),
+        status=Status.NORMAL,
+        bounding_box=make_box(0, 0, 1920, 1080),
+        handle=edge_handle,
+        process_id=2000,
+    )
+    windows = [*windows, edge]
+    desktop.get_windows.return_value = (windows, {window.handle for window in windows})
+    handles = desktop.get_controls_handles.return_value
+    desktop.get_controls_handles.return_value = [*handles, edge_handle]
+
+    desktop.get_state(use_vision=False, tree_window_name="Microsoft Edge")
+
+    desktop.tree.get_state.assert_called_once()
+    assert desktop.tree.get_state.call_args.args[0] == edge_handle
+
+
 def test_tree_gets_the_windows_in_a_region_front_to_back(desktop):
     desktop.get_state(use_vision=False, region=REGION)
 

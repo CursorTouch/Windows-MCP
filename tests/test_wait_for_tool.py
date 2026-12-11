@@ -240,3 +240,64 @@ def test_wait_for_timeout_reports_last_observed_state() -> None:
                 interval=0.001,
             )
         )
+
+
+def test_wait_for_scopes_the_tree_to_the_named_window() -> None:
+    """WaitFor asks get_state to walk the window named by window_name."""
+    desktop = FakeDesktop(
+        [_state(active_window_name="Chrome", elements=[_element("Save", window_name="Save As")])]
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="element_exists",
+            window_name="Save As",
+            text="Save",
+            timeout=1,
+            interval=0.001,
+        )
+    )
+
+    assert "satisfied" in result
+    assert desktop.calls[0]["tree_window_name"] == "Save As"
+
+
+def test_wait_for_matches_an_edge_title_with_a_zero_width_space() -> None:
+    desktop = FakeDesktop(
+        [
+            _state(
+                active_window_name="Microsoft\u200b Edge",
+                elements=[_element("Search", window_name="Microsoft\u200b Edge")],
+            )
+        ]
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="element_exists",
+            window_name="Microsoft Edge",
+            text="Search",
+            timeout=1,
+            interval=0.001,
+        )
+    )
+
+    assert "satisfied" in result
+
+
+def test_active_window_condition_does_not_scope_the_tree() -> None:
+    desktop = FakeDesktop([_state(active_window_name="Notepad")])
+    tools = _register_tools(desktop)
+
+    asyncio.run(
+        tools["WaitFor"](
+            condition="active_window",
+            window_name="Notepad",
+            timeout=1,
+            interval=0.001,
+        )
+    )
+
+    assert desktop.calls[0]["tree_window_name"] is None

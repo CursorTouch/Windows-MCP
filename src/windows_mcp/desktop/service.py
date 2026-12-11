@@ -1,5 +1,6 @@
 from windows_mcp.desktop.utils import (
     as_bool,
+    normalize_window_title,
     resolve_known_folder_guid_path,
 )
 from windows_mcp.powershell.utils import ps_quote
@@ -245,6 +246,7 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        tree_window_name: str | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -347,6 +349,27 @@ class Desktop:
                     for window in windows
                     if self._filter_window_to_region(window, screenshot_region) is not None
                 )
+            if tree_window_name is not None:
+                # Walk the window the caller asked about rather than the focused one.
+                # WaitFor uses this so a condition can match a background window, which
+                # the default walk (active window plus non-application handles) omits.
+                # Pick the active window if its title contains the name, otherwise the
+                # first listed window that does: the same rule WaitFor uses to match a
+                # node's window_name, so the selected window can actually match.
+                needle = normalize_window_title(tree_window_name)
+                target_window = None
+                if active_window is not None and needle in normalize_window_title(
+                    active_window.name
+                ):
+                    target_window = active_window
+                else:
+                    for window in windows:
+                        if needle in normalize_window_title(window.name):
+                            target_window = window
+                            break
+                if target_window is not None:
+                    tree_active_window_handle = target_window.handle
+                    other_windows_handles.discard(target_window.handle)
             # controls_handles is in z-order, front first. Keep that order: the tree walks the
             # windows in the order given and skips the rest once the element limit is reached.
             z_order = {handle: index for index, handle in enumerate(controls_handles)}
