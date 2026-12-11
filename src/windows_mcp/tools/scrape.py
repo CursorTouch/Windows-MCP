@@ -35,7 +35,7 @@ def _format_result(url: str, content: str) -> str:
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="Scrape",
-        description="Fetch/scrape web page content from a URL. Keywords: scrape, fetch, browse, web, URL, extract, download, read webpage. By default (use_dom=False), performs a lightweight HTTP request to the URL and returns a clean LLM-processed summary of the page to avoid context bloat. Provide query to focus extraction on specific information. Set use_dom=True to extract from the active browser tab's DOM instead (required when site blocks HTTP requests; supported in Chrome, Edge, and Firefox). Set use_sampling=False to get raw content without LLM processing.",
+        description="Fetch a web page as cleaned text. Keywords: scrape, fetch, browse, web, URL, extract, webpage. query focuses the extraction; use_dom=True reads the active browser tab's DOM instead of making an HTTP request; use_sampling=False returns raw content.",
         annotations=ToolAnnotations(
             title="Scrape",
             readOnlyHint=True,
