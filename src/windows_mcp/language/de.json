@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "EventLog": {
+          "description": "Liest das Windows-Ereignisprotokoll. Schlüsselwörter: Ereignisprotokoll, Protokolle, Ereignisanzeige, Fehler, Warnungen, Absturz, Audit, Kanal, Anbieter. mode=\"channels\" listet Kanäle mit Datensatzzahlen; mode=\"providers\" listet Anbieter; mode=\"query\" liefert die Ereignisse eines Kanals, neueste zuerst, eine Zeile pro Ereignis; mode=\"count\" liefert nur die Anzahl der Treffer. level=\"error\" umfasst kritisch und Fehler. since akzeptiert 15m, 2h, 3d oder eine ISO-Zeit; provider, event_id, xpath und name schränken das Ergebnis ein. Meldungen werden auf max_chars gekürzt. Der Kanal Security erfordert Administratorrechte."
         }
       }
     }

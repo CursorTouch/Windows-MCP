@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "Aguarda até que uma condição da UI seja satisfeita, consultando periodicamente a árvore de acessibilidade do Windows dentro da ferramenta para evitar chamadas repetidas de Snapshot. Condições: text_exists, active_window, element_exists, element_enabled, focused_element. Forneça text e/ou window_name, conforme a condição. Defina use_dom=True para texto do DOM do navegador."
+        },
+        "EventLog": {
+          "description": "Lê o registo de eventos do Windows. Palavras-chave: registo de eventos, registos, visualizador de eventos, erros, avisos, falha, auditoria, canal, fornecedor. mode=\"channels\" lista os canais com o número de registos; mode=\"providers\" lista os fornecedores; mode=\"query\" devolve os eventos de um canal, os mais recentes primeiro, uma linha por evento; mode=\"count\" devolve apenas quantos correspondem. level=\"error\" inclui crítico e erro. since aceita 15m, 2h, 3d ou uma hora ISO; provider, event_id, xpath e name restringem o resultado. As mensagens são truncadas em max_chars. O canal Security requer administrador."
         }
       }
     }

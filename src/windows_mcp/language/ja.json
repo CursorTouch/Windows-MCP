@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "EventLog": {
+          "description": "Windows のイベント ログを読み取ります。キーワード: イベント ログ、ログ、イベント ビューアー、エラー、警告、クラッシュ、監査、チャネル、プロバイダー。mode=\"channels\" はレコード数付きでチャネルを一覧表示し、mode=\"providers\" はプロバイダーを一覧表示し、mode=\"query\" はチャネルのイベントを新しい順に 1 行ずつ返し、mode=\"count\" は一致件数だけを返します。level=\"error\" は重大とエラーを含みます。since は 15m、2h、3d、または ISO 時刻を受け付けます。provider、event_id、xpath、name で結果を絞り込めます。メッセージは max_chars で切り詰められます。Security チャネルの読み取りには管理者権限が必要です。"
         }
       }
     }
