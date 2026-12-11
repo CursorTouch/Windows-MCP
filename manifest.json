@@ -168,6 +168,10 @@
       "description": "Sends a Windows toast notification with a title and message."
     },
     {
+      "name": "Share",
+      "description": "Manages SMB shares and network drive mappings: lists, inspects, creates, modifies and deletes local shares, lists mounted drives, and connects or disconnects SMB UNC paths and WebDAV URLs."
+    },
+    {
       "name": "Registry",
       "description": "Accesses the Windows Registry. Use mode=\"get\" to read a value, mode=\"set\" to create/update a value, mode=\"delete\" to remove a value or key, mode=\"list\" to list values and sub-keys under a path."
     }

@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "Share": {
+          "description": "Administra recursos compartidos SMB y unidades de red montadas. Palabras clave: recurso compartido, SMB, UNC, WebDAV, unidad de red, montar, asignar unidad. mode=\"list\" muestra los recursos locales con ruta, tipo, comentario y uso; mode=\"info\" detalla uno; mode=\"add\", mode=\"modify\" y mode=\"delete\" cambian recursos locales y necesitan el endpoint de administración; mode=\"mappings\" lista las unidades montadas; mode=\"mount\" conecta una ruta UNC SMB o una URL WebDAV (http:// o https://) a una letra de unidad y mode=\"unmount\" la desconecta. Las conexiones pertenecen a la sesión de inicio, así que vienen del endpoint sin privilegios. WebDAV requiere el servicio WebClient."
         }
       }
     }
