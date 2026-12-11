@@ -23,10 +23,16 @@ class FakeMCP:
 
 
 class FakeDesktop:
-    def __init__(self, states: list[DesktopState]) -> None:
+    def __init__(
+        self, states: list[DesktopState], windows: list[Window] | None = None
+    ) -> None:
         self.states = states
         self.desktop_state: DesktopState | None = None
         self.calls: list[dict[str, object]] = []
+        self.window_list = windows or []
+
+    def get_windows(self) -> tuple[list[Window], set[int]]:
+        return self.window_list, {window.handle for window in self.window_list}
 
     def get_state(self, **kwargs: object) -> DesktopState:
         self.calls.append(kwargs)
@@ -41,14 +47,14 @@ def _box() -> BoundingBox:
     return BoundingBox(left=0, top=0, right=100, bottom=40, width=100, height=40)
 
 
-def _window(name: str) -> Window:
+def _window(name: str, handle: int = 123) -> Window:
     return Window(
         name=name,
         is_browser=False,
         depth=0,
         status=Status.NORMAL,
         bounding_box=_box(),
-        handle=123,
+        handle=handle,
         process_id=456,
     )
 
@@ -74,13 +80,14 @@ def _state(
     active_window_name: str = "Notepad",
     elements: list[TreeElementNode] | None = None,
     dom_texts: list[str] | None = None,
+    windows: list[Window] | None = None,
 ) -> DesktopState:
     active_window = _window(active_window_name)
     return DesktopState(
         active_desktop={"name": "Desktop 1"},
         all_desktops=[],
         active_window=active_window,
-        windows=[],
+        windows=windows or [],
         tree_state=TreeState(
             interactive_nodes=elements or [],
             dom_informative_nodes=[TextElementNode(text=text) for text in (dom_texts or [])],
@@ -240,3 +247,161 @@ def test_wait_for_timeout_reports_last_observed_state() -> None:
                 interval=0.001,
             )
         )
+
+
+def test_wait_for_scopes_the_tree_to_the_named_window() -> None:
+    """A background window is not in the default walk, so WaitFor must target its handle."""
+    desktop = FakeDesktop(
+        [_state(active_window_name="Chrome", elements=[_element("Save", window_name="Save As")])],
+        windows=[_window("Chrome", 111), _window("Save As", 555)],
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="element_exists",
+            window_name="Save As",
+            text="Save",
+            timeout=1,
+            interval=0.001,
+        )
+    )
+
+    assert "satisfied" in result
+    assert desktop.calls[0]["tree_window_handle"] == 555
+
+
+def test_text_exists_scopes_the_tree_and_the_search_to_the_window() -> None:
+    """Background windows are not walked by default, so text_exists must target the handle."""
+    desktop = FakeDesktop(
+        [_state(active_window_name="Chrome", elements=[_element("Save", window_name="Save As")])],
+        windows=[_window("Chrome", 111), _window("Save As", 555)],
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="text_exists",
+            text="Save",
+            window_name="Save As",
+            timeout=1,
+            interval=0.001,
+        )
+    )
+
+    assert "condition 'text_exists' satisfied" in result
+    assert desktop.calls[0]["tree_window_handle"] == 555
+
+
+def test_text_exists_ignores_text_owned_by_another_window() -> None:
+    desktop = FakeDesktop(
+        [_state(active_window_name="Chrome", elements=[_element("Ready", window_name="Chrome")])],
+        windows=[_window("Chrome", 111), _window("Save As", 555)],
+    )
+    tools = _register_tools(desktop)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(
+            tools["WaitFor"](
+                condition="text_exists",
+                text="Ready",
+                window_name="Save As",
+                timeout=0.05,
+                interval=0.001,
+            )
+        )
+
+    assert desktop.calls[0]["tree_window_handle"] == 555
+
+
+def test_text_exists_does_not_read_the_dom_of_another_window() -> None:
+    desktop = FakeDesktop(
+        [_state(active_window_name="Chrome", dom_texts=["Ready"])],
+        windows=[_window("Chrome", 111), _window("Save As", 555)],
+    )
+    tools = _register_tools(desktop)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(
+            tools["WaitFor"](
+                condition="text_exists",
+                text="Ready",
+                window_name="Save As",
+                timeout=0.05,
+                interval=0.001,
+                use_dom=True,
+            )
+        )
+
+
+def test_text_exists_reads_the_dom_when_the_scope_is_the_active_window() -> None:
+    desktop = FakeDesktop(
+        [_state(active_window_name="Save As", dom_texts=["Ready"])],
+        windows=[_window("Save As", 555)],
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="text_exists",
+            text="Ready",
+            window_name="Save As",
+            timeout=1,
+            interval=0.001,
+            use_dom=True,
+        )
+    )
+
+    assert "condition 'text_exists' satisfied" in result
+
+
+def test_text_exists_without_a_window_still_matches_any_window_title() -> None:
+    desktop = FakeDesktop(
+        [_state(active_window_name="Chrome", windows=[_window("Save As", 555)])],
+        windows=[_window("Chrome", 111), _window("Save As", 555)],
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](condition="text_exists", text="save as", timeout=1, interval=0.001)
+    )
+
+    assert "condition 'text_exists' satisfied" in result
+    assert desktop.calls[0]["tree_window_handle"] is None
+
+
+def test_wait_for_keeps_the_default_walk_when_no_window_matches() -> None:
+    desktop = FakeDesktop(
+        [_state(elements=[_element("OK")])],
+        windows=[_window("Notepad", 111)],
+    )
+    tools = _register_tools(desktop)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(
+            tools["WaitFor"](
+                condition="element_exists",
+                window_name="Consent dialog",
+                text="OK",
+                timeout=0.05,
+                interval=0.001,
+            )
+        )
+
+    assert desktop.calls[0]["tree_window_handle"] is None
+
+
+def test_active_window_condition_does_not_scope_the_tree() -> None:
+    desktop = FakeDesktop([_state(active_window_name="Notepad")], windows=[_window("Notepad", 111)])
+    tools = _register_tools(desktop)
+
+    asyncio.run(
+        tools["WaitFor"](
+            condition="active_window",
+            window_name="Notepad",
+            timeout=1,
+            interval=0.001,
+        )
+    )
+
+    assert desktop.calls[0]["tree_window_handle"] is None
