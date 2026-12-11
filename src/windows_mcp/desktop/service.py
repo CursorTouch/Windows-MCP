@@ -340,7 +340,10 @@ class Desktop:
             applied_scale = scale
             if scale != 1.0:
                 screenshot = screenshot.resize(
-                    (int(screenshot.width * scale), int(screenshot.height * scale)),
+                    (
+                        max(1, int(screenshot.width * scale)),
+                        max(1, int(screenshot.height * scale)),
+                    ),
                     Image.LANCZOS,
                 )
 
