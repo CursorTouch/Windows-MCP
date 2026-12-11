@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "ReadText": {
+          "description": "Liest Text auf dem Bildschirm mit der Windows-OCR-Engine. Schlüsselwörter: OCR, Text lesen, Bildschirmtext, Bildtext, Canvas, Terminal. Accessibility-Strukturen liefern Text nur für Steuerelemente mit Textmuster; Canvas-, Terminal-, Video- und Bildinhalte liefern keinen, daher werden hier Pixel gelesen. Standardmäßig wird der gesamte Bildschirm gelesen. Setze window_name, um nur dieses Fenster zu lesen (unscharfer Titeltreffer), oder region=[left, top, right, bottom] in Pixeln des virtuellen Desktops; region hat Vorrang, wenn beides angegeben ist. Setze language auf einen BCP-47-Tag wie en-US, wenn der Text nicht in deiner Profilsprache ist. Setze include_boxes=True, um jede Zeile und jedes Wort mit absoluten Bildschirmkoordinaten für Click zu erhalten. Setze max_chars, um die Ausgabegrenze zu ändern. Benötigt das ocr-Extra und ein Windows-OCR-Sprachpaket."
         }
       }
     }

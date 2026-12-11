@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "ReadText": {
+          "description": "Windows OCR エンジンで画面上のテキストを読み取ります。キーワード: OCR、テキスト読み取り、画面テキスト、画像テキスト、canvas、terminal。アクセシビリティツリーはテキストパターンを持つコントロールのテキストしか公開しないため、canvas、terminal、動画、画像の内容は取得できません。代わりにピクセルを読み取ります。既定では画面全体を読み取ります。window_name でそのウィンドウだけを読み取り（タイトルのあいまい一致）、または仮想デスクトップのピクセルで region=[left, top, right, bottom] を指定します。両方を指定した場合は region が優先されます。テキストがプロファイルの言語でない場合は、language に en-US のような BCP-47 タグを設定します。include_boxes=True を設定すると、Click に使える絶対画面座標付きで各行と各単語を取得します。max_chars で出力上限を変更します。ocr 拡張と Windows OCR の言語パックが必要です。"
         }
       }
     }

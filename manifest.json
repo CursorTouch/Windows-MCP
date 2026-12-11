@@ -168,6 +168,10 @@
       "description": "Sends a Windows toast notification with a title and message."
     },
     {
+      "name": "ReadText",
+      "description": "Reads on-screen text with the Windows OCR engine, including canvas, terminal, video and image content that accessibility trees do not expose. Returns the text, and optionally each line and word with absolute screen coordinates."
+    },
+    {
       "name": "Registry",
       "description": "Accesses the Windows Registry. Use mode=\"get\" to read a value, mode=\"set\" to create/update a value, mode=\"delete\" to remove a value or key, mode=\"list\" to list values and sub-keys under a path."
     }

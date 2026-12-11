@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "Aguarda até que uma condição da UI seja satisfeita, consultando periodicamente a árvore de acessibilidade do Windows dentro da ferramenta para evitar chamadas repetidas de Snapshot. Condições: text_exists, active_window, element_exists, element_enabled, focused_element. Forneça text e/ou window_name, conforme a condição. Defina use_dom=True para texto do DOM do navegador."
+        },
+        "ReadText": {
+          "description": "Lê texto no ecrã com o motor OCR do Windows. Palavras-chave: OCR, ler texto, texto no ecrã, texto de imagem, canvas, terminal. As árvores de acessibilidade só expõem texto de controlos que implementam um padrão de texto; conteúdo de canvas, terminal, vídeo e imagem não expõe nenhum, por isso isto lê píxeis. Por predefinição lê o ecrã inteiro. Defina window_name para ler apenas essa janela (correspondência difusa de título) ou region=[left, top, right, bottom] em píxeis do ambiente de trabalho virtual; region tem prioridade quando ambos são indicados. Defina language com uma etiqueta BCP-47 como en-US quando o texto não estiver no idioma do seu perfil. Defina include_boxes=True para obter cada linha e palavra com coordenadas absolutas de ecrã para Click. Defina max_chars para alterar o limite de saída. Requer o extra ocr e um pacote de idioma OCR do Windows."
         }
       }
     }
