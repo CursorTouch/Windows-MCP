@@ -84,6 +84,15 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "Job": {
+          "description": "Führt einen Befehl im Hintergrund aus und liest ihn später. Keywords: background, job, long running, poll, tail, async. mode=\"start\" startet den Befehl und liefert eine Job-ID; mode=\"status\" meldet den Zustand und die Ausgabe ab offset; mode=\"kill\" beendet den Job und seine Kindprozesse. Ohne job_id in status werden alle Jobs aufgelistet.",
+          "params": {
+            "mode": "mode=\"start\" startet command und liefert eine Job-ID; mode=\"status\" meldet Zustand und die Ausgabe ab offset; mode=\"kill\" beendet den Job und seine Kindprozesse.",
+            "command": "Der PowerShell-Befehl, der bei mode=\"start\" ausgeführt wird.",
+            "job_id": "Die von start gelieferte ID. In status weglassen, um stattdessen alle Jobs aufzulisten.",
+            "offset": "Bereits gelesener Byte-Offset. Den von der letzten status-Antwort gelieferten nächsten offset übergeben, um nur Neues zu lesen."
+          }
         }
       }
     }

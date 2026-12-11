@@ -85,6 +85,15 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "Job": {
+          "description": "在后台运行命令，稍后再读取结果。Keywords: background, job, long running, poll, tail, async。mode=\"start\" 启动命令并返回 job id；mode=\"status\" 报告状态以及 offset 之后的输出；mode=\"kill\" 结束该 job 及其子进程。在 status 中省略 job_id 将列出所有 job。",
+          "params": {
+            "mode": "mode=\"start\" 启动 command 并返回 job id；mode=\"status\" 报告状态以及 offset 之后的输出；mode=\"kill\" 结束该 job 及其子进程。",
+            "command": "mode=\"start\" 时要执行的 PowerShell 命令。",
+            "job_id": "start 返回的 id。在 status 中省略它，可改为列出所有 job。",
+            "offset": "已读取的字节 offset。传入上次 status 返回的下一个 offset，即可只读取新增的输出。"
+          }
         }
       }
     },
@@ -173,6 +182,15 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "Job": {
+          "description": "在背景執行命令，稍後再讀取結果。Keywords: background, job, long running, poll, tail, async。mode=\"start\" 啟動命令並傳回 job id；mode=\"status\" 回報狀態以及 offset 之後的輸出；mode=\"kill\" 結束該 job 及其子程序。在 status 中省略 job_id 將列出所有 job。",
+          "params": {
+            "mode": "mode=\"start\" 啟動 command 並傳回 job id；mode=\"status\" 回報狀態以及 offset 之後的輸出；mode=\"kill\" 結束該 job 及其子程序。",
+            "command": "mode=\"start\" 時要執行的 PowerShell 命令。",
+            "job_id": "start 傳回的 id。在 status 中省略它，可改為列出所有 job。",
+            "offset": "已讀取的位元組 offset。傳入上次 status 傳回的下一個 offset，即可只讀取新增的輸出。"
+          }
         }
       }
     }

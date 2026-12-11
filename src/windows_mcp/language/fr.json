@@ -84,6 +84,15 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "Job": {
+          "description": "Exécute une commande en arrière-plan et la relit plus tard. Keywords: background, job, long running, poll, tail, async. mode=\"start\" lance la commande et renvoie un id de job ; mode=\"status\" indique l’état et la sortie à partir de offset ; mode=\"kill\" termine le job et ses processus enfants. Sans job_id dans status, tous les jobs sont listés.",
+          "params": {
+            "mode": "mode=\"start\" lance command et renvoie un id de job ; mode=\"status\" indique l’état et la sortie à partir de offset ; mode=\"kill\" termine le job et ses processus enfants.",
+            "command": "La commande PowerShell à exécuter avec mode=\"start\".",
+            "job_id": "L’id renvoyé par start. À omettre dans status pour lister tous les jobs à la place.",
+            "offset": "Décalage en octets déjà lu. Passez le prochain offset renvoyé par le status précédent pour ne lire que le nouveau contenu."
+          }
         }
       }
     }
