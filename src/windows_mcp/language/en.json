@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+        },
+        "Printer": {
+          "description": "Manage printers and queues. Modes: list, info, add, modify, delete, default, drivers, ports, jobs, and job to cancel, pause, resume or restart one by id. Writes need administrator rights and exact names. Status is decoded; driver installation is not supported."
         }
       }
     }

@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "Printer": {
+          "description": "プリンターとそのキューを管理します。キーワード: プリンター、印刷、スプーラー、ドライバー、ポート、印刷キュー、印刷ジョブ。mode=\"list\" は各プリンターをドライバー、ポート、状態とともに表示し、mode=\"info\" は 1 台の詳細を表示し、mode=\"jobs\" はそのキューを一覧表示し、mode=\"job\" は job_id でジョブをキャンセル、一時停止、再開、再起動します。mode=\"drivers\" と mode=\"ports\" は mode=\"add\" が受け付ける値を一覧表示します。mode=\"add\" には name、driver、port が必要で、mode=\"modify\" は comment、location、port を変更し、mode=\"delete\" は完全一致の名前でプリンターを削除し、mode=\"default\" は既定のプリンターを表示または設定します。追加、削除、変更には管理者権限が必要です。ドライバーのインストールには対応していません。"
         }
       }
     }
