@@ -128,25 +128,51 @@ def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
     yield from getattr(tree_state, "scrollable_nodes", [])
 
 
-def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
-    active_window = getattr(desktop_state, "active_window", None)
-    if active_window is not None:
-        yield active_window.name
+def _iter_text_sources(desktop_state: Any, window_name: str | None = None) -> Iterator[object]:
+    """Yield the strings a text_exists condition may match.
 
-    for window in getattr(desktop_state, "windows", []):
-        yield window.name
+    With window_name, the search is scoped to that window: its title and the nodes
+    it owns. Without it, every title and node is a source, as before. The scope
+    matters because the default tree walk only covers the focused window, so a
+    text_exists aimed at a background window could not otherwise match its nodes.
+    """
+    active_window = getattr(desktop_state, "active_window", None)
+    windows = [
+        window
+        for window in [active_window, *getattr(desktop_state, "windows", [])]
+        if window is not None
+    ]
+
+    if window_name is None:
+        for window in windows:
+            yield window.name
+    else:
+        for window in windows:
+            if _text_matches(window.name, window_name):
+                yield window.name
+                break
 
     tree_state = getattr(desktop_state, "tree_state", None)
     if tree_state is None:
         return
 
     for node in _iter_nodes(desktop_state):
+        if window_name is not None and not _text_matches(
+            getattr(node, "window_name", ""), window_name
+        ):
+            continue
         yield node.name
         yield node.control_type
         yield node.window_name
         for value in getattr(node, "metadata", {}).values():
             yield value
 
+    # The DOM belongs to the capture's active window. A scope naming a different
+    # window must not be satisfied by the browser's page text.
+    if window_name is not None and not (
+        active_window is not None and _text_matches(active_window.name, window_name)
+    ):
+        return
     for node in getattr(tree_state, "dom_informative_nodes", []):
         yield getattr(node, "text", "")
 
@@ -167,7 +193,7 @@ def _matches_wait_condition(
     window_name: str | None,
 ) -> tuple[bool, str]:
     if condition == "text_exists":
-        for source in _iter_text_sources(desktop_state):
+        for source in _iter_text_sources(desktop_state, window_name):
             if _text_matches(source, text):
                 return True, f"text {text!r} appeared"
         return False, f"text {text!r} was absent"
@@ -522,6 +548,7 @@ def register(
             attempts += 1
             target_handle = None
             if window_name and normalized in {
+                "text_exists",
                 "element_exists",
                 "element_enabled",
                 "focused_element",
