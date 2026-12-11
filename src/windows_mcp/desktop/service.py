@@ -157,6 +157,7 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        max_tree_elements: int | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -257,6 +258,7 @@ class Desktop:
                 tree_active_window_handle,
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
                 use_dom=use_dom,
+                max_tree_elements=max_tree_elements,
             )
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]

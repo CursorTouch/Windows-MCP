@@ -603,6 +603,25 @@ def _make_pane_parent() -> MagicMock:
     return parent
 
 
+class TestPerCallElementBudget:
+    """Snapshot passes a budget for one capture; the environment stays the fallback."""
+
+    def test_get_state_uses_the_requested_limit(self, tree_instance):
+        state = tree_instance.get_state(None, [], max_tree_elements=3)
+
+        assert tree_instance.element_budget.limit == 3
+        assert state.element_limit == 3
+
+    def test_get_state_uses_the_environment_without_a_request(self, tree_instance, monkeypatch):
+        monkeypatch.setenv("WINDOWS_MCP_MAX_TREE_ELEMENTS", "7")
+
+        assert tree_instance.get_state(None, []).element_limit == 7
+
+    def test_get_state_rejects_a_zero_limit(self, tree_instance):
+        with pytest.raises(ValueError):
+            tree_instance.get_state(None, [], max_tree_elements=0)
+
+
 class TestElementBudgetStopsTraversal:
     """A huge flat list/grid (e.g. thousands of UIA rows) must not be walked in full —
     see budget.py. These tests exercise the wiring in tree_traversal / get_window_wise_nodes.
