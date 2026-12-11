@@ -13,6 +13,7 @@ OTHER = frozenset(
         "Registry",
         "Snapshot",
         "Screenshot",
+        "ReadText",
         "Scrape",
         "Wait",
         "WaitFor",

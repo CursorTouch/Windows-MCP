@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "ReadText": {
+          "description": "Lit le texte à l'écran avec le moteur OCR de Windows. Mots-clés : OCR, lire du texte, texte à l'écran, texte d'image, canvas, terminal. Les arbres d'accessibilité n'exposent du texte que pour les contrôles dotés d'un modèle de texte ; le contenu canvas, terminal, vidéo et image n'en expose aucun, donc ceci lit les pixels. Par défaut, lit tout l'écran. Définissez window_name pour ne lire que cette fenêtre (correspondance floue du titre) ou region=[left, top, right, bottom] en pixels du bureau virtuel ; region est prioritaire si les deux sont fournis. Définissez language avec une étiquette BCP-47 comme en-US lorsque le texte n'est pas dans la langue de votre profil. Définissez include_boxes=True pour obtenir chaque ligne et chaque mot avec des coordonnées écran absolues pour Click. Définissez max_chars pour changer la limite de sortie. Nécessite l'extra ocr et un module linguistique OCR de Windows."
         }
       }
     }

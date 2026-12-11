@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "ReadText": {
+          "description": "Windows OCR 엔진으로 화면의 텍스트를 읽습니다. 키워드: OCR, 텍스트 읽기, 화면 텍스트, 이미지 텍스트, canvas, terminal. 접근성 트리는 텍스트 패턴을 구현한 컨트롤의 텍스트만 제공하므로 canvas, terminal, 동영상, 이미지 내용은 제공하지 않습니다. 대신 픽셀을 읽습니다. 기본적으로 전체 화면을 읽습니다. window_name 으로 해당 창만 읽거나(제목 유사 일치) 가상 데스크톱 픽셀 단위로 region=[left, top, right, bottom] 을 지정합니다. 둘 다 주면 region 이 우선합니다. 텍스트가 프로필 언어가 아니면 language 에 en-US 같은 BCP-47 태그를 설정합니다. include_boxes=True 를 설정하면 Click 에 쓸 절대 화면 좌표와 함께 각 줄과 단어를 반환합니다. max_chars 로 출력 한도를 바꿉니다. ocr 추가 기능과 Windows OCR 언어 팩이 필요합니다."
         }
       }
     }

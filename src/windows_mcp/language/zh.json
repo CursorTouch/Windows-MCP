@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "ReadText": {
+          "description": "使用 Windows OCR 引擎读取屏幕上的文字。关键词：OCR、读取文字、屏幕文字、图片文字、canvas、terminal。辅助功能树只为实现了文本模式的控件提供文字；canvas、terminal、视频和图片内容不提供，因此这里改为读取像素。默认读取整个屏幕。设置 window_name 仅读取该窗口（标题模糊匹配），或以虚拟桌面像素设置 region=[left, top, right, bottom]；两者都给定时 region 优先。当文字不在你的配置文件语言中时，将 language 设为 en-US 之类的 BCP-47 标记。设置 include_boxes=True 可获取每一行和每个单词的绝对屏幕坐标，供 Click 使用。设置 max_chars 可更改输出上限。需要 ocr 附加组件和 Windows OCR 语言包。"
         }
       }
     },
@@ -173,6 +176,9 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "ReadText": {
+          "description": "使用 Windows OCR 引擎讀取螢幕上的文字。關鍵詞：OCR、讀取文字、螢幕文字、圖片文字、canvas、terminal。輔助功能樹只為實作了文字模式的控制項提供文字；canvas、terminal、影片和圖片內容不提供，因此這裡改為讀取像素。預設讀取整個螢幕。設定 window_name 僅讀取該視窗（標題模糊比對），或以虛擬桌面像素設定 region=[left, top, right, bottom]；兩者都給定時 region 優先。當文字不在你的設定檔語言中時，將 language 設為 en-US 之類的 BCP-47 標記。設定 include_boxes=True 可取得每一行和每個單字的絕對螢幕座標，供 Click 使用。設定 max_chars 可變更輸出上限。需要 ocr 附加元件和 Windows OCR 語言套件。"
         }
       }
     }
