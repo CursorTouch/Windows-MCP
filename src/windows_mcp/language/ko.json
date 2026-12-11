@@ -84,6 +84,15 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "Job": {
+          "description": "명령을 백그라운드에서 실행하고 나중에 결과를 읽습니다. Keywords: background, job, long running, poll, tail, async. mode=\"start\" 는 명령을 시작하고 job id 를 반환합니다. mode=\"status\" 는 상태와 offset 이후의 출력을 반환합니다. mode=\"kill\" 은 job 과 그 자식 프로세스를 종료합니다. status 에서 job_id 를 생략하면 모든 job 을 나열합니다.",
+          "params": {
+            "mode": "mode=\"start\" 는 command 를 시작하고 job id 를 반환합니다. mode=\"status\" 는 상태와 offset 이후의 출력을 반환합니다. mode=\"kill\" 은 job 과 그 자식 프로세스를 종료합니다.",
+            "command": "mode=\"start\" 일 때 실행할 PowerShell 명령입니다.",
+            "job_id": "start 가 반환한 id 입니다. status 에서 생략하면 대신 모든 job 을 나열합니다.",
+            "offset": "이미 읽은 바이트 offset 입니다. 이전 status 가 반환한 다음 offset 을 전달하면 새 출력만 읽습니다."
+          }
         }
       }
     }

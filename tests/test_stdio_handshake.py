@@ -50,6 +50,7 @@ EXPECTED_TOOLS = {
     "ControlStatus",
     "DisplayInventory",
     "FileSystem",
+    "Job",
     "Move",
     "MultiEdit",
     "MultiSelect",
