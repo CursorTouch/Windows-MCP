@@ -19,16 +19,34 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_TREE_ELEMENTS = 500
 
 
-def resolve_max_tree_elements(env: "os._Environ[str] | dict[str, str] | None" = None) -> int:
-    """Read the tree-capture element limit from the environment.
+def resolve_max_tree_elements(
+    env: "os._Environ[str] | dict[str, str] | None" = None,
+    *,
+    requested: int | None = None,
+) -> int:
+    """Return the tree-capture element limit for one capture.
 
     Args:
         env: Mapping to read from. Defaults to ``os.environ``.
+        requested: A per-call limit (Snapshot's ``max_tree_elements``). A positive
+            integer wins over the environment; ``None`` falls back to it.
 
     Returns:
-        The configured limit, or ``DEFAULT_MAX_TREE_ELEMENTS`` if the
-        variable is unset, blank, non-numeric, or not a positive integer.
+        The requested limit, else the configured one, else
+        ``DEFAULT_MAX_TREE_ELEMENTS`` when the variable is unset, blank,
+        non-numeric, or not a positive integer.
+
+    Raises:
+        ValueError: If *requested* is supplied but is not a positive integer. A
+            bad per-call value is a caller mistake, not a reason to capture with
+            a limit the caller did not ask for.
     """
+    if requested is not None:
+        if isinstance(requested, bool) or not isinstance(requested, int):
+            raise ValueError("max_tree_elements must be an integer")
+        if requested < 1:
+            raise ValueError("max_tree_elements must be at least 1")
+        return requested
     source = os.environ if env is None else env
     raw = source.get("WINDOWS_MCP_MAX_TREE_ELEMENTS", "")
     if not raw.strip():

@@ -118,8 +118,9 @@ def _truncation_note(element_limit: int) -> str:
     return (
         f"... [truncated: reached the {element_limit}-element capture limit — "
         "some elements were not visited. Narrow the view (filter by window, scroll to "
-        "the area of interest, use_dom=True for a browser page) or raise "
-        "WINDOWS_MCP_MAX_TREE_ELEMENTS for a complete tree.]"
+        "the area of interest, use_dom=True for a browser page), pass a larger "
+        "max_tree_elements on the next Snapshot, or raise WINDOWS_MCP_MAX_TREE_ELEMENTS "
+        "for every capture.]"
     )
 
 

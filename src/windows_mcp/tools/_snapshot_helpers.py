@@ -151,6 +151,7 @@ def capture_desktop_state(
     display: list[int] | None,
     region: list[int] | None,
     tool_name: str,
+    max_tree_elements: int | None = None,
 ):
     profile_enabled = _snapshot_profile_enabled()
     profile_started_at = time.perf_counter()
@@ -184,6 +185,7 @@ def capture_desktop_state(
         # Labels number the elements a capture lists. Without the UI tree it lists none,
         # so the labels of the last Snapshot that did stay valid.
         update_labels=use_ui_tree,
+        max_tree_elements=max_tree_elements,
     )
     _log_capped_scale(scale, desktop_state, max_image_size)
     if profile_enabled:
