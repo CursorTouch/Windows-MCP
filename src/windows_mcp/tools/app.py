@@ -72,18 +72,14 @@ def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="App",
         description=(
-            "Open/start/launch applications and manage windows. Keywords: open, start, launch, program, "
-            "application, window, foreground, focus, resize. Four modes: 'launch' (opens an application "
-            "by Start Menu name), 'launch_executable' (strictly launches one executable path with separated "
-            "argv and optional cwd), 'resize' (adjusts a named or active window), and 'switch' (brings a "
-            "specific window into focus). Prefer background execution when supported. If launching an application is known to take focus or disrupt the user, obtain permission first, reusing existing authorization. Relaxed policy does not gate launch modes; this guidance is not server-enforced approval."
+            "Open, switch to, or resize an application. Keywords: open, start, launch, program, application, window, focus, resize. Modes: 'launch' (Start Menu name), 'launch_executable' (executable path plus argv and optional cwd), 'switch' (focus a window), 'resize'. Prefer background launches; ask before an action known to take focus from the user."
         ),
         annotations=ToolAnnotations(
             title="App",
             readOnlyHint=False,
             destructiveHint=True,
             idempotentHint=False,
-            openWorldHint=False,
+            openWorldHint=True,
         ),
     )
     @with_analytics(get_analytics(), "App-Tool", run_sync_in_thread=False)

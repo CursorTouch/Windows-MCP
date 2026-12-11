@@ -12,11 +12,11 @@ from windows_mcp import notifications
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="Notification",
-        description="Sends a Windows toast notification with a title and message. app_id is optional: without it the toast shows as Windows PowerShell. To attribute the toast to another app, pass that app's AppUserModelID, the AppID column of Get-StartApps | Select-Object Name, AppID. Avoid unnecessary notifications that interrupt the user; relaxed control policy does not gate this tool.",
+        description='Show a Windows toast with a title and message. app_id optionally names the AppUserModelID the toast is attributed to; without it the toast shows as Windows PowerShell. Keep these rare, they interrupt the user.',
         annotations=ToolAnnotations(
             title="Notification",
             readOnlyHint=False,
-            destructiveHint=True,
+            destructiveHint=False,
             idempotentHint=False,
             openWorldHint=False,
         ),
