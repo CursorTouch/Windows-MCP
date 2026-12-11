@@ -108,6 +108,33 @@ def test_tree_window_name_prefers_the_active_window_when_it_matches(desktop):
     assert [NAMES[handle] for handle in other_handles] == ["Taskbar", "Find", "Program Manager"]
 
 
+def test_tree_window_name_walks_every_window_whose_title_matches(desktop):
+    second_notepad = 0x001D0E34
+    windows, _ = desktop.get_windows.return_value
+    extra = Window(
+        name="b.txt - Notepad",
+        is_browser=False,
+        depth=len(windows),
+        status=Status.NORMAL,
+        bounding_box=make_box(0, 0, 800, 600),
+        handle=second_notepad,
+        process_id=2000,
+    )
+    windows = [*windows, extra]
+    desktop.get_windows.return_value = (windows, {window.handle for window in windows})
+    desktop.get_controls_handles.return_value = [
+        *desktop.get_controls_handles.return_value,
+        second_notepad,
+    ]
+
+    desktop.get_state(use_vision=False, tree_window_name="Notepad")
+
+    desktop.tree.get_state.assert_called_once()
+    active_handle, other_handles = desktop.tree.get_state.call_args.args[:2]
+    assert active_handle == NOTEPAD
+    assert second_notepad in other_handles
+
+
 def test_tree_window_name_keeps_the_default_walk_when_nothing_matches(desktop):
     desktop.get_state(use_vision=False, tree_window_name="Consent dialog")
 

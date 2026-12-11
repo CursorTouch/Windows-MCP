@@ -350,26 +350,29 @@ class Desktop:
                     if self._filter_window_to_region(window, screenshot_region) is not None
                 )
             if tree_window_name is not None:
-                # Walk the window the caller asked about rather than the focused one.
+                # Walk the windows the caller asked about rather than the focused one.
                 # WaitFor uses this so a condition can match a background window, which
                 # the default walk (active window plus non-application handles) omits.
-                # Pick the active window if its title contains the name, otherwise the
-                # first listed window that does: the same rule WaitFor uses to match a
-                # node's window_name, so the selected window can actually match.
+                # Every window whose title contains the name is walked, active first:
+                # two windows with similar titles can both be candidates, and the same
+                # substring rule WaitFor uses on a node's window_name applies here.
                 needle = normalize_window_title(tree_window_name)
-                target_window = None
+                matching_windows = []
                 if active_window is not None and needle in normalize_window_title(
                     active_window.name
                 ):
-                    target_window = active_window
-                else:
-                    for window in windows:
-                        if needle in normalize_window_title(window.name):
-                            target_window = window
-                            break
-                if target_window is not None:
-                    tree_active_window_handle = target_window.handle
-                    other_windows_handles.discard(target_window.handle)
+                    matching_windows.append(active_window)
+                matching_windows.extend(
+                    window
+                    for window in windows
+                    if needle in normalize_window_title(window.name)
+                )
+                if matching_windows:
+                    primary = matching_windows[0]
+                    tree_active_window_handle = primary.handle
+                    other_windows_handles.discard(primary.handle)
+                    for window in matching_windows[1:]:
+                        other_windows_handles.add(window.handle)
             # controls_handles is in z-order, front first. Keep that order: the tree walks the
             # windows in the order given and skips the rest once the element limit is reached.
             z_order = {handle: index for index, handle in enumerate(controls_handles)}
