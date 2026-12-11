@@ -17,39 +17,70 @@ import os
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TREE_ELEMENTS = 500
+# A single Snapshot may ask for more than the configured limit, but not without
+# bound: about 2,000 elements is already near Snapshot's 100,000-character inline
+# limit. A configured environment value higher than this becomes the ceiling,
+# and a lowered environment value is never raised by a per-call request.
+MAX_TREE_ELEMENTS_CEILING = 2000
 
 
-def resolve_max_tree_elements(env: "os._Environ[str] | dict[str, str] | None" = None) -> int:
-    """Read the tree-capture element limit from the environment.
+def resolve_max_tree_elements(
+    env: "os._Environ[str] | dict[str, str] | None" = None,
+    *,
+    requested: int | None = None,
+) -> int:
+    """Return the tree-capture element limit for one capture.
 
     Args:
         env: Mapping to read from. Defaults to ``os.environ``.
+        requested: A per-call limit (Snapshot's ``max_tree_elements``). A positive
+            integer raises or lowers this capture's limit up to the ceiling;
+            ``None`` falls back to the configured one. The ceiling is
+            ``MAX_TREE_ELEMENTS_CEILING``, or the configured limit when that is
+            higher; a configured limit below the default is itself the ceiling.
 
     Returns:
-        The configured limit, or ``DEFAULT_MAX_TREE_ELEMENTS`` if the
-        variable is unset, blank, non-numeric, or not a positive integer.
+        The effective limit: *requested* clamped to the ceiling, else the
+        configured one, else ``DEFAULT_MAX_TREE_ELEMENTS`` when the variable is
+        unset, blank, non-numeric, or not a positive integer.
+
+    Raises:
+        ValueError: If *requested* is supplied but is not a positive integer. A
+            bad per-call value is a caller mistake, not a reason to capture with
+            a limit the caller did not ask for.
     """
     source = os.environ if env is None else env
     raw = source.get("WINDOWS_MCP_MAX_TREE_ELEMENTS", "")
-    if not raw.strip():
-        return DEFAULT_MAX_TREE_ELEMENTS
-    try:
-        parsed = int(raw.strip())
-    except ValueError:
-        logger.warning(
-            "Invalid WINDOWS_MCP_MAX_TREE_ELEMENTS value %r, using default %d",
-            raw,
-            DEFAULT_MAX_TREE_ELEMENTS,
-        )
-        return DEFAULT_MAX_TREE_ELEMENTS
-    if parsed < 1:
-        logger.warning(
-            "WINDOWS_MCP_MAX_TREE_ELEMENTS %r must be >= 1, using default %d",
-            parsed,
-            DEFAULT_MAX_TREE_ELEMENTS,
-        )
-        return DEFAULT_MAX_TREE_ELEMENTS
-    return parsed
+    configured = DEFAULT_MAX_TREE_ELEMENTS
+    if raw.strip():
+        try:
+            parsed = int(raw.strip())
+        except ValueError:
+            logger.warning(
+                "Invalid WINDOWS_MCP_MAX_TREE_ELEMENTS value %r, using default %d",
+                raw,
+                DEFAULT_MAX_TREE_ELEMENTS,
+            )
+        else:
+            if parsed < 1:
+                logger.warning(
+                    "WINDOWS_MCP_MAX_TREE_ELEMENTS %r must be >= 1, using default %d",
+                    parsed,
+                    DEFAULT_MAX_TREE_ELEMENTS,
+                )
+            else:
+                configured = parsed
+    if requested is None:
+        return configured
+    if isinstance(requested, bool) or not isinstance(requested, int):
+        raise ValueError("max_tree_elements must be an integer")
+    if requested < 1:
+        raise ValueError("max_tree_elements must be at least 1")
+    if configured < DEFAULT_MAX_TREE_ELEMENTS:
+        ceiling = configured
+    else:
+        ceiling = max(MAX_TREE_ELEMENTS_CEILING, configured)
+    return min(requested, ceiling)
 
 
 class TreeElementBudget:

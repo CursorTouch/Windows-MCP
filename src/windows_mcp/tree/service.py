@@ -155,7 +155,7 @@ class Tree:
             logger.debug(f"Failed to get DOM scroll pattern: {e}")
             return None
 
-    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False)->TreeState:
+    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None)->TreeState:
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
@@ -167,7 +167,9 @@ class Tree:
         self.screen_box = self.desktop.get_screen_box()
         # Fresh budget per capture — huge lists/grids (e.g. thousands of rows) must not
         # stall UI Automation or blow up the serialized response.
-        self.element_budget = TreeElementBudget(resolve_max_tree_elements())
+        self.element_budget = TreeElementBudget(
+            resolve_max_tree_elements(requested=max_tree_elements)
+        )
         start_time = perf_counter()
         profile_enabled = _snapshot_profile_enabled()
 
