@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "Printer": {
+          "description": "管理打印机及其队列。关键词：打印机、打印、后台打印程序、驱动程序、端口、打印队列、打印作业。mode=\"list\" 显示每台打印机的驱动程序、端口和状态；mode=\"info\" 显示一台打印机的详细信息；mode=\"jobs\" 列出其队列，mode=\"job\" 按 job_id 取消、暂停、恢复或重新启动作业；mode=\"drivers\" 和 mode=\"ports\" 列出 mode=\"add\" 可接受的值。mode=\"add\" 需要 name、driver 和 port；mode=\"modify\" 更改 comment、location 或 port；mode=\"delete\" 按精确名称删除打印机；mode=\"default\" 显示或设置默认打印机。添加、删除和修改需要管理员权限；不支持安装驱动程序。"
         }
       }
     },
@@ -173,6 +176,9 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "Printer": {
+          "description": "管理印表機及其佇列。關鍵詞：印表機、列印、多工緩衝處理器、驅動程式、連接埠、列印佇列、列印工作。mode=\"list\" 顯示每台印表機的驅動程式、連接埠和狀態；mode=\"info\" 顯示一台印表機的詳細資料；mode=\"jobs\" 列出其佇列，mode=\"job\" 依 job_id 取消、暫停、繼續或重新啟動作業；mode=\"drivers\" 和 mode=\"ports\" 列出 mode=\"add\" 可接受的值。mode=\"add\" 需要 name、driver 和 port；mode=\"modify\" 變更 comment、location 或 port；mode=\"delete\" 依精確名稱刪除印表機；mode=\"default\" 顯示或設定預設印表機。新增、刪除和修改需要系統管理員權限；不支援安裝驅動程式。"
         }
       }
     }

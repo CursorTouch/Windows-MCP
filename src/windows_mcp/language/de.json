@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "Printer": {
+          "description": "Verwaltet Drucker und ihre Warteschlangen. Schlüsselwörter: Drucker, Drucken, Spooler, Treiber, Anschluss, Druckwarteschlange, Druckauftrag. mode=\"list\" zeigt jeden Drucker mit Treiber, Anschluss und Status; mode=\"info\" beschreibt einen; mode=\"jobs\" listet seine Warteschlange und mode=\"job\" bricht einen Auftrag ab, pausiert, setzt fort oder startet neu per job_id; mode=\"drivers\" und mode=\"ports\" listen die Werte, die mode=\"add\" akzeptiert. mode=\"add\" braucht name, driver und port; mode=\"modify\" ändert comment, location oder port; mode=\"delete\" entfernt einen Drucker mit exaktem Namen; mode=\"default\" zeigt oder setzt den Standarddrucker. Hinzufügen, Löschen und Ändern erfordern Administratorrechte; die Treiberinstallation wird nicht unterstützt."
         }
       }
     }
