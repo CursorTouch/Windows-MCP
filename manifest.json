@@ -168,6 +168,10 @@
       "description": "Sends a Windows toast notification with a title and message."
     },
     {
+      "name": "Service",
+      "description": "Manages Windows services: lists and inspects them, starts, stops, restarts, pauses and resumes them, and installs, changes or uninstalls them."
+    },
+    {
       "name": "Registry",
       "description": "Accesses the Windows Registry. Use mode=\"get\" to read a value, mode=\"set\" to create/update a value, mode=\"delete\" to remove a value or key, mode=\"list\" to list values and sub-keys under a path."
     }

@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "Service": {
+          "description": "Windows サービスを管理します。モード: list (名前、表示名、状態。filter と state で絞り込み)、info (開始種類、バイナリ、アカウント、依存関係、説明、PID)、start、stop、restart、pause、resume、set (開始種類、表示名、説明)、install (バイナリ パス、開始種類、アカウント)、uninstall。書き込みを伴うモードは管理者エンドポイントが必要です。無効化されたサービスは、set で demand または auto にするまで開始できません。"
         }
       }
     }
