@@ -955,6 +955,9 @@ MCP Client can access the following tools to interact with Windows:
 - `App`: Launch an application by Start Menu name or strictly by executable path with separated argv and optional cwd; resize, move, and switch between windows.
 - `PowerShell`: To execute PowerShell commands.
 - `FileSystem`: Read, write, copy, move, delete, list, search, and inspect files and directories.
+- `Session`: Control the interactive session. `mode="status"` reports the session id, user,
+  connection state and input desktop; `mode="lock"` locks the workstation (the user's password is
+  needed to unlock); `mode="minimize_all"` minimizes every open window.
 - `Scrape`: To scrape the entire webpage for information.
 - `MultiSelect`: Select multiple items (files, folders, checkboxes) with optional Ctrl key. Uses bulk label-to-coordinate resolution when labels are provided.
 - `MultiEdit`: Enter text into multiple input fields at specified coordinates. Uses bulk label-to-coordinate resolution when labels are provided.

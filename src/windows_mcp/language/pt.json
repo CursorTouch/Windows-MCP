@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "Aguarda até que uma condição da UI seja satisfeita, consultando periodicamente a árvore de acessibilidade do Windows dentro da ferramenta para evitar chamadas repetidas de Snapshot. Condições: text_exists, active_window, element_exists, element_enabled, focused_element. Forneça text e/ou window_name, conforme a condição. Defina use_dom=True para texto do DOM do navegador."
+        },
+        "Session": {
+          "description": "Controla a sessão interativa do Windows. Modos: status reporta o id de sessão, o utilizador, o estado da ligação e o ambiente de trabalho de entrada; lock bloqueia a estação de trabalho, que depois exige a palavra-passe do utilizador; minimize_all minimiza todas as janelas abertas como Mostrar ambiente de trabalho. status é só de leitura; lock e minimize_all alteram o ambiente de trabalho."
         }
       }
     }
