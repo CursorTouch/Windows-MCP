@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "Session": {
+          "description": "Controla la sesión interactiva de Windows. Modos: status informa el id de sesión, el usuario, el estado de conexión y el escritorio de entrada; lock bloquea la estación de trabajo, que luego necesita la contraseña del usuario; minimize_all minimiza todas las ventanas abiertas como Mostrar escritorio. status es de solo lectura; lock y minimize_all cambian el escritorio."
         }
       }
     }

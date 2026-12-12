@@ -12,6 +12,7 @@ from windows_mcp.tools import (
     process,
     registry,
     scrape,
+    session,
     shell,
     snapshot,
 )
@@ -30,6 +31,7 @@ _MODULES = [
     process,
     notification,
     registry,
+    session,
 ]
 
 

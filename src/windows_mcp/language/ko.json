@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "Session": {
+          "description": "대화형 Windows 세션을 제어합니다. 모드: status 는 세션 ID, 사용자, 연결 상태, 입력 데스크톱을 보고하고, lock 은 워크스테이션을 잠가 사용자의 암호로만 잠금을 해제할 수 있게 하며, minimize_all 은 바탕 화면 보기처럼 모든 창을 최소화합니다. status 는 읽기 전용이고 lock 과 minimize_all 은 데스크톱을 변경합니다."
         }
       }
     }
