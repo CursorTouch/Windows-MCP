@@ -99,6 +99,32 @@ def test_copy_to_a_tilde_destination_lands_in_home(file_system, desktop, home):
     assert not (desktop / "~").exists()
 
 
+def test_read_uses_max_output_and_zero_disables_the_cap(file_system, desktop):
+    text = "".join(f"{n:05d} " + "z" * 90 + "\n" for n in range(1, 1000))
+    (desktop / "many.txt").write_text(text, encoding="utf-8")
+
+    capped = file_system(mode="read", path="many.txt", max_output=100)
+    assert "truncated at 100 characters" in capped
+    assert "max_output" in capped
+
+    full = file_system(mode="read", path="many.txt", max_output=0)
+    assert full == f"File: {desktop / 'many.txt'}\n{text}"
+
+
+def test_read_max_output_zero_still_stops_at_max_read_size(file_system, desktop, monkeypatch):
+    from windows_mcp.filesystem import service as filesystem_service
+
+    monkeypatch.setattr(filesystem_service, "MAX_READ_SIZE", 1000)
+    text = "".join(f"{n:05d} " + "z" * 90 + "\n" for n in range(1, 30))
+    (desktop / "many.txt").write_text(text, encoding="utf-8")
+
+    result = file_system(mode="read", path="many.txt", max_output=0)
+
+    assert "truncated at 1,000 characters" in result
+    assert "continue with offset=" in result
+    assert "Raise max_output" not in result
+
+
 @pytest.mark.parametrize("name", ["~$report.docx", "~WRL0001.tmp"])
 def test_names_starting_with_a_tilde_stay_relative_to_the_desktop(file_system, desktop, home, name):
     (desktop / name).write_text("lock", encoding="utf-8")

@@ -9,6 +9,7 @@ from windows_mcp.desktop.utils import as_bool as _as_bool
 from windows_mcp.infrastructure import with_analytics
 from windows_mcp.powershell.service import _prepare_env
 from windows_mcp import filesystem
+from windows_mcp.filesystem.views import MAX_READ_CHARS
 from fastmcp import Context
 
 
@@ -49,7 +50,7 @@ def _resolve_path(path: str, default_dir: str, argument: str = 'path') -> str:
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name='FileSystem',
-        description="Manages file system operations with eight modes: 'read' (read text file contents, optionally from a 1-based line offset for up to limit lines), 'write' (create or overwrite a file, set append=True to append), 'copy' (copy file or directory to destination), 'move' (move or rename file/directory), 'delete' (delete file or directory, set recursive=True for non-empty dirs), 'list' (list directory contents with optional pattern filter, set show_hidden=True to include hidden entries), 'search' (find files matching a glob pattern), 'info' (get file/directory metadata like size, dates, type). Relative paths are resolved from the user's Desktop folder. Use absolute paths to access other locations.",
+        description="Manages file system operations with eight modes: 'read' (read text file contents, optionally from a 1-based line offset for up to limit lines; a read returns at most max_output characters, 40,000 by default and 0 disables the cap, and says which line offset continues it), 'write' (create or overwrite a file, set append=True to append), 'copy' (copy file or directory to destination), 'move' (move or rename file/directory), 'delete' (delete file or directory, set recursive=True for non-empty dirs), 'list' (list directory contents with optional pattern filter, set show_hidden=True to include hidden entries), 'search' (find files matching a glob pattern), 'info' (get file/directory metadata like size, dates, type). Relative paths are resolved from the user's Desktop folder. Use absolute paths to access other locations.",
         annotations=ToolAnnotations(
             title="FileSystem",
             readOnlyHint=False,
@@ -72,6 +73,7 @@ def register(mcp, *, get_desktop, get_analytics):
         limit: int | None = None,
         encoding: str | None = None,
         show_hidden: bool | str = False,
+        max_output: int = MAX_READ_CHARS,
         ctx: Context = None,
     ) -> str:
         try:
@@ -88,7 +90,9 @@ def register(mcp, *, get_desktop, get_analytics):
 
             match mode:
                 case 'read':
-                    return filesystem.read_file(path, offset=offset, limit=limit, encoding=encoding)
+                    return filesystem.read_file(
+                        path, offset=offset, limit=limit, encoding=encoding, max_output=max_output
+                    )
                 case 'write':
                     if content is None:
                         return 'Error: content parameter is required for write mode.'

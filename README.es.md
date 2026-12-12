@@ -983,6 +983,7 @@ El cliente MCP puede usar las siguientes herramientas para interactuar con Windo
 - `PowerShell`: Ejecuta comandos de PowerShell.
 - `FileSystem`: Lee, escribe, copia, mueve, elimina, enumera, busca e inspecciona archivos y directorios.
 - `Scrape`: Extrae información de toda la página web.
+  Una lectura devuelve como máximo `max_output` caracteres (40.000 por defecto; 0 desactiva el límite) e indica el offset de línea que la continúa; usa `offset`/`limit` para recorrer por páginas un archivo más grande.
 - `MultiSelect`: Selecciona varios elementos (archivos, carpetas, casillas), con la tecla Ctrl opcionalmente. Resuelve en bloque los labels a coordenadas cuando se proporcionan labels.
 - `MultiEdit`: Escribe texto en varios campos de entrada en las coordenadas indicadas. Resuelve en bloque los labels a coordenadas cuando se proporcionan labels.
 - `Clipboard`: Lee o establece el contenido del Portapapeles de Windows.

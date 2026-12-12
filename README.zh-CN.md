@@ -901,6 +901,7 @@ MCP 客户端可以使用以下工具与 Windows 交互：
 - `PowerShell`：执行 PowerShell 命令。
 - `FileSystem`：读取、写入、复制、移动、删除、列出、搜索和检查文件及目录。
 - `Scrape`：抓取整个网页以获取信息。
+  一次读取最多返回 `max_output` 个字符（默认 40,000，设为 0 则关闭上限），并说明继续读取的行偏移量；使用 `offset`/`limit` 分页读取更大的文件。
 - `MultiSelect`：选择多个项目（文件、文件夹、复选框），可选择按住 Ctrl 键。提供 label 时会批量将 label 解析为坐标。
 - `MultiEdit`：在指定坐标处的多个输入字段中输入文本。提供 label 时会批量将 label 解析为坐标。
 - `Clipboard`：读取或设置 Windows 剪贴板内容。

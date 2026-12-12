@@ -1,6 +1,13 @@
 from datetime import datetime
 
-from windows_mcp.filesystem.views import File, Directory, format_size, MAX_READ_SIZE, MAX_RESULTS
+from windows_mcp.filesystem.views import (
+    File,
+    Directory,
+    format_size,
+    MAX_READ_CHARS,
+    MAX_READ_SIZE,
+    MAX_RESULTS,
+)
 
 
 class TestFormatSize:
@@ -30,6 +37,9 @@ class TestFormatSize:
 class TestConstants:
     def test_max_read_size(self):
         assert MAX_READ_SIZE == 10 * 1024 * 1024
+
+    def test_max_read_chars(self):
+        assert MAX_READ_CHARS == 40_000
 
     def test_max_results(self):
         assert MAX_RESULTS == 500

@@ -982,6 +982,7 @@ Der MCP-Client kann über die folgenden Tools mit Windows interagieren:
 - `PowerShell`: Führt PowerShell-Befehle aus.
 - `FileSystem`: Liest, schreibt, kopiert, verschiebt, löscht, listet, durchsucht und untersucht Dateien und Verzeichnisse.
 - `Scrape`: Liest die gesamte Webseite aus, um Informationen zu gewinnen.
+  Ein Lesevorgang liefert höchstens `max_output` Zeichen (standardmäßig 40.000; 0 schaltet die Grenze ab) und nennt den Zeilen-Offset, der ihn fortsetzt; mit `offset`/`limit` kann man eine größere Datei seitenweise lesen.
 - `MultiSelect`: Wählt mehrere Elemente (Dateien, Ordner, Kontrollkästchen) aus, optional mit gedrückter Strg-Taste. Löst Labels gesammelt in Koordinaten auf, wenn Labels angegeben werden.
 - `MultiEdit`: Gibt Text in mehrere Eingabefelder an den angegebenen Koordinaten ein. Löst Labels gesammelt in Koordinaten auf, wenn Labels angegeben werden.
 - `Clipboard`: Liest oder setzt den Inhalt der Windows-Zwischenablage.
