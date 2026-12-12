@@ -15,7 +15,7 @@ from windows_mcp.filesystem.service import (
     search_files,
     get_file_info,
 )
-from windows_mcp.filesystem.views import MAX_READ_SIZE
+from windows_mcp.filesystem.views import MAX_READ_CHARS, MAX_READ_SIZE
 
 
 class TestReadFile:
@@ -85,26 +85,73 @@ class TestReadFile:
         lines = [f"{n:06d} " + "x" * 93 for n in range(first, last + 1)]
         assert result.splitlines()[1:] == [f"Lines {first}-{last} of 110000:", *lines]
 
-    def test_read_whole_file_over_size_limit_is_refused(self, large_file):
+    def test_read_whole_file_over_size_limit_is_capped(self, large_file):
         result = read_file(str(large_file))
-        assert result.startswith("Error: File too large (11,110,000 bytes).")
-        assert "or the PowerShell tool" in result
+
+        assert result.startswith(f"File: {large_file}\n")
+        assert "continue with offset=" in result
+        assert f"truncated at {MAX_READ_CHARS:,} characters" in result
+        assert len(result) < MAX_READ_CHARS + 500
 
     @pytest.mark.parametrize(
         "offset, limit", [(1, 110_000), (1, None)], ids=["limit", "offset-only"]
     )
-    def test_read_range_too_large_is_refused(self, large_file, offset, limit):
+    def test_read_range_over_the_cap_is_truncated(self, large_file, offset, limit):
         result = read_file(str(large_file), offset=offset, limit=limit)
-        assert result.startswith(
-            f"Error: The requested lines add up to more than {MAX_READ_SIZE:,} characters."
+
+        assert f"of 110000 (truncated at {MAX_READ_CHARS:,} characters):" in result
+        assert "continue with offset=" in result
+        assert len(result) < MAX_READ_CHARS + 500
+
+    def test_read_caps_output_and_the_note_resumes_it(self, tmp_path):
+        f = tmp_path / "many.txt"
+        f.write_text(
+            "".join(f"{n:05d} " + "y" * 90 + "\n" for n in range(1, 2001)), encoding="utf-8"
         )
 
-    def test_read_range_after_line_longer_than_size_limit(self, tmp_path):
-        # The first line is longer than MAX_READ_SIZE, so it is read in two pieces.
+        first = read_file(str(f))
+        assert f"[truncated at {MAX_READ_CHARS:,} characters; continue with offset=" in first
+        assert "02000 " not in first
+        next_offset = int(first.rsplit("offset=", 1)[1].split("]", 1)[0])
+
+        rest = read_file(str(f), offset=next_offset)
+        assert f"\n{next_offset:05d} " in rest
+        assert "00001 " not in rest
+
+    def test_read_at_the_cap_is_not_reported_as_truncated(self, tmp_path):
+        f = tmp_path / "exact.txt"
+        f.write_text("z" * MAX_READ_CHARS, encoding="utf-8")
+
+        result = read_file(str(f))
+
+        assert "truncated" not in result
+        assert result.endswith("z" * MAX_READ_CHARS)
+
+    def test_read_offset_past_the_end_is_reported(self, tmp_path):
+        f = tmp_path / "three.txt"
+        f.write_text("a\nb\nc\n", encoding="utf-8")
+
+        assert read_file(str(f), offset=99) == (
+            "Error: offset 99 is past the end of the file (3 lines)."
+        )
+
+    def test_read_empty_file(self, tmp_path):
+        f = tmp_path / "empty.txt"
+        f.write_text("", encoding="utf-8")
+
+        assert read_file(str(f)) == f"File: {f}\n"
+
+    def test_read_range_after_a_line_longer_than_the_cap(self, tmp_path):
+        # The first line is far longer than the cap; the second line stays reachable
+        # by line offset, and the first says why it cannot be paged within.
         f = tmp_path / "long.txt"
         f.write_bytes(b"x" * (MAX_READ_SIZE + 1) + b"\nlast\n")
         assert read_file(str(f), offset=2, limit=1).endswith("\nLines 2-2 of 2:\nlast\n")
-        assert read_file(str(f), limit=1).startswith("Error: The requested lines add up to")
+        first = read_file(str(f), limit=1)
+        assert first.splitlines()[1].startswith(
+            f"Lines 1-1 of 2 (truncated at {MAX_READ_CHARS:,} characters):"
+        )
+        assert "line 1 is longer than the cap" in first
 
     @pytest.mark.parametrize("limit", [0, -1], ids=["zero", "negative"])
     def test_read_rejects_limit_below_one(self, tmp_path, limit):

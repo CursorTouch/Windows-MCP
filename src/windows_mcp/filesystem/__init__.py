@@ -10,6 +10,7 @@ from windows_mcp.filesystem.service import (
 )
 
 from windows_mcp.filesystem.views import (
+    MAX_READ_CHARS,
     MAX_READ_SIZE,
     MAX_RESULTS,
     File,
