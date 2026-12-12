@@ -383,3 +383,58 @@ class TestRegistryDeleteDefaultAndWildcardValueName:
         assert registry.delete_entry(path=key, name="*").startswith(
             "Error deleting registry value:"
         )
+
+
+class TestRegistryHivePaths:
+    """A hive without the drive colon ("HKCU\\Software") is a relative file system
+    path to PowerShell: get and list read a file or nothing, and set creates
+    directories named after the key under the working directory."""
+
+    @pytest.mark.parametrize(
+        "path, expected",
+        [
+            ("HKCU\\Software\\WindowsMCPTest", "HKCU:\\Software\\WindowsMCPTest"),
+            ("hklm\\SOFTWARE\\Microsoft", "HKLM:\\SOFTWARE\\Microsoft"),
+            ("HKCU", "HKCU:\\"),
+            ("HKEY_CURRENT_USER\\Software\\Test", "Registry::HKEY_CURRENT_USER\\Software\\Test"),
+            ("HKCR\\*\\shell", "Registry::HKEY_CLASSES_ROOT\\*\\shell"),
+            ("HKU:\\.DEFAULT\\Control Panel", "Registry::HKEY_USERS\\.DEFAULT\\Control Panel"),
+            ("HKCC\\System", "Registry::HKEY_CURRENT_CONFIG\\System"),
+            ("HKCU:\\Software\\Test", "HKCU:\\Software\\Test"),
+            ("Registry::HKEY_USERS\\S-1-5-18", "Registry::HKEY_USERS\\S-1-5-18"),
+        ],
+    )
+    @pytest.mark.parametrize("mode", ["get", "set", "delete_value", "delete_key", "list"])
+    def test_hive_becomes_a_provider_path(self, path, expected, mode):
+        call = {
+            "get": lambda: registry.get_value(path=path, name="V"),
+            "set": lambda: registry.set_value(path=path, name="V", value="1"),
+            "delete_value": lambda: registry.delete_entry(path=path, name="V"),
+            "delete_key": lambda: registry.delete_entry(path=path),
+            "list": lambda: registry.list_key(path=path),
+        }[mode]
+        with patch(EXECUTE_COMMAND_PATH, return_value=("String\nx", 0)) as mock_exec:
+            result = call()
+        cmd = mock_exec.call_args[0][0]
+        assert f"-LiteralPath {ps_quote(expected)}" in cmd
+        if mode == "set":
+            assert f"New-Item -Path {ps_quote(expected)}" in cmd
+        # The answer names the key the way the caller did.
+        assert f"[{path}]" in result
+
+    @pytest.mark.parametrize(
+        "path", ["Software\\MyApp", "C:\\Users\\me\\HKCU\\Software", "HKCUX\\Software", ""]
+    )
+    @pytest.mark.parametrize("mode", ["get", "set", "delete_key", "list"])
+    def test_non_registry_path_is_refused(self, path, mode):
+        call = {
+            "get": lambda: registry.get_value(path=path, name="V"),
+            "set": lambda: registry.set_value(path=path, name="V", value="1"),
+            "delete_key": lambda: registry.delete_entry(path=path),
+            "list": lambda: registry.list_key(path=path),
+        }[mode]
+        with patch(EXECUTE_COMMAND_PATH) as mock_exec:
+            result = call()
+        mock_exec.assert_not_called()
+        assert result.startswith("Error:")
+        assert "not a registry path" in result
