@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "Session": {
+          "description": "控制交互式 Windows 会话。模式：status 报告会话 ID、用户、连接状态和输入桌面；lock 锁定工作站，解锁需要用户密码；minimize_all 像“显示桌面”一样最小化所有打开的窗口。status 只读；lock 和 minimize_all 会更改桌面。"
         }
       }
     },
@@ -173,6 +176,9 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "Session": {
+          "description": "控制互動式 Windows 工作階段。模式：status 報告工作階段 ID、使用者、連線狀態和輸入桌面；lock 鎖定工作站，解除鎖定需要使用者密碼；minimize_all 像「顯示桌面」一樣最小化所有開啟的視窗。status 唯讀；lock 和 minimize_all 會變更桌面。"
         }
       }
     }
