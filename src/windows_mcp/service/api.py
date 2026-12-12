@@ -432,11 +432,10 @@ def start_service(name: str) -> str:
         if not lib.StartServiceW(handle, 0, None):
             code = ctypes.get_last_error()
             if code == 1056:  # already running
-                return _state_name(_status(handle).dwCurrentState)
+                return int(_status(handle).dwCurrentState)
             _raise(f"Could not start service '{name}'", code)
         time.sleep(0.2)
-        state = _wait(handle, {4})
-        return _state_name(state)
+        return _wait(handle, {4})
     finally:
         lib.CloseServiceHandle(handle)
 
@@ -449,8 +448,14 @@ def control_service(name: str, control: int) -> str:
         status = _SERVICE_STATUS_PROCESS()
         if not lib.ControlService(handle, control, byref(status)):
             _raise(f"Could not control service '{name}'")
-        wanted = {1} if control == _SERVICE_CONTROL_STOP else {4} if control == _SERVICE_CONTROL_CONTINUE else {7}
-        return _state_name(_wait(handle, wanted))
+        wanted = (
+            {1}
+            if control == _SERVICE_CONTROL_STOP
+            else {4}
+            if control == _SERVICE_CONTROL_CONTINUE
+            else {7}
+        )
+        return _wait(handle, wanted)
     finally:
         lib.CloseServiceHandle(handle)
 
