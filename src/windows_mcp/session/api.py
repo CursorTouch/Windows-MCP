@@ -150,10 +150,34 @@ def lock_screen() -> None:
         raise SessionError(f"Could not lock the workstation: {_error_text(code)}", code)
 
 
-def minimize_all() -> None:
-    try:
-        from comtypes.client import CreateObject
+_SW_MINIMIZE = 6
+_GWL_EXSTYLE = -20
+_WS_EX_TOOLWINDOW = 0x80
 
-        CreateObject("Shell.Application").MinimizeAll()
-    except Exception as exc:  # pragma: no cover - COM failure modes vary
-        raise SessionError(f"Could not minimize the windows: {exc}") from exc
+
+def minimize_all() -> int:
+    """Minimize every titled, visible top-level window and return how many.
+
+    EnumWindows rather than the shell's MinimizeAll: the server calls this from a
+    worker thread, where Shell.Application is not a usable dispatch object
+    (a COM apartment issue), and ShowWindow has no such dependency. Elevated
+    windows cannot be minimized from a medium-integrity process by either route.
+    """
+    user32 = _lib("user32")
+    count = 0
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def callback(hwnd, _lparam):
+        nonlocal count
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        if not user32.GetWindowTextLengthW(hwnd):
+            return True
+        if user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & _WS_EX_TOOLWINDOW:
+            return True
+        if user32.ShowWindow(hwnd, _SW_MINIMIZE):
+            count += 1
+        return True
+
+    user32.EnumWindows(callback, 0)
+    return count
