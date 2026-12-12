@@ -7,5 +7,6 @@ from windows_mcp.registry.service import (
 
 from windows_mcp.registry.views import (
     ALLOWED_REGISTRY_TYPES,
+    DEFAULT_LIST_MAX_OUTPUT,
     RegistryType,
 )
