@@ -94,6 +94,14 @@ def run_control_worker(owner: Any, interactive_desktop: Callable[[], bool]) -> N
         if owner._stop.is_set():
             return
         try:
+            # A server started while the workstation was locked has no input
+            # monitor yet; bring it up as soon as a desktop is available (#710).
+            if (
+                owner._thread is None or not owner._thread.is_alive()
+            ) and interactive_desktop():
+                if not owner._ensure_monitor():
+                    owner._mark_unavailable()
+                    continue
             # Fault cleanup takes precedence over queued work and slow UI probes.
             if owner._emergency:
                 owner._mark_unavailable()
