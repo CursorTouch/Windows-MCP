@@ -375,3 +375,31 @@ def test_small_batch_does_not_rewake_worker(monkeypatch):
         owner._events.put_nowait(("key",))
     control_worker.run_control_worker(owner, lambda: True)
     assert wake.signals == 0
+
+
+def test_a_missing_monitor_is_started_once_a_desktop_exists(monkeypatch):
+    owner, clock, wake = worker_fixture(monkeypatch, limit=3)
+    owner._thread = None
+    calls = []
+
+    def ensure():
+        calls.append(True)
+        owner._thread = SimpleNamespace(is_alive=lambda: True)
+        owner._thread_beat = clock[0]
+        return True
+
+    monkeypatch.setattr(owner, "_ensure_monitor", ensure)
+
+    control_worker.run_control_worker(owner, lambda: True)
+
+    assert calls == [True]
+
+
+def test_a_failed_monitor_start_keeps_control_unavailable(monkeypatch):
+    owner, _, _ = worker_fixture(monkeypatch, limit=3)
+    owner._thread = None
+    monkeypatch.setattr(owner, "_ensure_monitor", lambda: False)
+
+    control_worker.run_control_worker(owner, lambda: True)
+
+    assert owner._state == "unavailable"
