@@ -114,6 +114,109 @@ def _shortcut_to_sendkeys(shortcut: str) -> str:
     return sendkeys_str
 
 
+# Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
+_MODIFIER_VKS = {
+    "ctrl": uia.Keys.VK_CONTROL,
+    "control": uia.Keys.VK_CONTROL,
+    "shift": uia.Keys.VK_SHIFT,
+    "alt": uia.Keys.VK_MENU,
+    "win": uia.Keys.VK_LWIN,
+    "windows": uia.Keys.VK_LWIN,
+    "command": uia.Keys.VK_LWIN,
+    "cmd": uia.Keys.VK_LWIN,
+    "meta": uia.Keys.VK_LWIN,
+    "super": uia.Keys.VK_LWIN,
+}
+
+# Keys that carry the extended-key flag: the navigation block, the numeric
+# keypad's divider, break, print screen, apps, the Win keys and the right-hand
+# modifier pair. Sending them without the flag makes apps treat the event as
+# the numeric-keypad twin (e.g. Delete as decimal point).
+# Cancel, the navigation block, Print Screen/Insert/Delete, the Win keys,
+# Apps, Numpad /, Num Lock, and right Ctrl/right Alt.
+_EXTENDED_VKS = frozenset(
+    (0x03,)
+    + (0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28)
+    + (0x2C, 0x2D, 0x2E)
+    + (0x5B, 0x5C, 0x5D)
+    + (0x6F, 0x90, 0xA3, 0xA5)
+)
+
+
+def _char_shortcut_vks(char: str) -> tuple[int, list[int]]:
+    """Resolve a single character to its VK plus any modifiers it needs.
+
+    CharacterCodes covers the unshifted US layout. Characters that need Shift
+    (``(`` is Shift+9) go through VkKeyScanW, whose high byte reports the
+    modifiers the layout requires.
+    """
+    vk = uia.CharacterCodes.get(char)
+    if vk is not None:
+        return vk, []
+    res = ctypes.windll.user32.VkKeyScanW(ctypes.c_short(ord(char)))
+    if res == -1:
+        raise ValueError(f"Character {char!r} cannot be typed as a shortcut key")
+    modifiers = []
+    state = (res >> 8) & 0x07
+    if state & 0x01:
+        modifiers.append(uia.Keys.VK_SHIFT)
+    if state & 0x02:
+        modifiers.append(uia.Keys.VK_CONTROL)
+    if state & 0x04:
+        modifiers.append(uia.Keys.VK_MENU)
+    return res & 0xFF, modifiers
+
+
+def _shortcut_to_vks(shortcut: str) -> list[int]:
+    """Resolve "ctrl+shift+comma" style input to Win32 virtual-key codes.
+
+    Modifiers come first, left to right, then the key; shortcut() presses in
+    this order and releases in reverse. Raises ValueError before any input is
+    sent for empty parts (e.g. "ctrl++"; use "plus") or unknown key names.
+    """
+    parts = [part.strip() for part in shortcut.split("+")]
+    if not shortcut.strip() or any(not part for part in parts):
+        raise ValueError(
+            f"Invalid shortcut {shortcut!r}: empty key name. "
+            'Use names such as "plus", "comma", "minus" for punctuation keys.'
+        )
+    vks: list[int] = []
+    for part in parts:
+        key = part.lower()
+        if key in _MODIFIER_VKS:
+            vks.append(_MODIFIER_VKS[key])
+            continue
+        name = _KEY_ALIASES.get(key, part)
+        if len(name) == 1:
+            vk, implicit = _char_shortcut_vks(name)
+            for modifier in implicit:
+                if modifier not in vks:
+                    vks.append(modifier)
+        else:
+            vk = uia.SpecialKeyNames.get(name.upper())
+        if vk is None:
+            raise ValueError(f"Invalid shortcut {shortcut!r}: unknown key name {part!r}.")
+        vks.append(vk)
+    return vks
+
+
+def _shortcut_event_flags(vk: int, down: bool) -> int:
+    flags = uia.KeyboardEventFlag.KeyDown if down else uia.KeyboardEventFlag.KeyUp
+    if vk in _EXTENDED_VKS:
+        flags |= uia.KeyboardEventFlag.ExtendedKey
+    return flags
+
+
+def _send_shortcut_vk(vk: int, down: bool) -> None:
+    """Inject one key event through SendInput, the path Type uses.
+
+    WebView2/Chromium pages accept synthetic SendInput events but ignore the
+    legacy keybd_event stream, so hotkeys must not go through uia.SendKeys.
+    """
+    scan = ctypes.windll.user32.MapVirtualKeyW(vk, 0) & 0xFF
+    uia.SendInput(uia.KeyboardInput(vk, scan, _shortcut_event_flags(vk, down)))
+
+
 def _snapshot_profile_enabled() -> bool:
     value = os.getenv("WINDOWS_MCP_PROFILE_SNAPSHOT", "")
     return value.strip().lower() in {"1", "true", "yes", "on"}
@@ -1357,10 +1460,25 @@ class Desktop:
             sleep(0.003)
 
     def shortcut(self, shortcut: str):
-        sendkeys_str = _shortcut_to_sendkeys(shortcut)
+        vks = _shortcut_to_vks(shortcut)
         owner = get_controller()
         owner.checkpoint_current()
-        uia.SendKeys(sendkeys_str, interval=0.01)
+        held: list[int] = []
+        try:
+            for vk in vks[:-1]:
+                _send_shortcut_vk(vk, True)
+                held.append(vk)
+                sleep(0.02)
+            _send_shortcut_vk(vks[-1], True)
+            sleep(0.02)
+            _send_shortcut_vk(vks[-1], False)
+            sleep(0.02)
+        finally:
+            # Release whatever is still held even if delivery failed midway,
+            # so a modifier is never left latched down.
+            for vk in reversed(held):
+                _send_shortcut_vk(vk, False)
+                sleep(0.02)
         owner.record_step_current()
 
     def multi_select(self, press_ctrl: bool | str = False, locs: list[tuple[int, int]] = []):
