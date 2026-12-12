@@ -16,6 +16,10 @@ ALLOWED_REGISTRY_TYPES = frozenset(
     }
 )
 
+# Maximum values and sub-keys one list call shows. The answer says how many were
+# hidden; get mode still reads any single value in full.
+MAX_LIST_ITEMS = 200
+
 RegistryType = Literal[
     "String",
     "ExpandString",

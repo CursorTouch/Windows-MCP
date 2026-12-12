@@ -15,7 +15,7 @@ import re
 
 from windows_mcp.powershell import PowerShellExecutor
 from windows_mcp.powershell.utils import ps_quote
-from windows_mcp.registry.views import ALLOWED_REGISTRY_TYPES, RegistryType
+from windows_mcp.registry.views import ALLOWED_REGISTRY_TYPES, MAX_LIST_ITEMS, RegistryType
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -200,18 +200,29 @@ def list_key(path: str) -> str:
     command = (
         f"$FormatEnumerationLimit = {_LIST_ITEM_LIMIT}; $byteLimit = {_LIST_ITEM_LIMIT}; "
         f"$key = Get-Item -LiteralPath {q_path} -ErrorAction Stop; "
+        "$names = @($key.GetValueNames()); "
+        f"$subs = @(Get-ChildItem -LiteralPath {q_path} -ErrorAction SilentlyContinue "
+        "| Select-Object -ExpandProperty PSChildName); "
+        f"$valueBudget = [Math]::Min($names.Count, {MAX_LIST_ITEMS}); "
+        f"$subBudget = [Math]::Min($subs.Count, {MAX_LIST_ITEMS} - $valueBudget); "
         "$listed = [ordered]@{}; "
-        "foreach ($name in $key.GetValueNames()) { "
+        "for ($i = 0; $i -lt $valueBudget; $i++) { $name = $names[$i]; "
         + _STORED_VALUE
         + "$label = if ($name) { $name } else { '(default)' }; "
         '$listed["$label ($kind)"] = $value }; '
         "$values = if ($listed.Count) { ([pscustomobject]$listed "
         "| Format-List | Out-String -Width ([int]::MaxValue)).Trim() } else { '' }; "
-        f"$subkeys = (Get-ChildItem -LiteralPath {q_path} -ErrorAction SilentlyContinue | "
-        f"Select-Object -ExpandProperty PSChildName) -join \"`n\"; "
-        f"if ($values) {{ Write-Output \"Values:`n$values\" }}; "
-        f"if ($subkeys) {{ Write-Output \"`nSub-Keys:`n$subkeys\" }}; "
-        f"if (-not $values -and -not $subkeys) {{ Write-Output 'No values or sub-keys found.' }}"
+        "$valueNote = if ($valueBudget -lt $names.Count) { "
+        '"... (showing $valueBudget of $($names.Count) values)" } else { "" }; '
+        "$subkeys = if ($subBudget) { $subs[0..($subBudget - 1)] -join \"`n\" } else { '' }; "
+        "$subNote = if ($subBudget -lt $subs.Count) { "
+        '"... (showing $subBudget of $($subs.Count) sub-keys)" } else { "" }; '
+        "if ($values) { Write-Output \"Values:`n$values\" }; "
+        "if ($valueNote) { Write-Output $valueNote }; "
+        "if ($subkeys) { Write-Output \"`nSub-Keys:`n$subkeys\" }; "
+        "if ($subNote) { Write-Output $subNote }; "
+        "if (-not $values -and -not $subkeys -and -not $valueNote -and -not $subNote) { "
+        "Write-Output 'No values or sub-keys found.' }"
     )
     response, status = PowerShellExecutor.execute_command(command)
     if status != 0:
