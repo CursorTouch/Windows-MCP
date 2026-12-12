@@ -1107,6 +1107,24 @@ class Desktop:
             return f"Warning: {self._describe(control)} still held text after clearing ({how})."
         return f"Cleared {self._describe(control)} with {how}."
 
+    def _ime_composition_pending(self, control) -> bool:
+        """Whether an IME is still composing text into *control*.
+
+        Under a Chinese IME the keystrokes can land in the IME's candidate window
+        instead of the field (#655), so the field reads back empty although
+        nothing was lost. Only TSF-based editors (Notepad, Word, WinUI text
+        boxes) implement IUIAutomationTextEditPattern: Chromium and classic Edit
+        controls answer False, where a pending composition goes unreported
+        rather than guessed at.
+        """
+        if control is None:
+            return False
+        try:
+            pattern = control.GetPattern(uia.PatternId.TextEditPattern)
+            return pattern is not None and pattern.GetActiveComposition() is not None
+        except Exception:
+            return False
+
     def _read_back(
         self, control, text: str, clear: bool, has_control_chars: bool
     ) -> tuple[str, bool]:
@@ -1160,7 +1178,14 @@ class Desktop:
             else text.casefold() in value.casefold()
         )
         if not landed:
-            return f"The typed text did not arrive: the field reads back '{shown}'.", False
+            note = f"The typed text did not arrive: the field reads back '{shown}'."
+            if self._ime_composition_pending(control):
+                note += (
+                    " An IME composition may be pending: the keys went to the IME's"
+                    " candidate window, not the field. Press Enter to commit the"
+                    " composition, or switch the IME to English mode, then type again."
+                )
+            return note, False
         if clear and value != text:
             return f"Warning: the field reads back '{shown}', not the typed text.", True
         return f"Field reads back '{shown}'.", True
