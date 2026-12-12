@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "ReadText": {
+          "description": "Lee texto en pantalla con el motor OCR de Windows. Palabras clave: OCR, leer texto, texto en pantalla, texto de imagen, canvas, terminal. Los árboles de accesibilidad solo exponen texto para controles que implementan un patrón de texto; el contenido de canvas, terminal, vídeo e imagen no expone ninguno, así que aquí se leen píxeles. Por defecto lee toda la pantalla. Usa window_name para leer solo esa ventana (coincidencia difusa de título) o region=[left, top, right, bottom] en píxeles del escritorio virtual; region tiene prioridad si se dan ambos. Usa language con una etiqueta BCP-47 como en-US cuando el texto no esté en el idioma de tu perfil. Usa include_boxes=True para obtener cada línea y palabra con coordenadas absolutas de pantalla para Click. Usa max_chars para cambiar el límite de salida. Requiere el extra ocr y un paquete de idioma OCR de Windows."
         }
       }
     }
