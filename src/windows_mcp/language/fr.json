@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "Service": {
+          "description": "Gère les services Windows. Modes : list (nom, nom d'affichage et état ; filter et state restreignent), info (type de démarrage, binaire, compte, dépendances, description, PID), start, stop, restart, pause et resume, set (type de démarrage, nom d'affichage, description), install (chemin du binaire, type de démarrage, compte) et uninstall. Les modes d'écriture nécessitent le point d'accès administrateur. Un service désactivé ne démarre pas avant que set ne le passe en demand ou auto."
         }
       }
     }
