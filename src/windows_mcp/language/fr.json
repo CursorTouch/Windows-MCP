@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "Printer": {
+          "description": "Gère les imprimantes et leurs files d'attente. Mots-clés : imprimante, impression, spouleur, pilote, port, file d'impression, tâche d'impression. mode=\"list\" affiche chaque imprimante avec pilote, port et état ; mode=\"info\" détaille une imprimante ; mode=\"jobs\" liste sa file et mode=\"job\" annule, met en pause, reprend ou redémarre une tâche via job_id ; mode=\"drivers\" et mode=\"ports\" listent les valeurs acceptées par mode=\"add\". mode=\"add\" exige name, driver et port ; mode=\"modify\" change comment, location ou port ; mode=\"delete\" supprime une imprimante par nom exact ; mode=\"default\" affiche ou définit l'imprimante par défaut. Ajouter, supprimer et modifier nécessitent un administrateur ; l'installation de pilotes n'est pas prise en charge."
         }
       }
     }
