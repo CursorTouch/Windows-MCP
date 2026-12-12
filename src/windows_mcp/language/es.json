@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "Service": {
+          "description": "Administra servicios de Windows. Modos: list (nombre, nombre para mostrar y estado; filter y state acotan), info (tipo de inicio, binario, cuenta, dependencias, descripción, PID), start, stop, restart, pause y resume, set (tipo de inicio, nombre para mostrar, descripción), install (ruta del binario, tipo de inicio, cuenta) y uninstall. Los modos de escritura necesitan el endpoint de administración. Un servicio deshabilitado no se inicia hasta que set lo ponga en demand o auto."
         }
       }
     }

@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "Service": {
+          "description": "Windows 서비스를 관리합니다. 모드: list(이름, 표시 이름, 상태; filter 와 state 로 좁힘), info(시작 유형, 바이너리, 계정, 종속성, 설명, PID), start, stop, restart, pause, resume, set(시작 유형, 표시 이름, 설명), install(바이너리 경로, 시작 유형, 계정), uninstall. 쓰기 모드는 관리자 엔드포인트가 필요합니다. 비활성화된 서비스는 set 으로 demand 또는 auto 로 바꾸기 전에는 시작할 수 없습니다."
         }
       }
     }

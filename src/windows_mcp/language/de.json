@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "Service": {
+          "description": "Verwaltet Windows-Dienste. Modi: list (Name, Anzeigename und Status; filter und state grenzen ein), info (Starttyp, Binärpfad, Konto, Abhängigkeiten, Beschreibung, PID), start, stop, restart, pause und resume, set (Starttyp, Anzeigename, Beschreibung), install (Binärpfad, Starttyp, Konto) und uninstall. Schreibende Modi benötigen den Admin-Endpunkt. Ein deaktivierter Dienst startet erst, wenn set ihn auf demand oder auto setzt."
         }
       }
     }
