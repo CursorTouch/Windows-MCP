@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "Share": {
+          "description": "Gère les partages SMB et les lecteurs réseau montés. Mots-clés : partage, SMB, UNC, WebDAV, lecteur réseau, monter, connecter un lecteur. mode=\"list\" affiche les partages locaux avec chemin, type, remarque et utilisation ; mode=\"info\" en détaille un ; mode=\"add\", mode=\"modify\" et mode=\"delete\" modifient les partages locaux et nécessitent le point d'accès administrateur ; mode=\"mappings\" liste les lecteurs montés ; mode=\"mount\" connecte un chemin UNC SMB ou une URL WebDAV (http:// ou https://) à une lettre de lecteur et mode=\"unmount\" le déconnecte. Les connexions appartiennent à la session ouverte, elles viennent donc du point d'accès non élevé. WebDAV nécessite le service WebClient."
         }
       }
     }

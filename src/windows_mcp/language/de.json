@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "Share": {
+          "description": "Verwaltet SMB-Freigaben und verbundene Netzlaufwerke. Schlüsselwörter: Freigabe, SMB, UNC, WebDAV, Netzlaufwerk, bereitstellen, Laufwerk verbinden. mode=\"list\" zeigt die lokalen Freigaben mit Pfad, Art, Bemerkung und Nutzung; mode=\"info\" beschreibt eine; mode=\"add\", mode=\"modify\" und mode=\"delete\" ändern lokale Freigaben und benötigen den Admin-Endpunkt; mode=\"mappings\" listet verbundene Laufwerke; mode=\"mount\" verbindet einen SMB-UNC-Pfad oder eine WebDAV-URL (http:// oder https://) mit einem Laufwerksbuchstaben und mode=\"unmount\" trennt sie. Verbindungen gehören zur Anmeldesitzung und kommen daher vom nicht erhöhten Endpunkt. WebDAV erfordert den Dienst WebClient."
         }
       }
     }

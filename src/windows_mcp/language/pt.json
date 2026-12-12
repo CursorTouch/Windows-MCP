@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "Aguarda até que uma condição da UI seja satisfeita, consultando periodicamente a árvore de acessibilidade do Windows dentro da ferramenta para evitar chamadas repetidas de Snapshot. Condições: text_exists, active_window, element_exists, element_enabled, focused_element. Forneça text e/ou window_name, conforme a condição. Defina use_dom=True para texto do DOM do navegador."
+        },
+        "Share": {
+          "description": "Gere partilhas SMB e unidades de rede montadas. Palavras-chave: partilha, SMB, UNC, WebDAV, unidade de rede, montar, mapear unidade. mode=\"list\" mostra as partilhas locais com caminho, tipo, observação e utilização; mode=\"info\" detalha uma; mode=\"add\", mode=\"modify\" e mode=\"delete\" alteram partilhas locais e exigem o endpoint de administração; mode=\"mappings\" lista as unidades montadas; mode=\"mount\" liga um caminho UNC SMB ou um URL WebDAV (http:// ou https://) a uma letra de unidade e mode=\"unmount\" desliga-a. As ligações pertencem à sessão de início de sessão, por isso vêm do endpoint sem privilégios. WebDAV requer o serviço WebClient."
         }
       }
     }
