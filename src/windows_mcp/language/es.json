@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "EventLog": {
+          "description": "Lee el registro de eventos de Windows. Palabras clave: registro de eventos, registros, visor de eventos, errores, advertencias, fallo, auditoría, canal, proveedor. mode=\"channels\" lista los canales con su número de registros; mode=\"providers\" lista los proveedores; mode=\"query\" devuelve los eventos de un canal, los más recientes primero, una línea por evento; mode=\"count\" devuelve solo cuántos coinciden. level=\"error\" incluye crítico y error. since acepta 15m, 2h, 3d o una hora ISO; provider, event_id, xpath y name acotan el resultado. Los mensajes se recortan a max_chars. El canal Security requiere administrador."
         }
       }
     }

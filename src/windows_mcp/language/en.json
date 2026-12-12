@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+        },
+        "EventLog": {
+          "description": "Read the Windows event log. Modes: channels with record counts, providers, query (newest first, one line per event) or count. Filter by level (error includes critical), relative or ISO time window, provider or event id. Security needs administrator. Message text is capped per event."
         }
       }
     }

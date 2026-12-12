@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "EventLog": {
+          "description": "读取 Windows 事件日志。关键词：事件日志、日志、事件查看器、错误、警告、崩溃、审核、通道、提供程序。mode=\"channels\" 列出通道及其记录数；mode=\"providers\" 列出提供程序；mode=\"query\" 按最新优先返回某个通道的事件，每行一条；mode=\"count\" 只返回匹配数量。level=\"error\" 包含严重和错误。since 接受 15m、2h、3d 或 ISO 时间；provider、event_id、xpath 和 name 可缩小结果范围。消息会截断到 max_chars。读取 Security 通道需要管理员权限。"
         }
       }
     },
@@ -173,6 +176,9 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "EventLog": {
+          "description": "讀取 Windows 事件記錄。關鍵詞：事件記錄、記錄、事件檢視器、錯誤、警告、當機、稽核、通道、提供者。mode=\"channels\" 列出通道及其記錄數；mode=\"providers\" 列出提供者；mode=\"query\" 依最新優先傳回某個通道的事件，每行一筆；mode=\"count\" 只傳回符合數量。level=\"error\" 包含嚴重與錯誤。since 接受 15m、2h、3d 或 ISO 時間；provider、event_id、xpath 和 name 可縮小結果範圍。訊息會截斷為 max_chars。讀取 Security 通道需要系統管理員權限。"
         }
       }
     }
