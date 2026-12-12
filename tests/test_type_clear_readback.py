@@ -38,6 +38,26 @@ class FakeValuePattern:
         return True
 
 
+class FakeComposition:
+    """The range IUIAutomationTextEditPattern::GetActiveComposition returns."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def GetText(self, max_length: int = -1) -> str:
+        return self.text
+
+
+class FakeTextEditPattern:
+    """A TSF editor's composition: text in the candidate window, not the field."""
+
+    def __init__(self, text: str | None) -> None:
+        self.text = text
+
+    def GetActiveComposition(self) -> FakeComposition | None:
+        return None if self.text is None else FakeComposition(self.text)
+
+
 class FakeField:
     """A focused element whose text follows the keys the test sends."""
 
@@ -56,6 +76,7 @@ class FakeField:
         password: bool = False,
         backspace_clears: bool = True,
         on_type: Callable[[str], str] = lambda key: key,
+        composition: str | None = None,
     ) -> None:
         self.text = text
         self.ControlType = control_type
@@ -69,10 +90,16 @@ class FakeField:
         # What a typed key turns into in the field; "" drops it.
         self.on_type = on_type
         self.pattern = FakeValuePattern(self, read_only) if value_pattern else None
+        # Text the IME is holding in its candidate window; None when idle.
+        self.composition_pattern = (
+            FakeTextEditPattern(composition) if composition is not None else None
+        )
 
     def GetPattern(self, pattern_id: int):
         if pattern_id == service.uia.PatternId.ValuePattern:
             return self.pattern
+        if pattern_id == service.uia.PatternId.TextEditPattern:
+            return self.composition_pattern
         return None
 
 
@@ -456,6 +483,57 @@ def test_text_made_only_of_symbols_is_compared_as_typed(
     focus(FakeField("", on_type=lambda key: ""))  # nothing arrives
     with pytest.raises(RuntimeError, match="did not arrive"):
         desktop.type(loc=(100, 100), text="---")
+
+
+def test_a_pending_ime_composition_is_named_in_the_error(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    # #655: under a Chinese IME the keys go into the composition, so the field stays
+    # empty. The text is not lost, and the error says where it went.
+    keys = focus(FakeField("", on_type=lambda key: "", composition="no't"))
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.type(loc=(100, 100), text="notepad", press_enter=True)
+
+    assert str(error.value) == (
+        "The typed text did not arrive: the field reads back ''."
+        " An IME composition may be pending: the keys went to the IME's candidate window,"
+        " not the field. Press Enter to commit the composition, or switch the IME to"
+        " English mode, then type again. Enter was not pressed."
+    )
+    assert "{Enter}" not in keys
+
+
+def test_an_idle_ime_keeps_the_plain_error(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    # The composition was committed or cancelled already: the text really is missing.
+    focus(FakeField("", on_type=lambda key: "", composition=None))
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.type(loc=(100, 100), text="notepad")
+
+    assert str(error.value) == "The typed text did not arrive: the field reads back ''."
+
+
+class UnreadableCompositionField(FakeField):
+    """A control whose TextEditPattern query fails, as a stale element would."""
+
+    def GetPattern(self, pattern_id: int):
+        if pattern_id == service.uia.PatternId.TextEditPattern:
+            raise RuntimeError("element is not available")
+        return super().GetPattern(pattern_id)
+
+
+def test_a_failing_composition_query_keeps_the_plain_error(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    focus(UnreadableCompositionField("", on_type=lambda key: ""))
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.type(loc=(100, 100), text="notepad")
+
+    assert str(error.value) == "The typed text did not arrive: the field reads back ''."
 
 
 class FakeMCP:
