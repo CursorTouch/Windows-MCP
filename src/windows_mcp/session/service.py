@@ -43,11 +43,10 @@ def run_lock() -> str:
 
 
 def run_minimize_all() -> str:
-    try:
-        api.minimize_all()
-    except api.SessionError:
-        raise
-    return "Minimized all windows."
+    count = api.minimize_all()
+    if not count:
+        return "No windows to minimize."
+    return f"Minimized {count} window{'s' if count != 1 else ''}."
 
 
 def run(mode: str = "status") -> str:

@@ -79,16 +79,18 @@ class TestLock:
 
 
 class TestMinimize:
-    def test_minimize_reports_success(self, monkeypatch):
-        called = []
-        monkeypatch.setattr(svc.api, "minimize_all", lambda: called.append(True))
+    @pytest.mark.parametrize(
+        ("count", "message"),
+        [(3, "Minimized 3 windows."), (1, "Minimized 1 window."), (0, "No windows to minimize.")],
+    )
+    def test_minimize_reports_how_many(self, monkeypatch, count, message):
+        monkeypatch.setattr(svc.api, "minimize_all", lambda: count)
 
-        assert svc.run_minimize_all() == "Minimized all windows."
-        assert called == [True]
+        assert svc.run_minimize_all() == message
 
-    def test_a_com_failure_is_a_session_error(self, monkeypatch):
+    def test_a_window_error_is_a_session_error(self, monkeypatch):
         def broken():
-            raise SessionError("Could not minimize the windows: COM error")
+            raise SessionError("Could not minimize the windows")
 
         monkeypatch.setattr(svc.api, "minimize_all", broken)
 
@@ -100,8 +102,8 @@ class TestDispatch:
     @pytest.mark.parametrize(
         ("alias", "expected"),
         [
-            ("minimize", "Minimized all windows."),
-            ("minimiseall", "Minimized all windows."),
+            ("minimize", "Minimized 2 windows."),
+            ("minimiseall", "Minimized 2 windows."),
             ("lock_screen", "Locked the workstation."),
             ("status", "session: 1"),
         ],
@@ -109,7 +111,7 @@ class TestDispatch:
     def test_aliases(self, monkeypatch, alias, expected):
         monkeypatch.setattr(svc.api, "status", lambda: _status())
         monkeypatch.setattr(svc.api, "lock_screen", lambda: None)
-        monkeypatch.setattr(svc.api, "minimize_all", lambda: None)
+        monkeypatch.setattr(svc.api, "minimize_all", lambda: 2)
 
         assert svc.run(mode=alias).startswith(expected)
 
