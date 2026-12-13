@@ -21,6 +21,78 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 
+# Hives the registry provider can reach. Only HKLM: and HKCU: exist as drives by
+# default; the others are reachable through the provider path "Registry::".
+_HIVES = {
+    "HKLM": "HKEY_LOCAL_MACHINE",
+    "HKCU": "HKEY_CURRENT_USER",
+    "HKCR": "HKEY_CLASSES_ROOT",
+    "HKU": "HKEY_USERS",
+    "HKCC": "HKEY_CURRENT_CONFIG",
+}
+_HIVE_PREFIX = re.compile(
+    r"(?P<hive>HKLM|HKCU|HKCR|HKU|HKCC|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER"
+    r"|HKEY_CLASSES_ROOT|HKEY_USERS|HKEY_CURRENT_CONFIG):?(?=[\\/]|$)",
+    re.IGNORECASE,
+)
+_REGISTRY_PREFIXES = ("hklm:", "hkcu:", "registry::", "microsoft.powershell.core\\registry::")
+
+
+def _registry_path(path: str) -> str | None:
+    """Return *path* as a registry provider path, or None if it names no registry key.
+
+    "HKCU\\Software" (no drive colon) is a relative file system path to
+    PowerShell: Get-Item finds nothing or a file, and New-Item creates
+    directories named HKCU\\Software under the working directory. Hive names
+    without the colon, the long HKEY_* names and the hives that have no drive
+    are rewritten to provider paths; anything else that is not a registry path
+    is refused, and so is a path with a "." or ".." segment: PowerShell
+    resolves those ("HKCU:\\Software\\.." is HKCU:\\), and no key is named so.
+    """
+    if _has_dot_segment(path):
+        return None
+    p = path
+    m = _HIVE_PREFIX.match(path)
+    if m:
+        hive = m["hive"].upper()
+        rest = p[m.end() :]
+        if hive in ("HKLM", "HKCU"):
+            p = f"{hive}:{rest}" if rest else f"{hive}:\\"
+        else:
+            p = f"Registry::{_HIVES.get(hive, hive)}{rest}"
+    if not p.lower().startswith(_REGISTRY_PREFIXES):
+        return None
+    return p
+
+
+def _has_dot_segment(path: str) -> bool:
+    return any(seg in (".", "..") for seg in re.split(r"[\\/]", path))
+
+
+def _is_hive_root(ps_path: str) -> bool:
+    """True if *ps_path* (from _registry_path) names a whole hive, like "HKCU:\\"."""
+    p = ps_path.replace("/", "\\").rstrip("\\")
+    low = p.lower()
+    if low in ("hklm:", "hkcu:"):
+        return True
+    for prefix in ("microsoft.powershell.core\\registry::", "registry::"):
+        if low.startswith(prefix):
+            return "\\" not in p[len(prefix) :].strip("\\")
+    return False
+
+
+def _not_a_registry_path(path: str) -> str:
+    if _has_dot_segment(path):
+        return (
+            f'Error: {path!r} has a "." or ".." segment. '
+            "Name the key directly, without relative segments."
+        )
+    return (
+        f"Error: {path!r} is not a registry path. Start it with a hive, "
+        'e.g. "HKCU:\\Software\\MyApp" or "HKLM:\\SOFTWARE\\Microsoft".'
+    )
+
+
 # Sets $kind and $value for the value $name of $key, as stored: an ExpandString
 # keeps its %VARIABLES%, Binary is .reg hex and DWord/QWord are unsigned.
 # RegistryKey.GetValue returns DWord/QWord signed. When $byteLimit is set, a
@@ -48,7 +120,10 @@ def get_value(path: str, name: str) -> str:
     decimal byte per line, which read the same as a MultiString of numbers, and
     a DWord or QWord is unsigned.
     """
-    q_path = ps_quote(path)
+    ps_path = _registry_path(path)
+    if ps_path is None:
+        return _not_a_registry_path(path)
+    q_path = ps_quote(ps_path)
     q_name = ps_quote(name)
     # Value names may contain wildcard characters; file paths such as
     # "setup[1].exe" are common value names. GetValueNames() and GetValue() take
@@ -122,7 +197,10 @@ def set_value(path: str, name: str, value: str, reg_type: RegistryType = 'String
             f"Error: invalid registry type '{reg_type}'. "
             f"Allowed: {', '.join(sorted(ALLOWED_REGISTRY_TYPES))}"
         )
-    q_path = ps_quote(path)
+    ps_path = _registry_path(path)
+    if ps_path is None:
+        return _not_a_registry_path(path)
+    q_path = ps_quote(ps_path)
     q_name = ps_quote(name)
     try:
         q_value = _value_expression(value, reg_type)
@@ -140,7 +218,10 @@ def set_value(path: str, name: str, value: str, reg_type: RegistryType = 'String
 
 def delete_entry(path: str, name: str | None = None) -> str:
     """Delete a registry value when *name* is provided, otherwise remove the entire key."""
-    q_path = ps_quote(path)
+    ps_path = _registry_path(path)
+    if ps_path is None:
+        return _not_a_registry_path(path)
+    q_path = ps_quote(ps_path)
     if name is not None:
         if not name:
             # An empty name used to count as no name, so it removed the whole key
@@ -168,6 +249,9 @@ def delete_entry(path: str, name: str | None = None) -> str:
         if status != 0:
             return f'Error deleting registry value: {response.strip()}'
         return f'Registry value [{path}] "{name}" deleted.'
+    if _is_hive_root(ps_path):
+        # Remove-Item -Recurse on a hive root would try to wipe every key in it.
+        return f"Error: {path!r} is a whole hive. Name the key under it to delete."
     command = f"Remove-Item -LiteralPath {q_path} -Recurse -Force"
     response, status = PowerShellExecutor.execute_command(command)
     if status != 0:
@@ -192,7 +276,10 @@ def list_key(path: str) -> str:
     say which type a value had. A binary value longer than _LIST_ITEM_LIMIT
     bytes is cut there, followed by its length.
     """
-    q_path = ps_quote(path)
+    ps_path = _registry_path(path)
+    if ps_path is None:
+        return _not_a_registry_path(path)
+    q_path = ps_quote(ps_path)
     # Read every value name from the key itself (Get-ItemProperty also added
     # PS* provider properties), show up to _LIST_ITEM_LIMIT items of a
     # multi-string value instead of 4, and keep Windows PowerShell 5.1 from
