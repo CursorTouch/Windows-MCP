@@ -686,22 +686,29 @@ class Desktop:
                     return response
 
                 # Smart wait using UIA Exists (avoids manual Python loops)
-                launched = False
+                window = None
                 if pid > 0:
-                    if uia.WindowControl(ProcessId=pid).Exists(maxSearchSeconds=10):
-                        launched = True
+                    by_pid = uia.WindowControl(ProcessId=pid)
+                    if by_pid.Exists(maxSearchSeconds=10):
+                        window = by_pid
 
-                if not launched:
+                if window is None:
                     # Fallback: Regex search for the window title
                     safe_name = re.escape(name)
-                    if uia.WindowControl(RegexName=f"(?i).*{safe_name}.*").Exists(
-                        maxSearchSeconds=10
-                    ):
-                        launched = True
+                    by_name = uia.WindowControl(RegexName=f"(?i).*{safe_name}.*")
+                    if by_name.Exists(maxSearchSeconds=10):
+                        window = by_name
 
-                if launched:
-                    return f"{name.title()} launched."
-                return f"Launching {name.title()} sent, but window not detected yet."
+                if window is None:
+                    return f"Launching {name.title()} sent, but window not detected yet."
+                # Windows may open the new window behind the current foreground window. Say so:
+                # the next Click or Type would otherwise reach whatever is in front of it.
+                if not self._wait_until_foreground(window.NativeWindowHandle):
+                    return (
+                        f"{name.title()} launched, but its window is not in the foreground. "
+                        f'Use App(mode="switch", name="{name}") before typing or clicking.'
+                    )
+                return f"{name.title()} launched."
             case "resize":
                 response, status = self.resize_app(name=name, size=size, loc=loc)
                 if status != 0:
@@ -752,6 +759,33 @@ class Desktop:
             response, status = PowerShellExecutor.execute_command(command)
 
         return response, status, pid
+
+    def _wait_until_foreground(self, handle: int, timeout: float = 1.0) -> bool:
+        """Return True once *handle*, or a window of its process, is the foreground window.
+
+        Windows can open a launched app behind the current foreground window, so a
+        window that exists is not yet one that receives the next click or keystroke.
+        Another window of the same process counts, e.g. a splash screen or a dialog
+        the app opened first.
+        """
+        try:
+            _, target_pid = win32process.GetWindowThreadProcessId(handle)
+        except Exception:
+            target_pid = 0
+        deadline = perf_counter() + timeout
+        while True:
+            foreground = win32gui.GetForegroundWindow()
+            if foreground == handle:
+                return True
+            if foreground and target_pid:
+                try:
+                    if win32process.GetWindowThreadProcessId(foreground)[1] == target_pid:
+                        return True
+                except Exception:
+                    pass
+            if perf_counter() >= deadline:
+                return False
+            sleep(0.05)
 
     def switch_app(self, name: str):
         try:
