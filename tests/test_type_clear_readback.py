@@ -498,8 +498,8 @@ def test_a_pending_ime_composition_is_named_in_the_error(
     assert str(error.value) == (
         "The typed text did not arrive: the field reads back ''."
         " An IME composition may be pending: the keys went to the IME's candidate window,"
-        " not the field. Press Enter to commit the composition, or switch the IME to"
-        " English mode, then type again. Enter was not pressed."
+        " not the field. Switch the IME to English mode, or type 20 or more characters,"
+        " then try again. Enter was not pressed."
     )
     assert "{Enter}" not in keys
 
