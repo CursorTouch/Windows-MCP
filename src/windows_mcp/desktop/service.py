@@ -1182,8 +1182,8 @@ class Desktop:
             if self._ime_composition_pending(control):
                 note += (
                     " An IME composition may be pending: the keys went to the IME's"
-                    " candidate window, not the field. Press Enter to commit the"
-                    " composition, or switch the IME to English mode, then type again."
+                    " candidate window, not the field. Switch the IME to English mode,"
+                    " or type 20 or more characters, then try again."
                 )
             return note, False
         if clear and value != text:
