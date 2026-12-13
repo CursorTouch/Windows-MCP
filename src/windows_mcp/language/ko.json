@@ -80,7 +80,7 @@
           "description": "지정한 좌표 [x, y] 또는 전달한 UI 요소의 label/id 위치에 텍스트를 입력합니다. clear=True로 설정하면 먼저 기존 텍스트를 지우고(Home, Shift+End, Backspace 사용. 많은 앱이 '모든 레코드 표시'로 처리하는 Ctrl+A는 절대 사용하지 않음), False로 설정하면 뒤에 추가합니다. 응답은 필드를 어떻게 지웠는지와, 필드가 텍스트를 노출하는 경우 다시 읽은 내용을 알려 주며, 입력 중 포커스가 다른 곳으로 이동하면(예: 메시지 상자가 키 입력을 가져간 경우) 경고합니다. 다시 읽은 필드에 입력한 텍스트가 없으면(잘못된 문자가 입력되었거나 아무것도 입력되지 않음) Type은 오류와 함께 실패하고 Enter를 누르지 않습니다. 입력 후 제출하려면 press_enter=True로 설정합니다. caret_position을 'start' 또는 'end'로 설정하면 필드의 처음 또는 끝에서 입력하고(Home/End. 클릭한 필드가 문서 또는 네이티브 여러 줄 편집 상자이면 Ctrl+Home/Ctrl+End를 사용하므로 클릭한 줄이 아니라 전체 텍스트 기준), 'idle'(기본값)로 설정하면 클릭으로 캐럿이 놓인 위치에 입력합니다. loc 또는 label 중 하나를 제공합니다. clear와 press_enter는 true 또는 false만 허용합니다. 빈 text는 아무것도 입력하지 않으므로, 필드만 비우려면 clear=True와 함께 사용합니다."
         },
         "Wait": {
-          "description": "지정한 시간(초) 동안 실행을 일시 중지합니다. 애플리케이션 시작/로드, UI 애니메이션 완료, 페이지 콘텐츠 렌더링, 대화 상자 표시를 기다릴 때 또는 빠른 동작 사이에 사용합니다. 다음 상호 작용 전에 UI가 준비되도록 하는 데 도움이 됩니다."
+          "description": "음수가 아닌 시간(초, 소수 초 포함) 동안 실행을 일시 중지합니다. 애플리케이션 시작/로드, UI 애니메이션 완료, 페이지 콘텐츠 렌더링, 대화 상자 표시를 기다릴 때 또는 빠른 동작 사이에 사용합니다. 다음 상호 작용 전에 UI가 준비되도록 하는 데 도움이 됩니다."
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
