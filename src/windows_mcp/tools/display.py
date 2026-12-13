@@ -30,9 +30,7 @@ def register(
     @mcp.tool(
         name="DisplayInventory",
         description=(
-            "Read active display layout and DPI metadata. Reports display index, device name, "
-            "monitor/work-area bounds, resolution, orientation, primary flag, effective DPI, "
-            "and scale."
+            'Read the display layout and DPI: display index, device name, monitor and work-area bounds, resolution, orientation, primary flag, effective DPI and scale.'
         ),
         annotations=ToolAnnotations(
             title="DisplayInventory",
