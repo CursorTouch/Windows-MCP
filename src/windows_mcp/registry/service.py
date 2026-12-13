@@ -62,6 +62,18 @@ def _registry_path(path: str) -> str | None:
     return p
 
 
+def _is_hive_root(ps_path: str) -> bool:
+    """True if *ps_path* (from _registry_path) names a whole hive, like "HKCU:\\"."""
+    p = ps_path.replace("/", "\\").rstrip("\\")
+    low = p.lower()
+    if low in ("hklm:", "hkcu:"):
+        return True
+    for prefix in ("microsoft.powershell.core\\registry::", "registry::"):
+        if low.startswith(prefix):
+            return "\\" not in p[len(prefix) :].strip("\\")
+    return False
+
+
 def _not_a_registry_path(path: str) -> str:
     return (
         f"Error: {path!r} is not a registry path. Start it with a hive, "
@@ -225,6 +237,9 @@ def delete_entry(path: str, name: str | None = None) -> str:
         if status != 0:
             return f'Error deleting registry value: {response.strip()}'
         return f'Registry value [{path}] "{name}" deleted.'
+    if _is_hive_root(ps_path):
+        # Remove-Item -Recurse on a hive root would try to wipe every key in it.
+        return f"Error: {path!r} is a whole hive. Name the key under it to delete."
     command = f"Remove-Item -LiteralPath {q_path} -Recurse -Force"
     response, status = PowerShellExecutor.execute_command(command)
     if status != 0:
