@@ -686,22 +686,43 @@ class Desktop:
                     return response
 
                 # Smart wait using UIA Exists (avoids manual Python loops)
-                launched = False
+                window = None
                 if pid > 0:
-                    if uia.WindowControl(ProcessId=pid).Exists(maxSearchSeconds=10):
-                        launched = True
+                    candidate = uia.WindowControl(ProcessId=pid)
+                    if candidate.Exists(maxSearchSeconds=10):
+                        window = candidate
 
-                if not launched:
+                if window is None:
                     # Fallback: Regex search for the window title
                     safe_name = re.escape(name)
-                    if uia.WindowControl(RegexName=f"(?i).*{safe_name}.*").Exists(
-                        maxSearchSeconds=10
-                    ):
-                        launched = True
+                    candidate = uia.WindowControl(RegexName=f"(?i).*{safe_name}.*")
+                    if candidate.Exists(maxSearchSeconds=10):
+                        window = candidate
 
-                if launched:
-                    return f"{name.title()} launched."
-                return f"Launching {name.title()} sent, but window not detected yet."
+                if window is None:
+                    return f"Launching {name.title()} sent, but window not detected yet."
+
+                # Windows can open the new window behind the foreground window, and
+                # the next click or keystroke lands in whatever is in front (#732).
+                # Verify as switch does (#419), same bounded wait — but by process:
+                # WindowControl(ProcessId) can return any of the app's windows, so a
+                # handle compare would false-negative on multi-window apps.
+                try:
+                    _, target_pid = win32process.GetWindowThreadProcessId(window.NativeWindowHandle)
+                    deadline = perf_counter() + 1.0
+                    while True:
+                        foreground = win32gui.GetForegroundWindow()
+                        if foreground:
+                            _, foreground_pid = win32process.GetWindowThreadProcessId(foreground)
+                            if foreground_pid == target_pid:
+                                break
+                        if perf_counter() >= deadline:
+                            return f"{name.title()} launched, but it is not in the foreground."
+                        sleep(0.05)
+                except Exception:
+                    # The window vanished after detection; the launch itself succeeded.
+                    pass
+                return f"{name.title()} launched."
             case "resize":
                 response, status = self.resize_app(name=name, size=size, loc=loc)
                 if status != 0:
