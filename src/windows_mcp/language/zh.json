@@ -81,7 +81,7 @@
           "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 输入文本。设置 clear=True 会先清除现有文本（Home、Shift+End、Backspace；绝不使用 Ctrl+A，因为许多应用会将其视为“全选所有记录”），设置为 False 则追加。当字段能读回其文本时，结果会说明字段是如何清除的以及读回的内容，并在输入过程中焦点移开时发出警告（例如消息框截获了按键）。如果读回的字段内容中没有输入的文本（字符错误或没有任何内容输入进去），Type 会报错失败，并且不会按 Enter。设置 press_enter=True 可在输入后提交。将 caret_position 设置为 'start' 或 'end' 可在字段的开头或末尾输入（Home/End；当点击的字段是文档或原生多行编辑框时使用 Ctrl+Home/Ctrl+End，从而定位到整个文本而不是被点击的那一行），设置为 'idle'（默认）则在点击后插入点所在的位置输入。请提供 loc 或 label 之一。clear 和 press_enter 只接受 true 或 false。空的 text 不会输入任何内容，因此可与 clear=True 结合使用，仅清空字段。"
         },
         "Wait": {
-          "description": "按指定的秒数暂停执行。适用于等待以下情况：应用程序启动/加载、UI 动画完成、页面内容渲染、对话框出现，或在快速连续的操作之间。有助于确保 UI 在下一次交互之前已准备就绪。"
+          "description": "暂停执行一段非负的时长，以秒为单位，支持小数秒。适用于等待以下情况：应用程序启动/加载、UI 动画完成、页面内容渲染、对话框出现，或在快速连续的操作之间。有助于确保 UI 在下一次交互之前已准备就绪。"
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
@@ -169,7 +169,7 @@
           "description": "在指定座標 [x, y] 或透過傳入 UI 元素的 label/id 輸入文字。設定 clear=True 會先清除現有文字（Home、Shift+End、Backspace；絕不使用 Ctrl+A，因為許多應用程式會將其視為「全選所有記錄」），設為 False 則附加。當欄位能讀回其文字時，結果會說明欄位如何清除以及讀回的內容，並在輸入期間焦點移開時發出警告（例如訊息方塊攔截了按鍵）。若讀回的欄位內容中沒有輸入的文字（字元錯誤或完全沒有輸入），Type 會因錯誤而失敗，且不會按 Enter。設定 press_enter=True 可在輸入後送出。將 caret_position 設為 'start' 或 'end' 可在欄位的開頭或結尾輸入（Home/End；當點按的欄位是文件或原生多行編輯方塊時使用 Ctrl+Home/Ctrl+End，以定位到整段文字而非點按的那一行），設為 'idle'（預設）則在點按後插入點所在的位置輸入。請提供 loc 或 label 其中之一。clear 和 press_enter 只接受 true 或 false。空的 text 不會輸入任何內容，因此可與 clear=True 搭配使用，僅清空欄位。"
         },
         "Wait": {
-          "description": "依指定的秒數暫停執行。適用於等待以下情況：應用程式啟動/載入、UI 動畫完成、頁面內容轉譯、對話方塊出現，或在快速連續的動作之間。有助於確保 UI 在下一次互動前已準備就緒。"
+          "description": "暫停執行一段非負的時長，以秒為單位，支援小數秒。適用於等待以下情況：應用程式啟動/載入、UI 動畫完成、頁面內容轉譯、對話方塊出現，或在快速連續的動作之間。有助於確保 UI 在下一次互動前已準備就緒。"
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
