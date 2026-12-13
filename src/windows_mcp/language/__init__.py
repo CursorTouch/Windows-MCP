@@ -47,7 +47,7 @@ def display_language() -> str:
         buffer = ctypes.create_unicode_buffer(_LOCALE_NAME_MAX_LENGTH)
         if kernel32.LCIDToLocaleName(lang_id, buffer, _LOCALE_NAME_MAX_LENGTH, 0):
             return buffer.value
-    except AttributeError, OSError:
+    except (AttributeError, OSError):
         logger.debug("Could not read the Windows display language", exc_info=True)
     return ENGLISH
 
