@@ -845,6 +845,14 @@ class Desktop:
         except Exception:
             return None
 
+    def _refuse_if_blocked(self, x: int, y: int) -> None:
+        popup = self._blocking_popup(x, y)
+        if popup:
+            raise RuntimeError(
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                "target the dialog instead."
+            )
+
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         owner = get_controller()
         owner.checkpoint_current()
@@ -921,12 +929,7 @@ class Desktop:
         x, y = loc
         self._validate_screen_point(x, y)
         # The modal's focused field would take the keys, so refuse before any input.
-        popup = self._blocking_popup(x, y)
-        if popup:
-            raise RuntimeError(
-                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
-                "target the dialog instead."
-            )
+        self._refuse_if_blocked(x, y)
         uia.Click(x, y)
         owner.record_step_current()
         if caret_position in ("start", "end"):
@@ -1427,6 +1430,7 @@ class Desktop:
             if not isinstance(text, str):
                 raise ValueError(f"Text for the field at ({x},{y}) must be a string, not {text!r}")
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y)
         notes = []
         for loc in locs:
             get_controller().checkpoint_current()
