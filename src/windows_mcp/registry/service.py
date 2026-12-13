@@ -46,8 +46,11 @@ def _registry_path(path: str) -> str | None:
     directories named HKCU\\Software under the working directory. Hive names
     without the colon, the long HKEY_* names and the hives that have no drive
     are rewritten to provider paths; anything else that is not a registry path
-    is refused.
+    is refused, and so is a path with a "." or ".." segment: PowerShell
+    resolves those ("HKCU:\\Software\\.." is HKCU:\\), and no key is named so.
     """
+    if _has_dot_segment(path):
+        return None
     p = path
     m = _HIVE_PREFIX.match(path)
     if m:
@@ -60,6 +63,10 @@ def _registry_path(path: str) -> str | None:
     if not p.lower().startswith(_REGISTRY_PREFIXES):
         return None
     return p
+
+
+def _has_dot_segment(path: str) -> bool:
+    return any(seg in (".", "..") for seg in re.split(r"[\\/]", path))
 
 
 def _is_hive_root(ps_path: str) -> bool:
@@ -75,6 +82,11 @@ def _is_hive_root(ps_path: str) -> bool:
 
 
 def _not_a_registry_path(path: str) -> str:
+    if _has_dot_segment(path):
+        return (
+            f'Error: {path!r} has a "." or ".." segment. '
+            "Name the key directly, without relative segments."
+        )
     return (
         f"Error: {path!r} is not a registry path. Start it with a hive, "
         'e.g. "HKCU:\\Software\\MyApp" or "HKLM:\\SOFTWARE\\Microsoft".'

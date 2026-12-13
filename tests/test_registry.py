@@ -465,6 +465,40 @@ class TestRegistryHivePaths:
         assert "deleted" in result
 
     @pytest.mark.parametrize(
+        "path",
+        [
+            "HKCU:\\.",
+            "HKCU:\\Software\\..",
+            "HKLM:\\SOFTWARE\\.\\..",
+            "Registry::HKEY_USERS\\.",
+            "HKCU\\Software\\..",
+            "HKCU:/Software/../Test",
+            "HKEY_CURRENT_USER\\Software\\.\\Test",
+        ],
+    )
+    @pytest.mark.parametrize("mode", ["get", "set", "delete_value", "delete_key", "list"])
+    def test_dot_segments_are_refused(self, path, mode):
+        # PowerShell resolves "." and ".." in registry paths ("HKCU:\\Software\\.."
+        # is HKCU:\\), which would get past the hive-root check on delete.
+        call = {
+            "get": lambda: registry.get_value(path=path, name="V"),
+            "set": lambda: registry.set_value(path=path, name="V", value="1"),
+            "delete_value": lambda: registry.delete_entry(path=path, name="V"),
+            "delete_key": lambda: registry.delete_entry(path=path),
+            "list": lambda: registry.list_key(path=path),
+        }[mode]
+        with patch(EXECUTE_COMMAND_PATH) as mock_exec:
+            result = call()
+        mock_exec.assert_not_called()
+        assert result.startswith("Error:") and '"." or ".." segment' in result
+
+    @pytest.mark.parametrize("path", ["HKU:\\.DEFAULT\\Control Panel", "HKCU:\\Software\\..x"])
+    def test_names_starting_with_a_dot_are_kept(self, path):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            registry.list_key(path=path)
+        mock_exec.assert_called_once()
+
+    @pytest.mark.parametrize(
         "path", ["Software\\MyApp", "C:\\Users\\me\\HKCU\\Software", "HKCUX\\Software", ""]
     )
     @pytest.mark.parametrize("mode", ["get", "set", "delete_key", "list"])
