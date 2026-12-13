@@ -82,36 +82,8 @@ _KEY_ALIASES = {
     "quote": "'",
 }
 
-# Characters with a meaning in SendKeys syntax; they must be braced to be literal.
-_SENDKEYS_SYNTAX_CHARS = set("{}()")
-
 # Scrape converts only these to Markdown; any other body is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
-
-
-def _shortcut_to_sendkeys(shortcut: str) -> str:
-    """Translate "ctrl+shift+comma" style input into a SendKeys string.
-
-    Natural names such as "comma" or "bracketleft" map to their character, and
-    SendKeys syntax characters are braced so "alt+(" is a key, not a group.
-    Raises ValueError for empty parts (e.g. "ctrl++"; use "plus") so nothing is
-    pressed. Unknown multi-character names are rejected by SendKeys itself before
-    any input is sent.
-    """
-    parts = [part.strip() for part in shortcut.split("+")]
-    if not shortcut.strip() or any(not part for part in parts):
-        raise ValueError(
-            f"Invalid shortcut {shortcut!r}: empty key name. "
-            'Use names such as "plus", "comma", "minus" for punctuation keys.'
-        )
-    sendkeys_str = ""
-    for key in parts:
-        name = _KEY_ALIASES.get(key.lower(), key)
-        if len(name) == 1:
-            sendkeys_str += "{" + name + "}" if name in _SENDKEYS_SYNTAX_CHARS else name
-        else:
-            sendkeys_str += "{" + name + "}"
-    return sendkeys_str
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -128,12 +100,10 @@ _MODIFIER_VKS = {
     "super": uia.Keys.VK_LWIN,
 }
 
-# Keys that carry the extended-key flag: the navigation block, the numeric
-# keypad's divider, break, print screen, apps, the Win keys and the right-hand
-# modifier pair. Sending them without the flag makes apps treat the event as
+# Keys that carry the extended-key flag: Cancel, the navigation block, Print
+# Screen/Insert/Delete, the Win keys, Apps, Numpad /, Num Lock, and right
+# Ctrl/right Alt. Sending them without the flag makes apps treat the event as
 # the numeric-keypad twin (e.g. Delete as decimal point).
-# Cancel, the navigation block, Print Screen/Insert/Delete, the Win keys,
-# Apps, Numpad /, Num Lock, and right Ctrl/right Alt.
 _EXTENDED_VKS = frozenset(
     (0x03,)
     + (0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28)
@@ -212,9 +182,17 @@ def _send_shortcut_vk(vk: int, down: bool) -> None:
 
     WebView2/Chromium pages accept synthetic SendInput events but ignore the
     legacy keybd_event stream, so hotkeys must not go through uia.SendKeys.
+    SendInput inserts nothing when UIPI blocks the event (a higher-integrity
+    window is in front, or the desktop is locked); raise instead of reporting a
+    shortcut that never reached the target.
     """
     scan = ctypes.windll.user32.MapVirtualKeyW(vk, 0) & 0xFF
-    uia.SendInput(uia.KeyboardInput(vk, scan, _shortcut_event_flags(vk, down)))
+    inserted = uia.SendInput(uia.KeyboardInput(vk, scan, _shortcut_event_flags(vk, down)))
+    if not inserted:
+        raise RuntimeError(
+            f"SendInput dropped the key event (vk=0x{vk:02X}, down={down}); "
+            "input was blocked, e.g. by a higher-integrity window or a locked desktop"
+        )
 
 
 def _snapshot_profile_enabled() -> bool:
