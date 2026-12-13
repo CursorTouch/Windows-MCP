@@ -123,3 +123,17 @@ def test_no_window_keeps_the_existing_message_and_skips_the_foreground_check(
         desktop.app("launch", name="notepad")
         == "Launching Notepad sent, but window not detected yet."
     )
+
+
+def test_a_window_that_vanished_has_no_owner_to_match(monkeypatch, desktop) -> None:
+    # The lookup raises once the window is gone; only the exact handle can then count, so a
+    # different foreground window is reported as in front instead of raising.
+    _windows(monkeypatch, by_pid=True)
+
+    def owner(handle):
+        raise service.win32gui.error(1400, "GetWindowThreadProcessId", "Invalid window handle.")
+
+    monkeypatch.setattr(service.win32process, "GetWindowThreadProcessId", owner)
+    _foreground(monkeypatch, OTHER_HANDLE)
+
+    assert "not in the foreground" in desktop.app("launch", name="notepad")

@@ -760,6 +760,15 @@ class Desktop:
 
         return response, status, pid
 
+    @staticmethod
+    def _window_pid(handle: int) -> int:
+        """Return the process id that owns *handle*, or 0 if the window is already gone."""
+        try:
+            return win32process.GetWindowThreadProcessId(handle)[1]
+        except win32gui.error:
+            # The window closed between the lookup and this call: it has no owner to match.
+            return 0
+
     def _wait_until_foreground(self, handle: int, timeout: float = 1.0) -> bool:
         """Return True once *handle*, or a window of its process, is the foreground window.
 
@@ -768,21 +777,14 @@ class Desktop:
         Another window of the same process counts, e.g. a splash screen or a dialog
         the app opened first.
         """
-        try:
-            _, target_pid = win32process.GetWindowThreadProcessId(handle)
-        except Exception:
-            target_pid = 0
+        target_pid = self._window_pid(handle)
         deadline = perf_counter() + timeout
         while True:
             foreground = win32gui.GetForegroundWindow()
             if foreground == handle:
                 return True
-            if foreground and target_pid:
-                try:
-                    if win32process.GetWindowThreadProcessId(foreground)[1] == target_pid:
-                        return True
-                except Exception:
-                    pass
+            if foreground and target_pid and self._window_pid(foreground) == target_pid:
+                return True
             if perf_counter() >= deadline:
                 return False
             sleep(0.05)
