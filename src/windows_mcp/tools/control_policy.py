@@ -27,6 +27,7 @@ MODES = {
         "switch": "direct",
     },
     "Process": {"list": "other", "kill": "possible"},
+    "Job": {"start": "possible", "status": "other", "kill": "possible"},
     "Clipboard": {"get": "other", "set": "possible"},
 }
 CLASSIFIED_TOOLS = DIRECT | POSSIBLE | OTHER | MODES.keys() | {"ControlStatus"}

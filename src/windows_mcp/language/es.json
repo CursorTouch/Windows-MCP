@@ -84,6 +84,15 @@
         },
         "WaitFor": {
           "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+        },
+        "Job": {
+          "description": "Ejecuta un comando en segundo plano y lo lee más tarde. Keywords: background, job, long running, poll, tail, async. mode=\"start\" lanza el comando y devuelve un id de job; mode=\"status\" informa el estado y la salida a partir de offset; mode=\"kill\" termina el job y sus procesos hijos. Si se omite job_id en status se listan todos los jobs.",
+          "params": {
+            "mode": "mode=\"start\" lanza command y devuelve un id de job; mode=\"status\" informa el estado y la salida a partir de offset; mode=\"kill\" termina el job y sus procesos hijos.",
+            "command": "El comando de PowerShell que se ejecuta con mode=\"start\".",
+            "job_id": "El id que devolvió start. Omítelo en status para listar todos los jobs en su lugar.",
+            "offset": "Desplazamiento en bytes ya leído. Pasa el siguiente offset que devolvió el status anterior para leer solo lo nuevo."
+          }
         }
       }
     }

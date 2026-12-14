@@ -164,6 +164,10 @@
       "description": "Manages system processes. Use mode=\"list\" to list running processes with filtering and sorting options. Use mode=\"kill\" to terminate processes by PID or name."
     },
     {
+      "name": "Job",
+      "description": "Runs a command in the background and reads it later. mode=\"start\" launches the command and returns a job id; mode=\"status\" reports the state and the output after a byte offset; mode=\"kill\" ends the job and its child processes. Use it for installs, builds and anything else that outlives a single tool call."
+    },
+    {
       "name": "Notification",
       "description": "Sends a Windows toast notification with a title and message."
     },
