@@ -148,6 +148,10 @@ def _matches_wait_condition(
     if condition == "active_window":
         expected = window_name or text
         active_window = getattr(desktop_state, "active_window", None)
+        if active_window is None and getattr(desktop_state, "active_window_is_host", False) is True:
+            return False, (
+                "active window was not listed: it belongs to the program that launched this server"
+            )
         active_name = active_window.name if active_window else ""
         if _text_matches(active_name, expected):
             return True, f"active window matched {active_name!r}"
