@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "Printer": {
+          "description": "프린터와 인쇄 대기열을 관리합니다. 키워드: 프린터, 인쇄, 스풀러, 드라이버, 포트, 인쇄 대기열, 인쇄 작업. mode=\"list\" 는 각 프린터를 드라이버, 포트, 상태와 함께 보여 주고, mode=\"info\" 는 한 프린터의 세부 정보를 보여 주며, mode=\"jobs\" 는 대기열을 나열하고 mode=\"job\" 은 job_id 로 작업을 취소, 일시 중지, 다시 시작, 재시작합니다. mode=\"drivers\" 와 mode=\"ports\" 는 mode=\"add\" 가 받는 값을 나열합니다. mode=\"add\" 에는 name, driver, port 가 필요하고, mode=\"modify\" 는 comment, location, port 를 변경하며, mode=\"delete\" 는 정확한 이름으로 프린터를 삭제하고, mode=\"default\" 는 기본 프린터를 표시하거나 설정합니다. 추가, 삭제, 수정에는 관리자 권한이 필요합니다. 드라이버 설치는 지원되지 않습니다."
         }
       }
     }

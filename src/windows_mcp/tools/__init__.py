@@ -9,6 +9,7 @@ from windows_mcp.tools import (
     input,
     multi,
     notification,
+    printer,
     process,
     registry,
     scrape,
@@ -29,6 +30,7 @@ _MODULES = [
     clipboard,
     process,
     notification,
+    printer,
     registry,
 ]
 

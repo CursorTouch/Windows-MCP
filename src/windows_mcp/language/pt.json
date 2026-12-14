@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "Aguarda até que uma condição da UI seja satisfeita, consultando periodicamente a árvore de acessibilidade do Windows dentro da ferramenta para evitar chamadas repetidas de Snapshot. Condições: text_exists, active_window, element_exists, element_enabled, focused_element. Forneça text e/ou window_name, conforme a condição. Defina use_dom=True para texto do DOM do navegador."
+        },
+        "Printer": {
+          "description": "Gere impressoras e as suas filas. Palavras-chave: impressora, impressão, spooler, controlador, porta, fila de impressão, trabalho de impressão. mode=\"list\" mostra cada impressora com controlador, porta e estado; mode=\"info\" detalha uma; mode=\"jobs\" lista a sua fila e mode=\"job\" cancela, pausa, retoma ou reinicia um trabalho por job_id; mode=\"drivers\" e mode=\"ports\" listam os valores que mode=\"add\" aceita. mode=\"add\" requer name, driver e port; mode=\"modify\" altera comment, location ou port; mode=\"delete\" remove uma impressora pelo nome exato; mode=\"default\" mostra ou define a impressora predefinida. Adicionar, eliminar e alterar exigem administrador; a instalação de controladores não é suportada."
         }
       }
     }
