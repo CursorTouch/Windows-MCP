@@ -182,16 +182,15 @@ def _send_shortcut_vk(vk: int, down: bool) -> None:
 
     WebView2/Chromium pages accept synthetic SendInput events but ignore the
     legacy keybd_event stream, so hotkeys must not go through uia.SendKeys.
-    SendInput inserts nothing when UIPI blocks the event (a higher-integrity
-    window is in front, or the desktop is locked); raise instead of reporting a
-    shortcut that never reached the target.
+    SendInput inserts nothing when another thread has blocked the input; raise
+    instead of reporting a shortcut that never reached the target.
     """
     scan = ctypes.windll.user32.MapVirtualKeyW(vk, 0) & 0xFF
     inserted = uia.SendInput(uia.KeyboardInput(vk, scan, _shortcut_event_flags(vk, down)))
     if not inserted:
         raise RuntimeError(
-            f"SendInput dropped the key event (vk=0x{vk:02X}, down={down}); "
-            "input was blocked, e.g. by a higher-integrity window or a locked desktop"
+            f"SendInput inserted no events for vk=0x{vk:02X} (down={down}); "
+            "another thread blocked the input"
         )
 
 
@@ -1445,6 +1444,7 @@ class Desktop:
         owner = get_controller()
         owner.checkpoint_current()
         held: list[int] = []
+        failure: Exception | None = None
         try:
             for vk in vks[:-1]:
                 _send_shortcut_vk(vk, True)
@@ -1454,12 +1454,21 @@ class Desktop:
             sleep(0.02)
             _send_shortcut_vk(vks[-1], False)
             sleep(0.02)
+        except Exception as error:
+            failure = error
         finally:
-            # Release whatever is still held even if delivery failed midway,
-            # so a modifier is never left latched down.
+            # Release whatever is still held even if delivery failed midway, so a
+            # modifier is never left latched down. Each release keeps its own try:
+            # one blocked injection must not skip the keys above it still coming
+            # up, and the first fault is the one worth reporting.
             for vk in reversed(held):
-                _send_shortcut_vk(vk, False)
-                sleep(0.02)
+                try:
+                    _send_shortcut_vk(vk, False)
+                    sleep(0.02)
+                except Exception as error:
+                    failure = failure or error
+        if failure is not None:
+            raise failure
         owner.record_step_current()
 
     def multi_select(self, press_ctrl: bool | str = False, locs: list[tuple[int, int]] = []):

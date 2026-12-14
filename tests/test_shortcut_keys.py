@@ -33,9 +33,14 @@ def test_shortcut_rejects_before_any_input(monkeypatch):
     [
         ("ctrl+c", [0x11, 0x43]),
         ("ctrl+comma", [0x11, 0xBC]),
+        ("ctrl+,", [0x11, 0xBC]),
         ("ctrl+shift+minus", [0x11, 0x10, 0xBD]),
         ("win+backspace", [0x5B, 0x08]),
         ("ctrl+plus", [0x11, 0xBB]),
+        ("ctrl+Bracketleft", [0x11, 0xDB]),
+        ("ctrl+backslash", [0x11, 0xDC]),
+        (" ctrl + period ", [0x11, 0xBE]),
+        ("ctrl+shift+)", [0x11, 0x10, 0x30]),
         # Shifted characters pull in the modifier the layout needs.
         ("alt+(", [0x12, 0x10, 0x39]),
     ],
@@ -78,6 +83,29 @@ def test_shortcut_releases_held_modifiers_when_sending_fails(monkeypatch):
     with pytest.raises(RuntimeError):
         desktop.shortcut("ctrl+c")
     assert events[-1] == (0x11, False)
+
+
+def test_shortcut_still_releases_every_modifier_when_releases_are_blocked(monkeypatch):
+    desktop, _ = _desktop(monkeypatch)
+    events = []
+
+    def send(vk, down):
+        events.append((vk, down))
+        # Ctrl and Shift go down; everything after, that key's press included,
+        # is blocked.
+        if len(events) > 2:
+            raise RuntimeError("input blocked")
+
+    monkeypatch.setattr(service, "_send_shortcut_vk", send)
+    monkeypatch.setattr(service, "sleep", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match="blocked"):
+        desktop.shortcut("ctrl+shift+c")
+
+    assert [(vk, down) for vk, down in events if not down] == [
+        (0x10, False),
+        (0x11, False),
+    ]
 
 
 @pytest.mark.parametrize(
