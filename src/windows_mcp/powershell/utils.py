@@ -14,6 +14,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 import psutil
 
+from windows_mcp.desktop.utils import repair_surrogates
+
 __all__ = [
     "run_with_graceful_timeout",
     "ps_quote",
@@ -53,9 +55,9 @@ _CLIXML_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
 
 
 def _clixml_unescape(text: str) -> str:
-    # PowerShell writes characters XML cannot hold (CR, LF, other controls) as
-    # _xHHHH_, and a literal "_x" as _x005F_x.
-    return _CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    # PowerShell escapes UTF-16 code units as _xHHHH_ and a literal "_x" as
+    # _x005F_x. Unescape once, then combine any surrogate pairs.
+    return repair_surrogates(_CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text))
 
 
 def decode_clixml(text: str) -> str:
