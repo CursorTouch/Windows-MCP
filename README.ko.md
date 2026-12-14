@@ -439,6 +439,27 @@ npm install -g @anthropic-ai/claude-code
   3. Claude Code를 다시 시작하고 `/mcp`로 확인합니다.
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+이 저장소는 에이전트에 종속되지 않는 skills 플러그인 `windows-mcp` 를 `plugins/windows-mcp` 에 포함하고, 일반 마켓플레이스 목록 `.agents/plugins/marketplace.json` 에서 제공합니다. Claude Code 와 Codex 는 예시이며, 같은 마켓플레이스 구성을 이해하는 에이전트라면 동일한 플러그인을 설치할 수 있습니다.
+
+### Claude Code
+
+Claude Code 안에서 이 저장소를 플러그인 마켓플레이스로 추가한 다음 `/plugin` 에서 `windows-mcp` 플러그인을 설치하세요.
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+이 저장소가 작업 디렉터리일 때 Codex 는 `.agents/plugins/marketplace.json` 도 자동으로 찾습니다.
+
 ---
 
 ## 🖥️ Windows-MCP 실행
