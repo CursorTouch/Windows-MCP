@@ -63,6 +63,23 @@ def test_decode_clixml_preserves_localized_error_text(message):
     assert decode_clixml(text) == message
 
 
+@pytest.mark.parametrize(
+    ("escaped", "expected"),
+    [
+        ("  before _xD83D__xDC37_ after_x000D__x000A_", "  before \U0001f437 after\r\n"),
+        ("_xD83D__xDC37__xD83D__xDE80_", "\U0001f437\U0001f680"),
+        ("_xD83D_", "\ufffd"),
+        ("_xDC37_", "\ufffd"),
+        ("_x005F_xD83D__x005F_xDC37_", "_xD83D__xDC37_"),
+    ],
+    ids=["pair", "adjacent-pairs", "lone-high", "lone-low", "literal-escapes"],
+)
+def test_decode_clixml_surrogate_escapes(escaped, expected):
+    output = decode_clixml(f'#< CLIXML\r\n<Objs><S S="Error">{escaped}</S></Objs>')
+    assert output == expected
+    output.encode("utf-8")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
 def test_failing_command_returns_text_with_error_id():
     output, status = PowerShellExecutor.execute_command(
@@ -73,3 +90,14 @@ def test_failing_command_returns_text_with_error_id():
     assert "<Objs" not in output
     assert "C:\\windows-mcp-no-such-item" in output
     assert "PathNotFound" in output
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
+def test_write_error_preserves_emoji():
+    output, status = PowerShellExecutor.execute_command(
+        "Write-Error ([char]::ConvertFromUtf32(0x1F437))", timeout=60, shell="powershell"
+    )
+    assert status != 0
+    assert "\U0001f437" in output
+    assert "CLIXML" not in output
+    output.encode("utf-8")
