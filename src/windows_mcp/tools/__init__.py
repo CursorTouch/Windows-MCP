@@ -11,6 +11,7 @@ from windows_mcp.tools import (
     notification,
     process,
     registry,
+    share,
     scrape,
     shell,
     snapshot,
@@ -30,6 +31,7 @@ _MODULES = [
     process,
     notification,
     registry,
+    share,
 ]
 
 

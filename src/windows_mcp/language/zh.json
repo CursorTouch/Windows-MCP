@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "Share": {
+          "description": "管理 SMB 共享和已装载的网络驱动器。关键词：共享、SMB、UNC、WebDAV、网络驱动器、装载、映射驱动器。mode=\"list\" 显示本地共享的路径、类型、备注和使用情况；mode=\"info\" 显示其中一个的详细信息；mode=\"add\"、mode=\"modify\" 和 mode=\"delete\" 更改本地共享，需要管理员端点；mode=\"mappings\" 列出已装载的驱动器；mode=\"mount\" 将 SMB UNC 路径或 WebDAV URL（http:// 或 https://）连接到驱动器号，mode=\"unmount\" 断开连接。连接属于登录会话，因此来自非管理员端点。WebDAV 需要 WebClient 服务。"
         }
       }
     },
@@ -173,6 +176,9 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "Share": {
+          "description": "管理 SMB 共用和已掛載的網路磁碟機。關鍵詞：共用、SMB、UNC、WebDAV、網路磁碟機、掛載、對應磁碟機。mode=\"list\" 顯示本機共用的路徑、類型、備註和使用情況；mode=\"info\" 顯示其中一個的詳細資料；mode=\"add\"、mode=\"modify\" 和 mode=\"delete\" 變更本機共用，需要系統管理員端點；mode=\"mappings\" 列出已掛載的磁碟機；mode=\"mount\" 將 SMB UNC 路徑或 WebDAV URL（http:// 或 https://）連接到磁碟機代號，mode=\"unmount\" 中斷連接。連線屬於登入工作階段，因此來自非管理員端點。WebDAV 需要 WebClient 服務。"
         }
       }
     }

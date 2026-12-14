@@ -56,6 +56,7 @@ EXPECTED_TOOLS = {
     "Notification",
     "PowerShell",
     "Process",
+    "Share",
     "Registry",
     "Scrape",
     "Screenshot",
