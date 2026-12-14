@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from typing import Annotated, Any, Literal
 
 from mcp.types import ToolAnnotations
+from thefuzz import fuzz
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
     remove_private_use_chars,
@@ -91,6 +92,32 @@ def _text_matches(value: object | None, expected: str | None) -> bool:
 
 def _metadata_text_matches(metadata: dict[str, object], expected: str | None) -> bool:
     return any(_text_matches(value, expected) for value in metadata.values())
+
+
+def _resolve_window_handle(desktop: Any, window_name: str) -> int | None:
+    """Find the handle of the window a WaitFor condition is scoped to.
+
+    Returns None when nothing matches well enough, which leaves the wait on the default
+    walk so a window that has not appeared yet can still be polled for.
+    """
+    get_windows = getattr(desktop, "get_windows", None)
+    if get_windows is None:
+        return None
+    try:
+        windows, _ = get_windows()
+    except Exception:
+        return None
+
+    needle = window_name.lower()
+    best_score = 0
+    best_handle: int | None = None
+    for window in windows or []:
+        name = getattr(window, "name", "") or ""
+        score = fuzz.partial_ratio(needle, name.lower())
+        if score > best_score:
+            best_score = score
+            best_handle = getattr(window, "handle", None)
+    return best_handle if best_score >= 60 else None
 
 
 def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
@@ -493,11 +520,19 @@ def register(
 
         while True:
             attempts += 1
+            target_handle = None
+            if window_name and normalized in {
+                "element_exists",
+                "element_enabled",
+                "focused_element",
+            }:
+                target_handle = _resolve_window_handle(desktop, window_name)
             desktop_state = desktop.get_state(
                 use_vision=False,
                 use_dom=use_dom_bool,
                 use_ui_tree=True,
                 use_annotation=False,
+                tree_window_handle=target_handle,
             )
             matched, last_detail = _matches_wait_condition(
                 desktop_state=desktop_state,
