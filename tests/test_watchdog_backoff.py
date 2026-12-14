@@ -10,6 +10,7 @@ in the report. Backoff now only resets after a run that actually lasted.
 
 import time
 import types
+from threading import Event
 
 import pytest
 
@@ -40,11 +41,69 @@ def run_capturing_waits(watchdog, monkeypatch, event_loop):
     waits = []
     monkeypatch.setattr(watchdog, "_event_loop", event_loop)
     monkeypatch.setattr(
-        watchdog.is_running, "wait", lambda timeout: waits.append(timeout) or False
+        watchdog._stop_event, "wait", lambda timeout: waits.append(timeout) or False
     )
     watchdog.is_running.set()
     watchdog._run()
     return waits
+
+
+class TestRealBackoff:
+    @pytest.fixture
+    def cycle_times(self, watchdog, monkeypatch):
+        """Request one rebuild, then exit on the next cycle."""
+        times = []
+
+        def event_loop():
+            times.append(time.monotonic())
+            if len(times) == 1:
+                watchdog.request_rebuild()
+            else:
+                watchdog.is_running.clear()
+
+        monkeypatch.setattr(watchdog, "_event_loop", event_loop)
+        return times
+
+    def test_degraded_rebuild_actually_waits(self, watchdog, cycle_times):
+        watchdog.is_running.set()
+        watchdog._run()
+
+        first, second = cycle_times
+        elapsed = second - first
+        assert elapsed >= 0.8
+
+    def test_stop_interrupts_backoff(self, watchdog, cycle_times, monkeypatch):
+        torn_down = Event()
+        monkeypatch.setattr(watchdog_service.comtypes, "CoUninitialize", torn_down.set)
+
+        watchdog.start()
+        try:
+            assert torn_down.wait(timeout=2.0)
+            watchdog.thread.join(timeout=0.05)
+            assert watchdog.thread.is_alive()
+            assert len(cycle_times) == 1
+        finally:
+            started = time.monotonic()
+            watchdog.stop()
+
+        assert time.monotonic() - started < 0.5
+        assert not watchdog.thread.is_alive()
+
+    def test_restart_still_waits(self, watchdog, cycle_times):
+        watchdog.start()
+        watchdog.stop()
+        cycle_times.clear()
+
+        watchdog.start()
+        try:
+            assert not watchdog._stop_event.is_set()
+            watchdog.thread.join(timeout=3.0)
+            assert not watchdog.thread.is_alive()
+        finally:
+            watchdog.stop()
+
+        first, second = cycle_times
+        assert second - first >= 0.8
 
 
 class TestDegradedRebuildBacksOff:
