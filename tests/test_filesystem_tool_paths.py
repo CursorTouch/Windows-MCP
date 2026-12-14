@@ -91,3 +91,18 @@ def test_relative_paths_still_resolve_from_the_desktop(file_system, desktop, hom
     file_system(mode="write", path="notes.txt", content="on the desktop")
 
     assert (desktop / "notes.txt").read_text(encoding="utf-8") == "on the desktop"
+
+
+def test_recycle_does_not_resolve_drive_relative_paths_as_desktop(file_system, desktop, monkeypatch):
+    from windows_mcp.filesystem import recycle
+
+    move = MagicMock(return_value=None)
+    monkeypatch.setattr(recycle, "_capacity", lambda root: 100)
+    monkeypatch.setattr(recycle, "_recycle_item", move)
+    target = desktop / "okay.txt"
+    target.touch()
+
+    result = file_system(mode="recycle", path=["C:", "C:unsafe.txt", "okay.txt"], recursive=True)
+
+    assert "Moved 1 item" in result and "Failed: 2." in result
+    assert [call.args[0] for call in move.call_args_list] == [target]

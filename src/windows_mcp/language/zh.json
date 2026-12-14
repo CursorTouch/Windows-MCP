@@ -34,7 +34,7 @@
           "description": "读取活动显示器的布局和 DPI 元数据。报告显示器索引、设备名称、显示器/工作区边界、分辨率、方向、主显示器标记、有效 DPI 和缩放比例。"
         },
         "FileSystem": {
-          "description": "管理文件系统操作，共八种模式：'read'（读取文本文件内容，可选从以 1 起算的行偏移开始，最多读取 limit 行）、'write'（创建或覆盖文件，设置 append=True 可追加）、'copy'（将文件或目录复制到目标位置）、'move'（移动或重命名文件/目录）、'delete'（删除文件或目录，非空目录需设置 recursive=True）、'list'（列出目录内容，可选按 pattern 筛选，设置 show_hidden=True 可包含隐藏项）、'search'（查找与 glob 模式匹配的文件）、'info'（获取文件/目录元数据，如大小、日期、类型）。相对路径从用户的“桌面”文件夹解析。请使用绝对路径访问其他位置。"
+          "description": "管理文件系统操作，共九种模式：'read'（读取文本文件内容，可选从以 1 起算的行偏移开始，最多读取 limit 行）、'write'（创建或覆盖文件，设置 append=True 可追加）、'copy'（将文件或目录复制到目标位置）、'move'（移动或重命名文件/目录）、'delete'（删除文件或目录，非空目录需设置 recursive=True）、'list'（列出目录内容，可选按 pattern 筛选，设置 show_hidden=True 可包含隐藏项）、'search'（查找与 glob 模式匹配的文件）、'info'（获取文件/目录元数据，如大小、日期、类型）。相对路径从用户的“桌面”文件夹解析。请使用绝对路径访问其他位置。 'recycle' 模式将一个路径或一组路径移入 Windows 回收站。对于非空文件夹，请设置 recursive=True。"
         },
         "Move": {
           "description": "将鼠标指针移动到坐标 [x, y] 处或传入的 UI 元素 label/id 处。设置 drag=True 可从当前鼠标位置拖放到目标坐标；或提供 from_loc=[x, y]，使拖动具有明确的起点，并在一次工具调用中以原子方式完成。可选的 duration 控制有限度的中间移动过程。默认（drag=False）为简单的指针移动（悬停）。拖动使用合成的鼠标输入，而 XAML shell 的界面元素（例如开始菜单中的磁贴和任务栏上的固定按钮）会忽略这类输入：此时即使调用成功，拖动也不会产生任何效果，因此请改用它们的上下文菜单命令（例如“移到最前”/Move to front），并用 Screenshot 检查结果。请提供 loc 或 label 之一。"
@@ -122,7 +122,7 @@
           "description": "讀取使用中顯示器的版面配置和 DPI 中繼資料。回報顯示器索引、裝置名稱、監視器/工作區域邊界、解析度、方向、主要顯示器旗標、有效 DPI 和縮放比例。"
         },
         "FileSystem": {
-          "description": "管理檔案系統作業，共有八種模式：'read'（讀取文字檔內容，可選擇從以 1 起算的行位移開始，最多讀取 limit 行）、'write'（建立或覆寫檔案，設定 append=True 可附加）、'copy'（將檔案或目錄複製到目的地）、'move'（移動或重新命名檔案/目錄）、'delete'（刪除檔案或目錄，非空目錄需設定 recursive=True）、'list'（列出目錄內容，可選擇以 pattern 篩選，設定 show_hidden=True 可包含隱藏項目）、'search'（尋找符合 glob 模式的檔案）、'info'（取得檔案/目錄的中繼資料，例如大小、日期、類型）。相對路徑會從使用者的「桌面」資料夾解析。請使用絕對路徑存取其他位置。"
+          "description": "管理檔案系統作業，共有九種模式：'read'（讀取文字檔內容，可選擇從以 1 起算的行位移開始，最多讀取 limit 行）、'write'（建立或覆寫檔案，設定 append=True 可附加）、'copy'（將檔案或目錄複製到目的地）、'move'（移動或重新命名檔案/目錄）、'delete'（刪除檔案或目錄，非空目錄需設定 recursive=True）、'list'（列出目錄內容，可選擇以 pattern 篩選，設定 show_hidden=True 可包含隱藏項目）、'search'（尋找符合 glob 模式的檔案）、'info'（取得檔案/目錄的中繼資料，例如大小、日期、類型）。相對路徑會從使用者的「桌面」資料夾解析。請使用絕對路徑存取其他位置。 'recycle' 模式會將一個路徑或一組路徑移至 Windows 資源回收筒。若資料夾非空，請設定 recursive=True。"
         },
         "Move": {
           "description": "將滑鼠游標移到座標 [x, y] 或傳入的 UI 元素 label/id 處。設定 drag=True 可從目前的滑鼠位置拖放到目標座標；或提供 from_loc=[x, y]，讓拖曳有明確的起點，並在單一工具呼叫中以不可分割的方式完成。選用的 duration 控制有限度的中間移動過程。預設（drag=False）為單純的游標移動（暫留）。拖曳使用合成的滑鼠輸入，而 XAML shell 介面（例如開始功能表中的磚和工作列上的釘選按鈕）會忽略這類輸入：此時即使呼叫成功，拖曳也不會有任何作用，因此請改用它們的操作功能表命令（例如「移至最上層」/Move to front），並以 Screenshot 檢查結果。請提供 loc 或 label 其中之一。"
