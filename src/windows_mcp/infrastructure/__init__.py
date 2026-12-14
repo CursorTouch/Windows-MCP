@@ -26,7 +26,16 @@ from windows_mcp.infrastructure.config import (
     load_config,
     write_config,
 )
-from windows_mcp.infrastructure.oauth import OAuthStore, build_oauth_routes, validate_oauth_token
+from windows_mcp.infrastructure.oauth import (
+    OAuthStore,
+    build_oauth_routes,
+    build_protected_resource_metadata_url,
+    oauth_public_url_host,
+    parse_oauth_redirect_uris,
+    validate_oauth_public_url,
+    validate_oauth_redirect_uri,
+    validate_oauth_token,
+)
 from windows_mcp.infrastructure.eventloop import install_selfpipe_guard
 
 __all__ = [
@@ -56,6 +65,11 @@ __all__ = [
     "write_config",
     "OAuthStore",
     "build_oauth_routes",
+    "build_protected_resource_metadata_url",
+    "oauth_public_url_host",
+    "parse_oauth_redirect_uris",
+    "validate_oauth_public_url",
+    "validate_oauth_redirect_uri",
     "validate_oauth_token",
     "install_selfpipe_guard",
 ]

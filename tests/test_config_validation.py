@@ -61,6 +61,30 @@ from windows_mcp.infrastructure.config import (
             "[security]\noauth_client_secret = 7\n",
             "security.oauth_client_secret must be a TOML string, not int",
         ),
+        (
+            "[security]\noauth_public_url = 7\n",
+            "security.oauth_public_url must be a TOML string, not int",
+        ),
+        (
+            '[security]\noauth_public_url = "ftp://mcp.example.com"\n',
+            "security.oauth_public_url:",
+        ),
+        (
+            '[security]\noauth_public_url = "https://mcp.example.com?a=1"\n',
+            "security.oauth_public_url:",
+        ),
+        (
+            '[security]\noauth_allowed_redirect_uris = "https://chatgpt.com/cb"\n',
+            "security.oauth_allowed_redirect_uris must be an array of strings",
+        ),
+        (
+            '[security]\noauth_allowed_redirect_uris = ["http://chatgpt.com/cb"]\n',
+            "security.oauth_allowed_redirect_uris:",
+        ),
+        (
+            '[security]\noauth_allowed_redirect_uris = ["https://*.chatgpt.com/cb"]\n',
+            "security.oauth_allowed_redirect_uris:",
+        ),
     ],
 )
 def test_load_config_rejects_wrong_typed_fields(
@@ -96,6 +120,11 @@ def test_write_config_round_trips_strings_that_need_escaping(tmp_path: Path) -> 
     cfg.server.ssl_keyfile = str(tmp_path / "key.pem")
     cfg.security.oauth_client_id = "tab\t newline\n delete\x7f"
     cfg.security.oauth_client_secret = 'quote " backslash \\'
+    cfg.security.oauth_public_url = "https://mcp.example.com"
+    cfg.security.oauth_allowed_redirect_uris = [
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://claude.ai/api/mcp/auth_callback",
+    ]
     path = tmp_path / "config.toml"
 
     write_config(cfg, path)
@@ -103,6 +132,18 @@ def test_write_config_round_trips_strings_that_need_escaping(tmp_path: Path) -> 
 
     assert loaded.server == cfg.server
     assert loaded.security == cfg.security
+
+
+def test_oauth_public_url_normalizes_trailing_slash_on_load(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[security]\noauth_public_url = "https://mcp.example.com/"\n',
+        encoding="utf-8",
+    )
+
+    cfg = load_config(path)
+
+    assert cfg.security.oauth_public_url == "https://mcp.example.com"
 
 
 def test_empty_server_section_loads_defaults(tmp_path: Path) -> None:

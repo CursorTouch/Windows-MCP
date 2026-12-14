@@ -20,6 +20,10 @@ from windows_mcp.infrastructure import (
     write_config,
     OAuthStore,
     build_oauth_routes,
+    build_protected_resource_metadata_url,
+    oauth_public_url_host,
+    parse_oauth_redirect_uris,
+    validate_oauth_public_url,
     validate_oauth_token,
     install_selfpipe_guard,
 )
@@ -116,6 +120,8 @@ def _http_middleware(
     oauth_validator=None,
     cors_origins: list[str] | None = None,
     allowed_hosts: list[str] | None = None,
+    oauth_resource_metadata_url: str | None = None,
+    oauth_public_paths: tuple[str, ...] | None = None,
 ) -> list:
     """Return ASGI middleware for HTTP transports."""
     middleware: list = [
@@ -139,10 +145,23 @@ def _http_middleware(
         middleware.append(Middleware(IPAllowlistMiddleware, allowlist=ip_allowlist))
     if auth_key:
         middleware.append(
-            Middleware(AuthKeyMiddleware, auth_key=auth_key, oauth_validator=oauth_validator)
+            Middleware(
+                AuthKeyMiddleware,
+                auth_key=auth_key,
+                oauth_validator=oauth_validator,
+                resource_metadata_url=oauth_resource_metadata_url,
+                public_paths=oauth_public_paths,
+            )
         )
     elif oauth_validator:
-        middleware.append(Middleware(OAuthOnlyMiddleware, oauth_validator=oauth_validator))
+        middleware.append(
+            Middleware(
+                OAuthOnlyMiddleware,
+                oauth_validator=oauth_validator,
+                resource_metadata_url=oauth_resource_metadata_url,
+                public_paths=oauth_public_paths,
+            )
+        )
     return middleware
 
 
@@ -458,6 +477,8 @@ _LEGACY_SERVE_FLAGS = {
     "--ssl-keyfile",
     "--oauth-client-id",
     "--oauth-client-secret",
+    "--oauth-public-url",
+    "--oauth-allowed-redirect-uris",
     "--tools",
     "--exclude-tools",
     "--allow-insecure-remote",
@@ -572,6 +593,8 @@ def _run_server(
     allowed_hosts: list[str] | None = None,
     stateless_http: bool = False,
     language: str = text_language.ENGLISH,
+    oauth_resource_metadata_url: str | None = None,
+    oauth_public_paths: tuple[str, ...] | None = None,
 ) -> None:
     mcp = _build_mcp()
     if _control_notifier is not None:
@@ -607,6 +630,8 @@ def _run_server(
                     oauth_validator=oauth_validator,
                     cors_origins=cors_origins,
                     allowed_hosts=allowed_hosts,
+                    oauth_resource_metadata_url=oauth_resource_metadata_url,
+                    oauth_public_paths=oauth_public_paths,
                 ),
                 uvicorn_config=uvicorn_config or None,
                 stateless_http=stateless_http,
@@ -738,6 +763,22 @@ def main():
     show_default=False,
 )
 @click.option(
+    "--oauth-public-url",
+    help="Public base URL for OAuth metadata endpoints (e.g. 'https://mcp.example.com'). Useful behind a reverse proxy.",
+    default=None,
+    envvar="WINDOWS_MCP_OAUTH_PUBLIC_URL",
+    type=str,
+    show_default=False,
+)
+@click.option(
+    "--oauth-allowed-redirect-uris",
+    help="Comma-separated list of additional HTTPS redirect URIs allowed for OAuth (exact match; loopback http(s) URIs remain allowed).",
+    default=None,
+    envvar="WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+    type=str,
+    show_default=False,
+)
+@click.option(
     "--stateless-http",
     help="Run the streamable-http transport in stateless mode (no Mcp-Session-Id header). Lets reconnecting clients survive a server restart without re-handshaking, and removes the per-connection state that prevents horizontal scaling. Has no effect on stdio/sse transports.",
     is_flag=True,
@@ -794,6 +835,8 @@ def serve(
     ssl_keyfile,
     oauth_client_id,
     oauth_client_secret,
+    oauth_public_url,
+    oauth_allowed_redirect_uris,
     stateless_http,
     control,
     control_idle_timeout,
@@ -858,6 +901,16 @@ def serve(
     oauth_client_secret = _choose_value(
         ctx, "oauth_client_secret", oauth_client_secret, cfg.security.oauth_client_secret, None
     )
+    raw_oauth_public_url = (
+        oauth_public_url
+        if oauth_public_url and _param_explicit(ctx, "oauth_public_url")
+        else cfg.security.oauth_public_url
+    )
+    cli_oauth_redirect_uris = (
+        [u.strip() for u in oauth_allowed_redirect_uris.split(",") if u.strip()]
+        if oauth_allowed_redirect_uris and _param_explicit(ctx, "oauth_allowed_redirect_uris")
+        else list(cfg.security.oauth_allowed_redirect_uris)
+    )
 
     cli_tools = [t.strip() for t in tools.split(",") if t.strip()] if tools else []
     cli_exclude = (
@@ -891,6 +944,20 @@ def serve(
         except ValueError as exc:
             raise click.ClickException(f"Invalid ip_allowlist: {exc}")
 
+    parsed_oauth_public_url = None
+    if raw_oauth_public_url is not None:
+        try:
+            parsed_oauth_public_url = validate_oauth_public_url(raw_oauth_public_url)
+        except ValueError as exc:
+            raise click.ClickException(f"Invalid --oauth-public-url: {exc}")
+
+    parsed_oauth_redirect_uris: list[str] = []
+    if cli_oauth_redirect_uris:
+        try:
+            parsed_oauth_redirect_uris = parse_oauth_redirect_uris(cli_oauth_redirect_uris)
+        except ValueError as exc:
+            raise click.ClickException(f"Invalid --oauth-allowed-redirect-uris: {exc}")
+
     configured_oauth = bool(oauth_client_id and oauth_client_secret)
 
     if (
@@ -922,21 +989,33 @@ def serve(
     else:
         computed_allowed_hosts = None
 
+    if configured_oauth and parsed_oauth_public_url and computed_allowed_hosts is not None:
+        public_host = oauth_public_url_host(parsed_oauth_public_url)
+        if public_host and public_host not in computed_allowed_hosts:
+            computed_allowed_hosts.append(public_host)
+
     # Set up OAuth routes if configured (HTTP transports only)
     oauth_validator = None
+    oauth_resource_metadata_url = None
+    oauth_public_paths = None
     if configured_oauth and transport != Transport.STDIO.value:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
         scheme = "https" if (ssl_certfile and ssl_keyfile) else "http"
-        issuer = f"{scheme}://{host}:{port}"
+        issuer = parsed_oauth_public_url or f"{scheme}://{_client_host(host)}:{port}"
+        resource_path = "/mcp" if transport == Transport.STREAMABLE_HTTP.value else "/sse"
+        oauth_resource_metadata_url = build_protected_resource_metadata_url(issuer, resource_path)
         routes = build_oauth_routes(
             store=oauth_store,
             issuer=issuer,
             configured_client_id=oauth_client_id,
             configured_client_secret=oauth_client_secret,
+            allowed_redirect_uris=parsed_oauth_redirect_uris,
+            resource_path=resource_path,
         )
         for path, (handler, methods) in routes.items():
             mcp.custom_route(path, methods=methods)(handler)
+        oauth_public_paths = tuple(routes.keys())
         oauth_validator = lambda tok: validate_oauth_token(oauth_store, tok)  # noqa: E731
 
     scheme = "https" if ssl_certfile else "http"
@@ -968,6 +1047,8 @@ def serve(
             allowed_hosts=computed_allowed_hosts,
             stateless_http=stateless_http,
             language=language_tag,
+            oauth_resource_metadata_url=oauth_resource_metadata_url,
+            oauth_public_paths=oauth_public_paths,
         )
         logger.debug("Server shut down normally")
     except click.ClickException:
