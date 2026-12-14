@@ -742,7 +742,7 @@ windows-mcp auth --transport streamable-http --host 0.0.0.0 --port 8000 --with-t
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | 在某個顯示器上最近一次擷取後，`dxcam` 後端保留該顯示器的擷取相機及其最後一個畫面（每個顯示器 6–25 MB）的秒數。在此期間內連續擷取會重複使用相機；超過後兩者都會被釋放，下一次擷取需要一次性約 0.1 秒的設定時間。未設定或空白時會直接使用預設值。非數字、`nan`/`inf` 或 `<= 0` 的值會記錄警告並使用預設值。超過平台計時器上限（約 49.7 天）的值會被限制為該上限，並記錄警告。僅在啟動時讀取一次。 |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | 設為 `1`、`true`、`yes` 或 `on`，可為 Screenshot/Snapshot 呼叫輸出各階段的計時記錄。有助於診斷緩慢的擷取。 |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | 設為 `1`、`true`、`yes` 或 `on`，可隱藏每次擷取後短暫標示擷取區域的橘紅色發光邊框。此閃爍效果會在擷取*之後*繪製在透明且永遠在最上層的視窗上，因此絕不會出現在擷取的影像中。 |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | 設為 `1`、`true`、`yes` 或 `on`，可將同一文字行上相鄰的 `Word` 葉節點合併為一個節點。Electron/Chromium 應用程式可能會為每個字形回報一個字詞（每個 CJK 字元都會成為獨立的節點），使其在 `Snapshot` 輸出中佔大部分；合併後每段連續文字只保留一個可點按的節點。需要點按個別字詞時，請保持關閉。 |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | Chromium/Electron 預設開啟 | 將同一文字行上相鄰的 `Word` 葉節點合併為一個節點。Chromium 與 Electron 視窗預設開啟，判斷依據是最上層視窗類別名稱以 `Chrome_WidgetWin` 開頭，或等於 `Chrome_RenderWidgetHostHWND`（包括 Chrome、Edge、VS Code、Cursor、Slack、Discord 等）。這些應用程式可能會為每個字形回報一個字詞（每個 CJK 字元都會成為獨立的節點），使其在 `Snapshot` 輸出中佔大部分；合併後每段連續文字只保留一個可點按的節點。其他應用程式（包括 Firefox 與記事本）預設關閉，以便仍能點按個別字詞。設為 `1`、`true`、`yes` 或 `on` 時對所有視窗合併；設為 `0`、`false`、`no` 或 `off` 時一律不合併。未設定、空字串或無法辨識的值會沿用上述預設行為。 |
 
 ### 從 UI Automation 走訪中排除處理程序
 
