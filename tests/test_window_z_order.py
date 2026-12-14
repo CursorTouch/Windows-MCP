@@ -128,4 +128,6 @@ def test_snapshot_lists_the_windows_behind_the_focused_one_in_z_order(desktop):
         ("service.py - Visual Studio Code", 3),
         ("Settings", 4),
     ]
-    desktop.tree.get_state.assert_called_once_with(Z_ORDER[0][0], [], use_dom=False)
+    desktop.tree.get_state.assert_called_once_with(
+        Z_ORDER[0][0], [], use_dom=False, max_tree_elements=None
+    )

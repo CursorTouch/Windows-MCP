@@ -2,6 +2,7 @@
 
 import logging
 
+from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import as_bool as _as_bool
 from windows_mcp.desktop.utils import as_int_list as _as_int_list
@@ -20,6 +21,23 @@ logger = logging.getLogger(__name__)
 # Populated by register(); exposed for backward-compatible test imports.
 state_tool = None
 screenshot_tool = None
+
+
+def _as_tree_budget(value: int | str | None) -> int | None:
+    """Coerce Snapshot's max_tree_elements; None keeps the configured limit."""
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    if isinstance(value, (bool, float)):
+        raise ToolError("max_tree_elements must be a positive integer")
+    try:
+        budget = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ToolError("max_tree_elements must be a positive integer") from exc
+    if budget < 1:
+        raise ToolError("max_tree_elements must be at least 1")
+    return budget
 
 
 def register(mcp, *, get_desktop, get_analytics):
@@ -50,8 +68,10 @@ def register(mcp, *, get_desktop, get_analytics):
         display: list[int] | str | None = None,
         region: list[int] | str | None = None,
         save_path: str | None = None,
+        max_tree_elements: int | str | None = None,
         ctx: Context = None,
     ):
+        tree_budget = _as_tree_budget(max_tree_elements)
         try:
             capture_result = capture_desktop_state(
                 get_desktop(),
@@ -64,6 +84,7 @@ def register(mcp, *, get_desktop, get_analytics):
                 display=_as_int_list(display, "display"),
                 region=_as_region(region),
                 tool_name="Snapshot tool",
+                max_tree_elements=tree_budget,
             )
         except Exception as e:
             logger.warning(

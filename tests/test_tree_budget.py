@@ -1,3 +1,5 @@
+import pytest
+
 from windows_mcp.tree.budget import (
     DEFAULT_MAX_TREE_ELEMENTS,
     TreeElementBudget,
@@ -79,3 +81,24 @@ class TestResolveMaxTreeElements:
 
     def test_negative_falls_back_to_default(self):
         assert resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "-5"}) == DEFAULT_MAX_TREE_ELEMENTS
+
+
+class TestPerCallOverride:
+    """Snapshot's max_tree_elements wins for one capture; the environment is the fallback."""
+
+    def test_requested_limit_wins_over_the_environment(self):
+        assert (
+            resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "150"}, requested=42) == 42
+        )
+
+    def test_requested_limit_wins_over_the_default(self):
+        assert resolve_max_tree_elements({}, requested=7) == 7
+
+    def test_none_keeps_the_environment(self, monkeypatch):
+        monkeypatch.setenv("WINDOWS_MCP_MAX_TREE_ELEMENTS", "12")
+        assert resolve_max_tree_elements(requested=None) == 12
+
+    @pytest.mark.parametrize("requested", [0, -1, True, "50", 2.5])
+    def test_a_bad_requested_limit_is_rejected(self, requested):
+        with pytest.raises(ValueError):
+            resolve_max_tree_elements({}, requested=requested)
