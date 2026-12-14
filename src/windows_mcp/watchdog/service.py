@@ -54,6 +54,7 @@ class WatchDog:
         self.uia_client = _AutomationClient.instance()
         self.uia = None
         self.is_running = Event()
+        self._stop_event = Event()
         self.thread = None
         self._needs_rebuild = Event()
 
@@ -91,6 +92,7 @@ class WatchDog:
         """Start the watchdog service thread."""
         if self.is_running.is_set():
             return
+        self._stop_event.clear()
         self.is_running.set()
         self.thread = Thread(target=self._run, name="WatchDogThread")
         self.thread.daemon = True
@@ -101,6 +103,7 @@ class WatchDog:
         if not self.is_running.is_set():
             return
         self.is_running.clear()
+        self._stop_event.set()
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=2.0)
 
@@ -171,7 +174,7 @@ class WatchDog:
                 backoff = 1.0
 
             if self.is_running.is_set():
-                self.is_running.wait(backoff)
+                self._stop_event.wait(backoff)
                 backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
 
     def _poll_focus(self):
