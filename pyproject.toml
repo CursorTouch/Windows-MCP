@@ -44,6 +44,14 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
 ]
+# ReadText only. Local Windows OCR; the bindings are the WinRT projection.
+ocr = [
+    "winrt-runtime>=4.0",
+    "winrt-Windows.Globalization",
+    "winrt-Windows.Graphics.Imaging",
+    "winrt-Windows.Media.Ocr",
+    "winrt-Windows.Storage.Streams",
+]
 
 [project.urls]
 Homepage = "https://github.com/CursorTouch"

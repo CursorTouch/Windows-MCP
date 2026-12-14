@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+        },
+        "ReadText": {
+          "description": "Read on-screen text with the Windows OCR engine: canvas, terminal, video and image content that accessibility trees cannot see. Reads the whole screen unless a window or pixel region is given. Returns text, optionally with per-line and per-word screen coordinates for clicking. Needs the ocr extra and an OCR language pack."
         }
       }
     }

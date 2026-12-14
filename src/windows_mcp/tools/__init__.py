@@ -10,6 +10,7 @@ from windows_mcp.tools import (
     multi,
     notification,
     process,
+    read_text,
     registry,
     scrape,
     shell,
@@ -29,6 +30,7 @@ _MODULES = [
     clipboard,
     process,
     notification,
+    read_text,
     registry,
 ]
 
