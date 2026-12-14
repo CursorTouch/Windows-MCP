@@ -1,7 +1,7 @@
 """Shortcut key names and MultiSelect input validation (#483).
 
-Natural names like "comma" must work, SendKeys syntax characters must be escaped,
-and bad input must fail before any key is pressed.
+Natural names like "comma" must work, and bad input must fail before any key is
+pressed.
 """
 
 from unittest.mock import MagicMock
@@ -9,33 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import windows_mcp.desktop.service as service
-from windows_mcp.desktop.service import Desktop, _shortcut_to_sendkeys
-
-
-@pytest.mark.parametrize(
-    ("shortcut", "expected"),
-    [
-        ("ctrl+c", "{ctrl}c"),
-        ("ctrl+comma", "{ctrl},"),
-        ("ctrl+,", "{ctrl},"),
-        ("ctrl+shift+minus", "{ctrl}{shift}-"),
-        ("ctrl+plus", "{ctrl}="),
-        ("ctrl+backslash", "{ctrl}\\"),
-        ("ctrl+Bracketleft", "{ctrl}["),
-        ("alt+(", "{alt}{(}"),
-        ("ctrl+shift+)", "{ctrl}{shift}{)}"),
-        ("win+backspace", "{win}{Back}"),
-        (" ctrl + period ", "{ctrl}."),
-    ],
-)
-def test_shortcut_to_sendkeys(shortcut, expected):
-    assert _shortcut_to_sendkeys(shortcut) == expected
-
-
-@pytest.mark.parametrize("bad", ["", "ctrl++", "+a", "ctrl+ +s"])
-def test_empty_key_part_is_rejected(bad):
-    with pytest.raises(ValueError):
-        _shortcut_to_sendkeys(bad)
+from windows_mcp.desktop.service import Desktop
 
 
 def _desktop(monkeypatch):
@@ -59,9 +33,14 @@ def test_shortcut_rejects_before_any_input(monkeypatch):
     [
         ("ctrl+c", [0x11, 0x43]),
         ("ctrl+comma", [0x11, 0xBC]),
+        ("ctrl+,", [0x11, 0xBC]),
         ("ctrl+shift+minus", [0x11, 0x10, 0xBD]),
         ("win+backspace", [0x5B, 0x08]),
         ("ctrl+plus", [0x11, 0xBB]),
+        ("ctrl+Bracketleft", [0x11, 0xDB]),
+        ("ctrl+backslash", [0x11, 0xDC]),
+        (" ctrl + period ", [0x11, 0xBE]),
+        ("ctrl+shift+)", [0x11, 0x10, 0x30]),
         # Shifted characters pull in the modifier the layout needs.
         ("alt+(", [0x12, 0x10, 0x39]),
     ],
@@ -106,6 +85,29 @@ def test_shortcut_releases_held_modifiers_when_sending_fails(monkeypatch):
     assert events[-1] == (0x11, False)
 
 
+def test_shortcut_still_releases_every_modifier_when_releases_are_blocked(monkeypatch):
+    desktop, _ = _desktop(monkeypatch)
+    events = []
+
+    def send(vk, down):
+        events.append((vk, down))
+        # Ctrl and Shift go down; everything after, that key's press included,
+        # is blocked.
+        if len(events) > 2:
+            raise RuntimeError("input blocked")
+
+    monkeypatch.setattr(service, "_send_shortcut_vk", send)
+    monkeypatch.setattr(service, "sleep", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match="blocked"):
+        desktop.shortcut("ctrl+shift+c")
+
+    assert [(vk, down) for vk, down in events if not down] == [
+        (0x10, False),
+        (0x11, False),
+    ]
+
+
 @pytest.mark.parametrize(
     ("vk", "down", "expected"),
     [
@@ -117,6 +119,19 @@ def test_shortcut_releases_held_modifiers_when_sending_fails(monkeypatch):
 )
 def test_shortcut_event_flags_mark_extended_keys(vk, down, expected):
     assert service._shortcut_event_flags(vk, down) == expected
+
+
+def test_blocked_send_input_raises(monkeypatch):
+    sent = []
+
+    def send_input(event):
+        sent.append(event)
+        return 0  # UIPI blocked the event.
+
+    monkeypatch.setattr(service.uia, "SendInput", send_input)
+    with pytest.raises(RuntimeError, match="blocked"):
+        service._send_shortcut_vk(0x43, True)
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("locs", [[[100]], [[1, 2, 3]], [{"x": 1}], [[10, 10], [5]]])
