@@ -58,6 +58,7 @@ EXPECTED_TOOLS = {
     "Process",
     "Registry",
     "Scrape",
+    "Service",
     "Screenshot",
     "Scroll",
     "Shortcut",

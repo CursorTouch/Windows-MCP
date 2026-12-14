@@ -85,6 +85,9 @@
         },
         "WaitFor": {
           "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+        },
+        "Service": {
+          "description": "管理 Windows 服务。模式：list（名称、显示名称和状态；filter 和 state 可缩小范围）、info（启动类型、二进制文件、帐户、依赖项、描述、PID）、start、stop、restart、pause 和 resume、set（启动类型、显示名称、描述）、install（二进制路径、启动类型、帐户）和 uninstall。写入模式需要管理员端点。已禁用的服务必须先通过 set 设为 demand 或 auto 才能启动。"
         }
       }
     },
@@ -173,6 +176,9 @@
         },
         "WaitFor": {
           "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+        },
+        "Service": {
+          "description": "管理 Windows 服務。模式：list（名稱、顯示名稱和狀態；filter 和 state 可縮小範圍）、info（啟動類型、二進位檔、帳戶、相依性、描述、PID）、start、stop、restart、pause 和 resume、set（啟動類型、顯示名稱、描述）、install（二進位路徑、啟動類型、帳戶）和 uninstall。寫入模式需要系統管理員端點。已停用的服務必須先透過 set 設為 demand 或 auto 才能啟動。"
         }
       }
     }

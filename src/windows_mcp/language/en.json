@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+        },
+        "Service": {
+          "description": "Manage Windows services. Modes: list (name, display name and state; filter and state narrow it), info (start type, binary, account, dependencies, description, pid), start, stop, restart, pause and resume, set (start type, display name, description), install (binary path, start type, account) and uninstall. Writing modes need the admin endpoint. A disabled service cannot start until set makes it demand or auto."
         }
       }
     }
