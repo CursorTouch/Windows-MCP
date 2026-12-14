@@ -191,7 +191,12 @@ class ControlCoordinator:
         with self._lock:
             if generation == self._generation:
                 self._visual_paused = False
-        self.arm_visible(generation)
+        try:
+            self.arm_visible(generation)
+        except RuntimeError as exc:
+            # A remaining ledger hold can prevent re-arming. Make the lease
+            # visibly unavailable and let fail-open recovery release the hold.
+            self._fail_open(reason=describe_failure(exc))
 
     def _snapshot_locked(self, now: float) -> dict:
         state = (
