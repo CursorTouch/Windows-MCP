@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from typing import Annotated, Any, Literal
 
 from mcp.types import ToolAnnotations
+from thefuzz import fuzz
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
     remove_private_use_chars,
@@ -93,6 +94,32 @@ def _metadata_text_matches(metadata: dict[str, object], expected: str | None) ->
     return any(_text_matches(value, expected) for value in metadata.values())
 
 
+def _resolve_window_handle(desktop: Any, window_name: str) -> int | None:
+    """Find the handle of the window a WaitFor condition is scoped to.
+
+    Returns None when nothing matches well enough, which leaves the wait on the default
+    walk so a window that has not appeared yet can still be polled for.
+    """
+    get_windows = getattr(desktop, "get_windows", None)
+    if get_windows is None:
+        return None
+    try:
+        windows, _ = get_windows()
+    except Exception:
+        return None
+
+    needle = window_name.lower()
+    best_score = 0
+    best_handle: int | None = None
+    for window in windows or []:
+        name = getattr(window, "name", "") or ""
+        score = fuzz.partial_ratio(needle, name.lower())
+        if score > best_score:
+            best_score = score
+            best_handle = getattr(window, "handle", None)
+    return best_handle if best_score >= 60 else None
+
+
 def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
     tree_state = getattr(desktop_state, "tree_state", None)
     if tree_state is None:
@@ -101,25 +128,51 @@ def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
     yield from getattr(tree_state, "scrollable_nodes", [])
 
 
-def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
-    active_window = getattr(desktop_state, "active_window", None)
-    if active_window is not None:
-        yield active_window.name
+def _iter_text_sources(desktop_state: Any, window_name: str | None = None) -> Iterator[object]:
+    """Yield the strings a text_exists condition may match.
 
-    for window in getattr(desktop_state, "windows", []):
-        yield window.name
+    With window_name, the search is scoped to that window: its title and the nodes
+    it owns. Without it, every title and node is a source, as before. The scope
+    matters because the default tree walk only covers the focused window, so a
+    text_exists aimed at a background window could not otherwise match its nodes.
+    """
+    active_window = getattr(desktop_state, "active_window", None)
+    windows = [
+        window
+        for window in [active_window, *getattr(desktop_state, "windows", [])]
+        if window is not None
+    ]
+
+    if window_name is None:
+        for window in windows:
+            yield window.name
+    else:
+        for window in windows:
+            if _text_matches(window.name, window_name):
+                yield window.name
+                break
 
     tree_state = getattr(desktop_state, "tree_state", None)
     if tree_state is None:
         return
 
     for node in _iter_nodes(desktop_state):
+        if window_name is not None and not _text_matches(
+            getattr(node, "window_name", ""), window_name
+        ):
+            continue
         yield node.name
         yield node.control_type
         yield node.window_name
         for value in getattr(node, "metadata", {}).values():
             yield value
 
+    # The DOM belongs to the capture's active window. A scope naming a different
+    # window must not be satisfied by the browser's page text.
+    if window_name is not None and not (
+        active_window is not None and _text_matches(active_window.name, window_name)
+    ):
+        return
     for node in getattr(tree_state, "dom_informative_nodes", []):
         yield getattr(node, "text", "")
 
@@ -140,7 +193,7 @@ def _matches_wait_condition(
     window_name: str | None,
 ) -> tuple[bool, str]:
     if condition == "text_exists":
-        for source in _iter_text_sources(desktop_state):
+        for source in _iter_text_sources(desktop_state, window_name):
             if _text_matches(source, text):
                 return True, f"text {text!r} appeared"
         return False, f"text {text!r} was absent"
@@ -493,11 +546,20 @@ def register(
 
         while True:
             attempts += 1
+            target_handle = None
+            if window_name and normalized in {
+                "text_exists",
+                "element_exists",
+                "element_enabled",
+                "focused_element",
+            }:
+                target_handle = _resolve_window_handle(desktop, window_name)
             desktop_state = desktop.get_state(
                 use_vision=False,
                 use_dom=use_dom_bool,
                 use_ui_tree=True,
                 use_annotation=False,
+                tree_window_handle=target_handle,
             )
             matched, last_detail = _matches_wait_condition(
                 desktop_state=desktop_state,
