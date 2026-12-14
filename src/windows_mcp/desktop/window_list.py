@@ -1,0 +1,361 @@
+"""Top-level windows read with Win32 and DWM only, never with UI Automation.
+
+UI Automation asks the window's own process for every property, so a program that is busy,
+hung or still starting can hold the caller for seconds. Everything used here is answered by
+the window manager itself: no message is sent to the window, so a hung program is listed like
+any other.
+"""
+
+import ctypes
+import logging
+import os
+from collections.abc import Iterable
+from ctypes import wintypes
+from dataclasses import dataclass
+
+import psutil
+import win32con
+import win32gui
+import win32process
+from tabulate import tabulate
+
+import windows_mcp.uia as uia
+from windows_mcp.desktop.views import Status
+from windows_mcp.tree.service import _excluded_process_names
+from windows_mcp.tree.views import BoundingBox
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["WindowInfo", "list_windows", "windows_in_region", "windows_to_string"]
+
+_DWMWA_EXTENDED_FRAME_BOUNDS = 9
+_DWMWA_CLOAKED = 14
+
+#: Smaller windows are helpers such as a 16x16 pin button, not something to look at.
+_MIN_WINDOW_SIZE = 20
+#: Points per axis at which the visible share of a window is sampled.
+_VISIBILITY_GRID = 16
+
+#: The wallpaper and menu shadows: neither listed nor able to hide a window.
+_IGNORED_CLASSES = frozenset({"Progman", "WorkerW", "SysShadow"})
+#: Window classes of the desktop control overlay. A client can run several servers at once, so
+#: the windows on screen may belong to another one.
+_OVERLAY_CLASS_PREFIX = "WindowsMCP"
+#: Not listed, but a window behind them is hidden there.
+_TASKBAR_CLASSES = frozenset({"Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
+#: Open Win32 menus are top-level windows of this class.
+_MENU_CLASS = "#32768"
+
+#: A Store app is drawn in a frame that belongs to ApplicationFrameHost.exe. The app's own window
+#: is a child of that frame, or a hidden top-level window with the same title while minimized.
+_STORE_FRAME_CLASS = "ApplicationFrameWindow"
+_STORE_CORE_CLASS = "Windows.UI.Core.CoreWindow"
+
+_dwmapi = ctypes.WinDLL("dwmapi")
+_dwmapi.DwmGetWindowAttribute.argtypes = [
+    wintypes.HWND,
+    wintypes.DWORD,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+]
+
+
+@dataclass
+class WindowInfo:
+    """One top-level window.
+
+    Attributes:
+        handle: The window handle (HWND).
+        title: Window title, may be empty.
+        class_name: Win32 window class.
+        process_id: Process of the program. For a Store app this is the app itself, not
+            ApplicationFrameHost.exe.
+        process_name: Executable name, or an empty string if it cannot be read.
+        status: Normal, maximized or minimized.
+        bounding_box: The visible frame in virtual-desktop pixels, without the invisible resize
+            border of Windows 10 and 11. Windows parks minimized windows far outside the screen,
+            so the box of a minimized window has no meaning.
+        z_order: 0 is the window in front.
+        owner: Handle of the owner window (dialogs, menus, tool windows), 0 if there is none.
+        is_foreground: True for the window with the keyboard focus.
+        is_menu: True for an open menu.
+        display: Zero-based index of the display that shows most of the window, None if no
+            display does.
+        visible_percent: Estimated share of the window that is on a display and not covered by
+            windows in front of it.
+    """
+
+    handle: int
+    title: str
+    class_name: str
+    process_id: int
+    process_name: str
+    status: Status
+    bounding_box: BoundingBox
+    z_order: int = 0
+    owner: int = 0
+    is_foreground: bool = False
+    is_menu: bool = False
+    display: int | None = None
+    visible_percent: int = 100
+
+    def to_row(self) -> list[object]:
+        """Return the window's row for :func:`windows_to_string`."""
+        if self.status == Status.MINIMIZED:
+            position = ["", "", "", ""]
+        else:
+            box = self.bounding_box
+            position = [box.left, box.top, box.width, box.height]
+        return [
+            self.title or ("(menu)" if self.is_menu else "(no title)"),
+            self.process_name,
+            self.process_id,
+            self.status.value,
+            *position,
+            f"{self.visible_percent}%",
+            self.owner or "",
+            self.handle,
+        ]
+
+
+def _to_box(left: int, top: int, right: int, bottom: int) -> BoundingBox:
+    return BoundingBox(
+        left=left, top=top, right=right, bottom=bottom, width=right - left, height=bottom - top
+    )
+
+
+def get_frame_box(handle: int) -> BoundingBox:
+    """Return the visible frame of a window in virtual-desktop pixels.
+
+    GetWindowRect includes an invisible resize border (about 7 px left, right and below at
+    100 % scaling); the frame bounds kept by DWM do not.
+    """
+    rect = wintypes.RECT()
+    result = _dwmapi.DwmGetWindowAttribute(
+        handle, _DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rect), ctypes.sizeof(rect)
+    )
+    if result != 0:
+        return _to_box(*win32gui.GetWindowRect(handle))
+    return _to_box(rect.left, rect.top, rect.right, rect.bottom)
+
+
+def _is_cloaked(handle: int) -> bool:
+    """True for windows that count as visible but are not shown.
+
+    These are windows on another virtual desktop and suspended Store apps.
+    """
+    value = ctypes.c_int(0)
+    _dwmapi.DwmGetWindowAttribute(handle, _DWMWA_CLOAKED, ctypes.byref(value), ctypes.sizeof(value))
+    return value.value != 0
+
+
+def _is_menu(class_name: str, style: int, extended_style: int) -> bool:
+    """True for an open menu: Win32 menus, Qt popups and menus a program draws itself.
+
+    The last kind has no class of its own. It is a topmost popup without a caption.
+    """
+    if class_name == _MENU_CLASS or "popup" in class_name.lower():
+        return True
+    return bool(
+        style & win32con.WS_POPUP
+        and style & win32con.WS_CAPTION != win32con.WS_CAPTION
+        and extended_style & win32con.WS_EX_TOPMOST
+    )
+
+
+def _enumerate_handles() -> list[int]:
+    """Return every top-level window, front to back (the order EnumWindows uses)."""
+    handles: list[int] = []
+
+    def callback(handle: int, _: object) -> bool:
+        handles.append(handle)
+        return True
+
+    win32gui.EnumWindows(callback, None)
+    return handles
+
+
+def _process_name(process_id: int, cache: dict[int, str]) -> str:
+    if process_id not in cache:
+        try:
+            cache[process_id] = psutil.Process(process_id).name()
+        except psutil.Error:
+            cache[process_id] = ""
+    return cache[process_id]
+
+
+def _store_app_window(frame: int, title: str, handles: Iterable[int]) -> int:
+    """Return the app's own window behind a Store app frame, or the frame if there is none."""
+    core = win32gui.FindWindowEx(frame, 0, _STORE_CORE_CLASS, None)
+    if core:
+        return core
+    for handle in handles:
+        try:
+            if (
+                win32gui.GetClassName(handle) == _STORE_CORE_CLASS
+                and win32gui.GetWindowText(handle) == title
+            ):
+                return handle
+        except win32gui.error:
+            continue  # Closed meanwhile.
+    return frame
+
+
+def _overlap_area(a: BoundingBox, b: BoundingBox) -> int:
+    width = min(a.right, b.right) - max(a.left, b.left)
+    height = min(a.bottom, b.bottom) - max(a.top, b.top)
+    return max(0, width) * max(0, height)
+
+
+def _display_of(box: BoundingBox, displays: list[tuple[int, BoundingBox]]) -> int | None:
+    """Return the index of the display that shows the biggest part of *box*."""
+    index, area = max(
+        ((index, _overlap_area(box, display)) for index, display in displays),
+        key=lambda item: item[1],
+        default=(None, 0),
+    )
+    return index if area > 0 else None
+
+
+def _visible_percent(
+    box: BoundingBox, covers: list[BoundingBox], displays: list[BoundingBox]
+) -> int:
+    """Estimate how much of *box* is on a display and not behind one of *covers*.
+
+    Displays at different heights leave gaps in the bounding box of the virtual screen, so a
+    point has to lie on one of the displays. Window shapes and transparency are not considered.
+    """
+
+    def contains(outer: BoundingBox, x: float, y: float) -> bool:
+        return outer.left <= x < outer.right and outer.top <= y < outer.bottom
+
+    covers = [cover for cover in covers if _overlap_area(box, cover) > 0]
+    visible = 0
+    for row in range(_VISIBILITY_GRID):
+        y = box.top + (row + 0.5) * box.height / _VISIBILITY_GRID
+        for column in range(_VISIBILITY_GRID):
+            x = box.left + (column + 0.5) * box.width / _VISIBILITY_GRID
+            if any(contains(display, x, y) for display in displays) and not any(
+                contains(cover, x, y) for cover in covers
+            ):
+                visible += 1
+    return round(100 * visible / _VISIBILITY_GRID**2)
+
+
+def list_windows() -> list[WindowInfo]:
+    """List the visible top-level windows, front to back.
+
+    Windows on other virtual desktops, the windows of this server and those of the processes in
+    ``WINDOWS_MCP_EXCLUDE_PROCESSES`` are left out. An excluded window still hides what is
+    behind it.
+
+    Returns:
+        The windows in Z-order. A window that closes meanwhile is skipped.
+    """
+    handles = _enumerate_handles()
+    displays = [
+        (
+            display.index,
+            _to_box(display.rect.left, display.rect.top, display.rect.right, display.rect.bottom),
+        )
+        for display in uia.GetDisplays()
+    ]
+    foreground = win32gui.GetForegroundWindow()
+    excluded_processes = _excluded_process_names()
+    process_names: dict[int, str] = {}
+    windows: list[WindowInfo] = []
+    covers: list[BoundingBox] = []
+    for handle in handles:
+        try:
+            if not win32gui.IsWindowVisible(handle) or _is_cloaked(handle):
+                continue
+            class_name = win32gui.GetClassName(handle)
+            if class_name in _IGNORED_CLASSES or class_name.startswith(_OVERLAY_CLASS_PREFIX):
+                continue
+            extended_style = win32gui.GetWindowLong(handle, win32con.GWL_EXSTYLE)
+            minimized = bool(win32gui.IsIconic(handle))
+            box = get_frame_box(handle)
+            if not minimized and min(box.width, box.height) < _MIN_WINDOW_SIZE:
+                continue
+            process_id = win32process.GetWindowThreadProcessId(handle)[1]
+            if process_id == os.getpid():
+                continue
+
+            title = win32gui.GetWindowText(handle)
+            if class_name == _STORE_FRAME_CLASS:
+                core = _store_app_window(handle, title, handles)
+                process_id = win32process.GetWindowThreadProcessId(core)[1]
+            process_name = _process_name(process_id, process_names)
+
+            if class_name not in _TASKBAR_CLASSES and (
+                process_name.casefold() not in excluded_processes
+            ):
+                status = Status.NORMAL
+                if minimized:
+                    status = Status.MINIMIZED
+                elif uia.IsZoomed(handle):
+                    status = Status.MAXIMIZED
+                display = None if minimized else _display_of(box, displays)
+                windows.append(
+                    WindowInfo(
+                        handle=handle,
+                        title=title,
+                        class_name=class_name,
+                        process_id=process_id,
+                        process_name=process_name,
+                        status=status,
+                        bounding_box=box,
+                        z_order=len(windows),
+                        owner=win32gui.GetWindow(handle, win32con.GW_OWNER) or 0,
+                        is_foreground=handle == foreground,
+                        is_menu=_is_menu(
+                            class_name,
+                            win32gui.GetWindowLong(handle, win32con.GWL_STYLE),
+                            extended_style,
+                        ),
+                        display=display,
+                        visible_percent=0
+                        if display is None
+                        else _visible_percent(box, covers, [item for _, item in displays]),
+                    )
+                )
+            # Click-through overlays (WS_EX_TRANSPARENT) are normally see-through too.
+            if not minimized and not extended_style & win32con.WS_EX_TRANSPARENT:
+                covers.append(box)
+        except win32gui.error as error:
+            logger.debug("Skipping window %s, it closed meanwhile: %s", handle, error)
+    return windows
+
+
+def windows_in_region(windows: list[WindowInfo], region: BoundingBox) -> list[WindowInfo]:
+    """Return the windows that reach into *region*, with their full size and position."""
+    return [
+        window
+        for window in windows
+        if window.status != Status.MINIMIZED and _overlap_area(window.bounding_box, region) > 0
+    ]
+
+
+def windows_to_string(windows: list[WindowInfo]) -> str:
+    """Render windows as a table, in the order given."""
+    if not windows:
+        return "No windows found"
+    headers = [
+        "Name",
+        "Process",
+        "PID",
+        "Status",
+        "Left",
+        "Top",
+        "Width",
+        "Height",
+        "Visible",
+        "Owner",
+        "Handle",
+    ]
+    return tabulate(
+        [window.to_row() for window in windows],
+        headers=headers,
+        tablefmt="simple",
+        disable_numparse=True,
+    )
