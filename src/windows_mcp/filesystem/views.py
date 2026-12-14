@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
-# Maximum file size for read operations (10 MB)
+# Maximum file size for read operations (10 MB). Kept for compatibility; reads are
+# now bounded by MAX_READ_CHARS so a large file cannot flood the model's context.
 MAX_READ_SIZE = 10 * 1024 * 1024
+# Maximum characters one read returns. A 40,000-character read is roughly 10k tokens;
+# the truncation note says which line offset continues the file.
+MAX_READ_CHARS = 40_000
 # Maximum number of results for list/search operations
 MAX_RESULTS = 500
 

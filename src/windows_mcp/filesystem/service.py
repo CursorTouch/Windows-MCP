@@ -15,7 +15,7 @@ import os
 from windows_mcp.desktop.utils import is_elevated
 
 from windows_mcp.filesystem.views import (
-    MAX_READ_SIZE,
+    MAX_READ_CHARS,
     MAX_RESULTS,
     File,
     Directory,
@@ -82,7 +82,11 @@ def _rmtree(path: Path) -> None:
 
 
 def read_file(path: str, offset: int | None = None, limit: int | None = None, encoding: str = 'utf-8') -> str:
-    """Read the contents of a text file."""
+    """Read the contents of a text file, capped so one read cannot flood the context.
+
+    offset (1-based) and limit select lines. Whatever is selected, the returned
+    text stops at MAX_READ_CHARS characters and the note says where to continue.
+    """
     file_path = Path(path).resolve()
 
     if not file_path.exists():
@@ -93,35 +97,92 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
         return 'Error: limit must be at least 1.'
     if offset is not None and offset < 1:
         return 'Error: offset must be at least 1.'
-    if offset is None and limit is None and file_path.stat().st_size > MAX_READ_SIZE:
-        return f'Error: File too large ({file_path.stat().st_size:,} bytes). Maximum is {MAX_READ_SIZE:,} bytes. Use offset/limit parameters or the PowerShell tool for large files.'
+
+    start_line = offset or 1
+    stop_line = start_line + limit - 1 if limit is not None else None
+    ranged = offset is not None or limit is not None
 
     try:
         encoding = _bom_encoding(file_path, encoding)
+        selected: list[str] = []
+        used = 0
+        total = 0
+        truncated = False
+        cap_hit = False
+        partial_line = False
+        next_offset: int | None = None
+
         with open(file_path, 'r', encoding=encoding, errors='replace') as f:
-            if offset is not None or limit is not None:
-                start = (offset or 1) - 1  # Convert 1-based to 0-based
-                end = start + limit if limit is not None else float('inf')
-                selected = []
-                size = 0
-                total = 0
-                at_line_start = True
-                # Stream the file instead of loading it, so ranges of files over MAX_READ_SIZE
-                # work. readline() is capped, so a very long line is read in pieces.
-                while piece := f.readline(MAX_READ_SIZE):
-                    if at_line_start:
-                        total += 1
-                    at_line_start = piece.endswith('\n')
-                    if start < total <= end:
-                        size += len(piece)
-                        if size > MAX_READ_SIZE:
-                            return f'Error: The requested lines add up to more than {MAX_READ_SIZE:,} characters. Use a smaller limit or the PowerShell tool.'
-                        selected.append(piece)
-                content = ''.join(selected)
-                return f'File: {file_path}\nLines {start + 1}-{min(end, total)} of {total}:\n{content}'
+            for line_no, line in enumerate(f, 1):
+                total = line_no
+                if line_no < start_line:
+                    continue
+                if stop_line is not None and line_no > stop_line:
+                    # Past the requested range: keep counting only, so the header can
+                    # still report the file's line count.
+                    continue
+                if truncated:
+                    continue
+                room = MAX_READ_CHARS - used
+                if cap_hit or room <= 0:
+                    # The cap was filled by earlier lines and this line exists, so
+                    # something really was cut.
+                    truncated = True
+                    next_offset = line_no
+                    if not ranged:
+                        break
+                    continue
+                if len(line) > room:
+                    selected.append(line[:room])
+                    used = MAX_READ_CHARS
+                    truncated = True
+                    partial_line = len(line) > MAX_READ_CHARS
+                    next_offset = line_no
+                    if not ranged:
+                        break
+                    continue
+                selected.append(line)
+                used += len(line)
+                if used >= MAX_READ_CHARS:
+                    # Exactly full. Whether this is truncation depends on whether a
+                    # line follows; decide on the next iteration.
+                    cap_hit = True
+                    next_offset = line_no + 1
+
+        content = ''.join(selected)
+        if not content and not truncated:
+            if total == 0:
+                return f'File: {file_path}\n'
+            if start_line > total:
+                return (
+                    f'Error: offset {start_line} is past the end of the file '
+                    f'({total} line{"" if total == 1 else "s"}).'
+                )
+        if truncated:
+            if content and not content.endswith('\n'):
+                content += '\n'
+            if partial_line:
+                note = (
+                    f'...[truncated at {MAX_READ_CHARS:,} characters; line {next_offset} '
+                    f'is longer than the cap]\n'
+                )
             else:
-                content = f.read()
-                return f'File: {file_path}\n{content}'
+                note = (
+                    f'...[truncated at {MAX_READ_CHARS:,} characters; '
+                    f'continue with offset={next_offset}]\n'
+                )
+            if ranged:
+                last = start_line + len(selected) - 1
+                return (
+                    f'File: {file_path}\n'
+                    f'Lines {start_line}-{last} of {total} '
+                    f'(truncated at {MAX_READ_CHARS:,} characters):\n{content}{note}'
+                )
+            return f'File: {file_path}\n{content}{note}'
+        if ranged:
+            end = min(stop_line, total) if stop_line is not None else total
+            return f'File: {file_path}\nLines {start_line}-{end} of {total}:\n{content}'
+        return f'File: {file_path}\n{content}'
     except UnicodeDecodeError:
         return f'Error: Unable to read file as text with encoding "{encoding}". File may be binary.'
     except PermissionError:
