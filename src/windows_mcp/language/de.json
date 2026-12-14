@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Wartet, bis eine UI-Bedingung erfüllt ist, indem die Windows-Barrierefreiheitsstruktur innerhalb des Tools abgefragt wird, um wiederholte Snapshot-Aufrufe zu vermeiden. Bedingungen: text_exists, active_window, element_exists, element_enabled, focused_element. Geben Sie je nach Bedingung text und/oder window_name an. Setzen Sie use_dom=True für DOM-Text im Browser."
+        },
+        "Session": {
+          "description": "Steuert die interaktive Windows-Sitzung. Modi: status meldet Sitzungs-ID, Benutzer, Verbindungsstatus und Eingabe-Desktop; lock sperrt die Arbeitsstation, die zum Entsperren das Kennwort des Benutzers benötigt; minimize_all minimiert alle offenen Fenster wie „Desktop anzeigen“. status ist schreibgeschützt; lock und minimize_all verändern den Desktop."
         }
       }
     }

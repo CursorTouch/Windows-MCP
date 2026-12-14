@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+        },
+        "Session": {
+          "description": "対話型の Windows セッションを制御します。モード: status はセッション ID、ユーザー、接続状態、入力デスクトップを報告し、lock はワークステーションをロックして解除にユーザーのパスワードを要求し、minimize_all はデスクトップの表示と同様にすべてのウィンドウを最小化します。status は読み取り専用で、lock と minimize_all はデスクトップを変更します。"
         }
       }
     }

@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "Session": {
+          "description": "Contrôle la session Windows interactive. Modes : status indique l'id de session, l'utilisateur, l'état de connexion et le bureau d'entrée ; lock verrouille la station de travail, qui exige ensuite le mot de passe de l'utilisateur ; minimize_all réduit toutes les fenêtres ouvertes comme Afficher le bureau. status est en lecture seule ; lock et minimize_all modifient le bureau."
         }
       }
     }
