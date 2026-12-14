@@ -9,6 +9,7 @@ such process was found, while list mode finds notepad.exe for "notepad".
 import psutil
 import pytest
 
+from windows_mcp.process import service
 from windows_mcp.process.service import kill_process
 
 
@@ -52,6 +53,8 @@ def processes(monkeypatch):
     monkeypatch.setattr(psutil, "process_iter", fake_process_iter(procs))
     # The fake PIDs can belong to real processes: fail rather than reach one.
     monkeypatch.setattr(psutil, "Process", no_real_process)
+    # The test run's own PIDs could equal a fake PID; none of these is the server.
+    monkeypatch.setattr(service, "_server_pids", set)
     return procs
 
 
