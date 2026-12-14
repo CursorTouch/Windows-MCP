@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+        },
+        "EventLog": {
+          "description": "Windows 이벤트 로그를 읽습니다. 키워드: 이벤트 로그, 로그, 이벤트 뷰어, 오류, 경고, 충돌, 감사, 채널, 공급자. mode=\"channels\" 는 레코드 수와 함께 채널을 나열하고, mode=\"providers\" 는 공급자를 나열하며, mode=\"query\" 는 채널의 이벤트를 최신순으로 한 줄씩 반환하고, mode=\"count\" 는 일치 개수만 반환합니다. level=\"error\" 는 심각과 오류를 포함합니다. since 는 15m, 2h, 3d 또는 ISO 시간을 받습니다. provider, event_id, xpath, name 으로 결과를 좁힙니다. 메시지는 max_chars 로 잘립니다. Security 채널을 읽으려면 관리자 권한이 필요합니다."
         }
       }
     }

@@ -742,7 +742,7 @@ is still accepted for compatibility but no longer affects takeover.
 | `balanced` (B) | Everything in A, plus PowerShell, Notification, App `launch`/`launch_executable`, Process `kill`, and Clipboard `set`. |
 | `strict` (C) | All tools except ControlStatus, matching the previous gate behavior. |
 
-FileSystem, Registry, Snapshot, Screenshot, Scrape, Wait, WaitFor, DisplayInventory,
+FileSystem, Registry, EventLog, Snapshot, Screenshot, Scrape, Wait, WaitFor, DisplayInventory,
 Process `list`, and Clipboard `get` bypass ownership in A and B. This classification
 concerns desktop interference, not permissions or data safety. PowerShell can still
 operate the UI, and file/registry operations can have other side effects.
@@ -955,7 +955,11 @@ MCP Client can access the following tools to interact with Windows:
 - `App`: Launch an application by Start Menu name or strictly by executable path with separated argv and optional cwd; resize, move, and switch between windows.
 - `PowerShell`: To execute PowerShell commands.
 - `FileSystem`: Read, write, copy, move, delete, list, search, and inspect files and directories.
-- `Scrape`: To scrape the entire webpage for information.
+- `EventLog`: Read the Windows event log. `mode="channels"` lists channels with record counts,
+  `mode="providers"` lists publishers, `mode="query"` returns a channel's events newest first
+  (one line each, messages capped by `max_chars`), and `mode="count"` returns only how many match.
+  `level="error"` includes critical; `since` takes `15m`, `2h`, `3d` or an ISO time; `provider`,
+  `event_id` and raw `xpath` narrow the query. The Security channel needs administrator.
 - `MultiSelect`: Select multiple items (files, folders, checkboxes) with optional Ctrl key. Uses bulk label-to-coordinate resolution when labels are provided.
 - `MultiEdit`: Enter text into multiple input fields at specified coordinates. Uses bulk label-to-coordinate resolution when labels are provided.
 - `Clipboard`: Read or set Windows clipboard content.

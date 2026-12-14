@@ -84,6 +84,9 @@
         },
         "WaitFor": {
           "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+        },
+        "EventLog": {
+          "description": "Lit le journal des événements Windows. Mots-clés : journal des événements, journaux, observateur d'événements, erreurs, avertissements, plantage, audit, canal, fournisseur. mode=\"channels\" liste les canaux avec leur nombre d'enregistrements ; mode=\"providers\" liste les fournisseurs ; mode=\"query\" renvoie les événements d'un canal, les plus récents d'abord, une ligne par événement ; mode=\"count\" renvoie seulement le nombre de correspondances. level=\"error\" inclut critique et erreur. since accepte 15m, 2h, 3d ou une heure ISO ; provider, event_id, xpath et name restreignent le résultat. Les messages sont tronqués à max_chars. Le canal Security nécessite un administrateur."
         }
       }
     }
