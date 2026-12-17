@@ -138,46 +138,62 @@ class ControlCoordinator:
         self._health_probe = probe
 
     def visible_ack_required(self) -> bool:
-        """Only a new MCP lease must wait for its visual acknowledgement."""
+        """A new or still unarmed MCP lease must wait for visual acknowledgement."""
         return bool(getattr(self._begin_notification, "active", False))
+
+    def _physical_takeover_locked(self) -> bool:
+        """Whether physical input after the consent floor occurred while unarmed."""
+        last_event = self._last_physical_event
+        return last_event != self._visual_event_stamp and last_event >= self._input_floor
+
+    def _arming_blocked_locked(self) -> bool:
+        # Hooks clear the held sets before forwarding an up. Wait until a
+        # previously delivered down has also had its release forwarded.
+        return bool(
+            self._stop.is_set()
+            or self._emergency
+            or self._fast_takeover
+            or self._fast_pending
+            or self._pressed
+            or self._mouse_down
+            or self._delivered_keys
+            or self._delivered_mouse
+            or self._physical_takeover_locked()
+        )
+
+    def _arm_visible_locked(self, generation: int) -> None:
+        if self._state != "ai" or self._generation != generation or self._visual_paused:
+            return
+        if self._arming_blocked_locked():
+            return
+        self.input_ledger.enable()
+        self._visual_armed = True
+        self._deadline = time.monotonic() + 1.0
+        self._suppress = True
+        # Hooks do not take our lock. Recheck after publishing suppression.
+        if self._arming_blocked_locked():
+            self._suppress = False
+            self._visual_armed = False
+            self.input_ledger.block_new()
+        else:
+            # The worker may be parked on an idle-state timeout; the new
+            # suppression deadline needs its quarter-second refresh now.
+            self._release_requested.set()
 
     def arm_visible(self, generation: int) -> None:
         """Suppress physical input only after the AI indicator is visible."""
         with self._lock:
-            if self._state != "ai" or self._generation != generation or self._visual_paused:
-                return
-            if (
-                self._stop.is_set()
-                or self._last_physical_event != self._visual_event_stamp
-                or self._pressed
-                or self._mouse_down
-                or self._fast_takeover
-                or self._fast_pending
-                or self._emergency
-            ):
-                return
-            self.input_ledger.enable()
-            self._visual_armed = True
-            self._deadline = time.monotonic() + 1.0
-            self._suppress = True
-            if self._stop.is_set() or self._last_physical_event != self._visual_event_stamp:
-                self._suppress = False
-                self._visual_armed = False
-                self.input_ledger.block_new()
-            else:
-                # The worker may be parked on an idle-state timeout; the new
-                # suppression deadline needs its quarter-second refresh now.
-                self._release_requested.set()
+            self._arm_visible_locked(generation)
 
     def pause_for_capture(self) -> int | None:
         """Release physical input before an AI indicator is hidden for capture."""
         with self._lock:
             if self._state != "ai" or not self._visual_armed:
                 return None
+            self._visual_event_stamp = self._last_physical_event
             self._suppress = False
             self._visual_armed = False
             self._visual_paused = True
-            self._visual_event_stamp = self._last_physical_event
             self.input_ledger.block_new()
             return self._generation
 
@@ -191,7 +207,7 @@ class ControlCoordinator:
         with self._lock:
             if generation == self._generation:
                 self._visual_paused = False
-        self.arm_visible(generation)
+            self._arm_visible_locked(generation)
 
     def _snapshot_locked(self, now: float) -> dict:
         state = (
@@ -294,6 +310,9 @@ class ControlCoordinator:
         if self._state == "ready" and recent:
             self._last_user = self._last_physical_event
             return self._set_locked("user")
+        if self._state == "ai" and not self._visual_armed and self._physical_takeover_locked():
+            self._last_user = now
+            return self._set_locked("user")
         if (
             self._state == "user"
             and not self._pressed
@@ -364,11 +383,14 @@ class ControlCoordinator:
         if self._emergency:
             self._mark_unavailable()
         now = time.monotonic()
+        blocked: tuple[str, dict] | None = None
         with self._lock:
+            # Hooks can deliver input while enable() waits for the ledger lock.
+            baseline = self._last_physical_event
             changed = self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
             if self._pressed or self._mouse_down:
-                raise ControlBlocked("PHYSICAL_INPUT_HELD", self._snapshot_locked(now))
-            if (
+                blocked = ("PHYSICAL_INPUT_HELD", self._snapshot_locked(now))
+            elif (
                 self._stop.is_set()
                 or self._emergency
                 or self._fast_takeover
@@ -381,24 +403,34 @@ class ControlCoordinator:
                 code = {"user": "USER_CONTROL", "takeover_pending": "TAKEOVER_PENDING"}.get(
                     status["state"], "CONTROL_UNAVAILABLE"
                 )
-                raise ControlBlocked(code, status)
-            try:
-                self.input_ledger.enable()  # Any failed release keeps the lease closed.
-            except RuntimeError:
-                self._fail_open()
-                self._set_locked("unavailable")
-                raise ControlBlocked("CONTROL_UNAVAILABLE", self._snapshot_locked(now)) from None
-            # stop() may run while enable() waits for the input ledger lock.
-            if self._stop.is_set():
+                blocked = (code, status)
+            if blocked is None:
+                try:
+                    self.input_ledger.enable()  # Any failed release keeps the lease closed.
+                except RuntimeError:
+                    self._fail_open()
+                    changed = self._set_locked("unavailable") or changed
+                    blocked = ("CONTROL_UNAVAILABLE", self._snapshot_locked(now))
+            if blocked is None and (
+                self._stop.is_set() or self._emergency or self._fast_takeover or self._fast_pending
+            ):
                 self.input_ledger.block_new()
-                raise ControlBlocked("CONTROL_UNAVAILABLE", self._snapshot_locked(now))
-            changed = self._set_locked("ai") or changed
-            self._active_calls += 1
-            if self._active_call_since is None:
-                self._active_call_since = now
-            token = self._generation
-            result = self._snapshot_locked(now)
-        if changed:
+                blocked = ("CONTROL_UNAVAILABLE", self._snapshot_locked(now))
+            if blocked is None:
+                if self._set_locked("ai"):
+                    self._visual_event_stamp = baseline
+                    changed = True
+                self._active_calls += 1
+                if self._active_call_since is None:
+                    self._active_call_since = now
+                token = self._generation
+                result = self._snapshot_locked(now)
+                needs_arm = changed or (self._health_probe is not None and not self._visual_armed)
+        if blocked is not None:
+            if changed:
+                self._notify(blocked[1])
+            raise ControlBlocked(blocked[0], blocked[1])
+        if needs_arm:
             self._begin_notification.active = True
             try:
                 self._notify(result)
@@ -553,10 +585,10 @@ class ControlCoordinator:
         if reason:
             self._fail_reason = reason
         self._fault_token = object()  # Invalidate any older successful hook installation.
+        self._emergency = True  # Publish the fault before revoking input permissions.
         self._suppress = False
         self._deadline = 0.0
         self.input_ledger.block_new()  # Atomic flag; hooks must never wait for AI injection.
-        self._emergency = True
         self._rotate = True
         self._wake_pump()  # Reinstall hooks now, not at the next rotation.
         # Hook callbacks must not wait on SendInput or the ledger lock. Wake
