@@ -2,6 +2,7 @@ from _ctypes import COMError
 from unittest.mock import MagicMock
 
 from windows_mcp.tree.cache_utils import CachedControlHelper
+from windows_mcp.uia import ButtonControl, ControlType
 
 
 UIA_E_ELEMENTNOTAVAILABLE = -2147220991
@@ -50,3 +51,25 @@ def test_unexpected_cache_failure_still_uses_regular_children():
     node.GetChildren.return_value = expected
 
     assert CachedControlHelper.get_cached_children(node, _cache_request()) == expected
+
+
+def test_children_take_their_control_type_from_the_cache():
+    # CurrentControlType is another call into the target app for every element, for a
+    # value the cache request has already fetched.
+    class CachedElement:
+        CachedControlType = ControlType.ButtonControl
+
+        @property
+        def CurrentControlType(self):
+            raise AssertionError("read the control type from the app again")
+
+    node = MagicMock()
+    elements = node.Element.BuildUpdatedCache.return_value.GetCachedChildren.return_value
+    elements.Length = 2
+    elements.GetElement.side_effect = lambda index: CachedElement()
+
+    children = CachedControlHelper.get_cached_children(node, _cache_request())
+
+    assert [type(child) for child in children] == [ButtonControl, ButtonControl]
+    assert all(child._is_cached for child in children)
+    node.GetChildren.assert_not_called()

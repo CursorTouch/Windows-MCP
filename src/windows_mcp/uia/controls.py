@@ -339,14 +339,18 @@ class Control:
     @staticmethod
     def CreateControlFromElement(
         element: "ctypes.POINTER(IUIAutomationElement)",
+        controlType: int | None = None,
     ) -> "Control" | None:
         """
         Create a concreate `Control` from a com type `IUIAutomationElement`.
         element: `ctypes.POINTER(IUIAutomationElement)`.
+        controlType: int, a value in class `ControlType` if it is already known, else it is
+            read from the element, which is a call into the app that owns it.
         Return a subclass of `Control`, an instance of the control's real type.
         """
         if element:
-            controlType = element.CurrentControlType
+            if controlType is None:
+                controlType = element.CurrentControlType
             if controlType in ControlConstructors:
                 return ControlConstructors[controlType](element=element)
             else:
