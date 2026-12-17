@@ -1,4 +1,5 @@
 import sys
+import threading
 
 import pytest
 
@@ -49,3 +50,19 @@ def test_start_menu_shortcut_fallback_is_preserved_when_appsfolder_is_unavailabl
     monkeypatch.setattr(desktop, "_get_apps_from_shortcuts", lambda: shortcut_apps)
 
     assert desktop.get_apps_from_start_menu() == shortcut_apps
+
+
+def test_start_menu_lookups_run_at_the_same_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each lookup starts a PowerShell that takes over a second, and launch needs both.
+    both_running = threading.Barrier(2, timeout=5)
+
+    def execute_command(command: str, *_: object) -> tuple[str, int]:
+        both_running.wait()
+        name = "Notepad" if "Get-StartApps" in command else "Editor"
+        return f'"Name","AppID"\n"{name}","{name}.App"\n', 0
+
+    monkeypatch.setattr(PowerShellExecutor, "execute_command", staticmethod(execute_command))
+
+    apps = Desktop.__new__(Desktop).get_apps_from_start_menu()
+
+    assert apps == {"notepad": "Notepad.App", "editor": "Editor.App"}
