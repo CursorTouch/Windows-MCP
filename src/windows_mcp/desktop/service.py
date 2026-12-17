@@ -24,6 +24,7 @@ from windows_mcp.desktop.control import get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
+from collections.abc import Callable
 from urllib.parse import urljoin
 from locale import getpreferredencoding
 from typing import Literal
@@ -1079,8 +1080,10 @@ class Desktop:
             # while reducing key-loss; each character is a cancellation point.
             for ch in text:
                 owner.checkpoint_current()
-                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0.05)
+                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0)
                 owner.record_step_current()
+            if text:
+                sleep(0.05)
         if clear or text:
             note, landed = self._read_back(target, text, clear, has_control_chars)
             notes.append(note)
@@ -1403,15 +1406,9 @@ class Desktop:
             case "vertical":
                 match direction:
                     case "up":
-                        for _ in range(wheel_times):
-                            owner.checkpoint_current()
-                            uia.WheelUp(1)
-                            owner.record_step_current()
+                        self._turn_wheel(uia.WheelUp, wheel_times)
                     case "down":
-                        for _ in range(wheel_times):
-                            owner.checkpoint_current()
-                            uia.WheelDown(1)
-                            owner.record_step_current()
+                        self._turn_wheel(uia.WheelDown, wheel_times)
             case "horizontal":
                 match direction:
                     case "left":
@@ -1422,10 +1419,7 @@ class Desktop:
                                 lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
                                 lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
                             )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelUp(1)
-                                owner.record_step_current()
+                            self._turn_wheel(uia.WheelUp, wheel_times)
                         finally:
                             owner.input_ledger.release("key:shift")
                     case "right":
@@ -1436,12 +1430,25 @@ class Desktop:
                                 lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
                                 lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
                             )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelDown(1)
-                                owner.record_step_current()
+                            self._turn_wheel(uia.WheelDown, wheel_times)
                         finally:
                             owner.input_ledger.release("key:shift")
+
+    @staticmethod
+    def _turn_wheel(turn: Callable[..., None], wheel_times: int) -> None:
+        """Send the wheel turns one by one, so a takeover can stop between two of them.
+
+        Only the last turn waits for the UI to settle; the ones before it keep just the
+        short pause between turns.
+        """
+        owner = get_controller()
+        for _ in range(wheel_times - 1):
+            owner.checkpoint_current()
+            turn(1, waitTime=0)
+            owner.record_step_current()
+        owner.checkpoint_current()
+        turn(1)
+        owner.record_step_current()
 
     def _normalize_drag_duration(self, duration: float | int | str | None) -> float | None:
         if duration is None:
