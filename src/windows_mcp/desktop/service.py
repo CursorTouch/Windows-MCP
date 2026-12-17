@@ -24,6 +24,7 @@ from windows_mcp.desktop.control import get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin
 from locale import getpreferredencoding
 from typing import Literal
@@ -501,7 +502,10 @@ class Desktop:
     def get_apps_from_start_menu(self) -> dict[str, str]:
         """Get installed apps. Tries Get-StartApps first, falls back to shortcut scanning."""
         command = "Get-StartApps | ConvertTo-Csv -NoTypeInformation"
-        apps_info, status = PowerShellExecutor.execute_command(command)
+        # Both lookups start a PowerShell that takes over a second, so run them side by side.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            display_names = executor.submit(self._get_apps_folder_display_names)
+            apps_info, status = PowerShellExecutor.execute_command(command)
 
         apps: dict[str, str] = {}
         if status == 0 and apps_info and apps_info.strip():
@@ -521,7 +525,7 @@ class Desktop:
             apps = self._get_apps_from_shortcuts()
 
         # AppsFolder supplies the display name rendered for the current Windows locale.
-        for name, appid in self._get_apps_folder_display_names().items():
+        for name, appid in display_names.result().items():
             apps.setdefault(name, appid)
         return apps
 
