@@ -8,6 +8,7 @@ alone or followed by a slash or a backslash is the home folder: names such as
 """
 
 import asyncio
+import json
 from collections.abc import Callable
 from unittest.mock import MagicMock
 
@@ -105,4 +106,35 @@ def test_recycle_does_not_resolve_drive_relative_paths_as_desktop(file_system, d
     result = file_system(mode="recycle", path=["C:", "C:unsafe.txt", "okay.txt"], recursive=True)
 
     assert "Moved 1 item" in result and "Failed: 2." in result
+    assert [call.args[0] for call in move.call_args_list] == [target]
+
+
+def test_recycle_reads_a_json_array_sent_as_a_string(file_system, desktop, monkeypatch, tmp_path):
+    from windows_mcp.filesystem import recycle
+
+    move = MagicMock(return_value=None)
+    monkeypatch.setattr(recycle, "_capacity", lambda root: 100)
+    monkeypatch.setattr(recycle, "_recycle_item", move)
+    first, second = tmp_path / "a b.txt", tmp_path / "c.txt"
+    first.touch()
+    second.touch()
+
+    result = file_system(mode="recycle", path=json.dumps([str(first), str(second)]))
+
+    assert result == "Moved 2 items to the Recycle Bin."
+    assert [call.args[0] for call in move.call_args_list] == [first, second]
+
+
+def test_recycle_keeps_a_bracketed_file_name_as_one_path(file_system, desktop, monkeypatch):
+    from windows_mcp.filesystem import recycle
+
+    move = MagicMock(return_value=None)
+    monkeypatch.setattr(recycle, "_capacity", lambda root: 100)
+    monkeypatch.setattr(recycle, "_recycle_item", move)
+    target = desktop / "[1] notes.txt"
+    target.touch()
+
+    result = file_system(mode="recycle", path="[1] notes.txt")
+
+    assert result == "Moved 1 item to the Recycle Bin."
     assert [call.args[0] for call in move.call_args_list] == [target]

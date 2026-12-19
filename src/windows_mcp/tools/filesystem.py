@@ -1,5 +1,6 @@
 """FileSystem tool — file and directory operations."""
 
+import json
 import os
 from typing import Literal
 
@@ -21,6 +22,25 @@ def _resolve_path(path: str, default_dir: str) -> str:
     if not os.path.isabs(path):
         path = os.path.join(default_dir, path)
     return path
+
+
+def _as_path_list(path: str | list[str]) -> list[str]:
+    """Read the recycle path argument as a list of paths.
+
+    Some MCP clients send an array argument as a JSON string, so '["C:\\\\a.txt"]' arrives
+    where the schema says ["C:\\\\a.txt"]. A string that is not a JSON array of strings stays one
+    path, also a file name that only starts with a bracket such as "[1] notes.txt".
+    """
+    if isinstance(path, list):
+        return path
+    if path.lstrip().startswith("["):
+        try:
+            parsed = json.loads(path)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list) and all(isinstance(item, str) for item in parsed):
+            return parsed
+    return [path]
 
 
 def register(mcp, *, get_desktop, get_analytics):
@@ -55,7 +75,7 @@ def register(mcp, *, get_desktop, get_analytics):
             from platformdirs import user_desktop_dir
             default_dir = user_desktop_dir()
             if mode == 'recycle':
-                paths = [path] if isinstance(path, str) else path
+                paths = _as_path_list(path)
                 if not paths or any(not item.strip() for item in paths):
                     return 'Error: Supply at least one non-empty path.'
                 return recycle_paths(

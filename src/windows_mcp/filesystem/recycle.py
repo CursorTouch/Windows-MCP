@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import stat
+import time
 import winreg
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -25,6 +26,15 @@ _MIB = 1024**2
 # Each path runs a separate Shell operation. Recheck MCP client timeouts before raising this limit.
 _MAX_RECYCLE_PATHS = 1024
 _MAX_FAILURES = 20
+# No new item is started after _TIME_LIMIT seconds. An item already in progress gets _GRACE more
+# seconds; if Windows still has not finished it, the call returns and releases _BATCH_LOCK.
+_TIME_LIMIT = 60.0
+_GRACE = 30.0
+_NOT_ATTEMPTED = "Not attempted: the call reached its time limit. The item was left in place."
+_UNFINISHED = (
+    "Windows did not finish this item within the time limit. Check whether it is still in place."
+)
+_BUSY = "Another Recycle Bin request is still running. Nothing was changed; try again later."
 _BIT_BUCKET = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
 _EXPLORER_POLICY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
 _NO_BIN = "The Recycle Bin is unavailable or disabled for this drive."
@@ -181,13 +191,16 @@ def _normalize(raw: str) -> tuple[Path | None, str | None]:
         or not path.drive[0].isalpha() or any(char in raw[2:] for char in '*?\0:')
     ):
         return None, "Use a specific file or directory path on a drive."
+    # Before abspath(), which turns D:\NUL into \\.\NUL (a single path part).
+    if os.path.isreserved(path):
+        return None, "A device name such as NUL or CON is not a file or directory."
     path = Path(os.path.abspath(path))
-    if len(path.parts) < 2 or any(part.casefold() == "$recycle.bin" for part in path.parts[1:]):
+    if len(path.parts) < 2:
+        return None, "A drive root cannot be recycled. Name a file or directory on the drive."
+    if any(part.casefold() == "$recycle.bin" for part in path.parts[1:]):
         return None, "Use a specific file or directory outside the Recycle Bin."
     if len(str(path).encode("utf-16-le", errors="surrogatepass")) // 2 >= 260:
         return None, _PATH_TOO_LONG
-    if os.path.isreserved(path):
-        return None, "Use a specific file or directory path on a drive."
     return path, None
 
 
@@ -249,19 +262,31 @@ def _capacity(root: str) -> int | None:
     return (first + quota) // 20
 
 
-def _perform(paths: list[Path], recursive: bool, failures: dict[str, str]) -> tuple[int, int]:
+class _Progress:
+    """What the worker has done so far, readable when a call returns before the worker ends."""
+
+    def __init__(self, time_limit: float) -> None:
+        self.deadline = time.monotonic() + time_limit
+        self.moved = 0
+        self.included = 0
+        self.current: Path | None = None
+        self.finished: set[Path] = set()
+
+
+def _perform(
+    paths: list[Path], recursive: bool, failures: dict[str, str], progress: _Progress
+) -> None:
     with _private_desktop():
         pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
         try:
-            return _move_paths(paths, recursive, failures)
+            _move_paths(paths, recursive, failures, progress)
         finally:
             pythoncom.CoUninitialize()
 
 
 def _move_paths(
-    paths: list[Path], recursive: bool, failures: dict[str, str]
-) -> tuple[int, int]:
-    moved = included = 0
+    paths: list[Path], recursive: bool, failures: dict[str, str], progress: _Progress
+) -> None:
     moved_dirs = set()
     capacity = {}
     used = {}
@@ -274,47 +299,98 @@ def _move_paths(
                 ordered[parent] = None
         ordered[path] = None
     for path in ordered:
-        if any(parent in moved_dirs for parent in path.parents):
-            included += 1
-            continue
-        try:
-            info = path.lstat()
-            is_dir = _is_directory(info)
-            if is_dir and not recursive and next(path.iterdir(), None) is not None:
-                failures[str(path)] = "Directory is not empty. Set recursive=True to recycle it."
-                continue
-            parent = path.parent.resolve(strict=True)
-            if any(part.casefold() == "$recycle.bin" for part in parent.parts[1:]):
-                failures[str(path)] = "Use a specific file or directory outside the Recycle Bin."
-                continue
-            root = win32file.GetVolumePathName(str(parent)).casefold()
-            if root not in capacity:
-                capacity[root] = _capacity(root)
-            limit = capacity[root]
-            if limit is None:
-                failures[str(path)] = _NO_BIN
-                continue
-            remaining = limit - used.get(root, 0)
-            size = _size(path, info, limit)
-            if size > remaining:
-                failures[str(path)] = (
-                    _TOO_LARGE if size > limit
-                    else "Item exceeds the remaining Recycle Bin capacity for this request."
-                )
-                continue
-            error = _recycle_item(path)
-        except pywintypes.error as exc:
-            error = _shell_error(0x80070000 | exc.winerror)
-        except OSError as exc:
-            error = _path_error(exc)
-        if error is not None:
-            failures[str(path)] = error
-            continue
-        moved += 1
-        used[root] = used.get(root, 0) + size
-        if is_dir:
-            moved_dirs.add(path)
-    return moved, included
+        if time.monotonic() > progress.deadline:
+            break
+        progress.current = path
+        _move_one(path, recursive, failures, progress, moved_dirs, capacity, used)
+        progress.finished.add(path)
+    progress.current = None
+
+
+def _move_one(
+    path: Path,
+    recursive: bool,
+    failures: dict[str, str],
+    progress: _Progress,
+    moved_dirs: set[Path],
+    capacity: dict[str, int | None],
+    used: dict[str, int],
+) -> None:
+    if any(parent in moved_dirs for parent in path.parents):
+        progress.included += 1
+        return
+    try:
+        info = path.lstat()
+        is_dir = _is_directory(info)
+        if is_dir and not recursive and next(path.iterdir(), None) is not None:
+            failures[str(path)] = "Directory is not empty. Set recursive=True to recycle it."
+            return
+        parent = path.parent.resolve(strict=True)
+        if any(part.casefold() == "$recycle.bin" for part in parent.parts[1:]):
+            failures[str(path)] = "Use a specific file or directory outside the Recycle Bin."
+            return
+        root = win32file.GetVolumePathName(str(parent)).casefold()
+        if root not in capacity:
+            capacity[root] = _capacity(root)
+        limit = capacity[root]
+        if limit is None:
+            failures[str(path)] = _NO_BIN
+            return
+        remaining = limit - used.get(root, 0)
+        size = _size(path, info, limit)
+        if size > remaining:
+            failures[str(path)] = (
+                _TOO_LARGE if size > limit
+                else "Item exceeds the remaining Recycle Bin capacity for this request."
+            )
+            return
+        error = _recycle_item(path)
+    except pywintypes.error as exc:
+        error = _shell_error(0x80070000 | exc.winerror)
+    except OSError as exc:
+        error = _path_error(exc)
+    if error is not None:
+        failures[str(path)] = error
+        return
+    progress.moved += 1
+    used[root] = used.get(root, 0) + size
+    if is_dir:
+        moved_dirs.add(path)
+
+
+def _fail_rest(
+    paths: list[Path], failures: dict[str, str], progress: _Progress, reason: str
+) -> None:
+    for path in paths:
+        if path not in progress.finished:
+            failures[str(path)] = reason
+            progress.finished.add(path)
+
+
+def _run_worker(
+    paths: list[Path], recursive: bool, failures: dict[str, str], progress: _Progress
+) -> None:
+    """Run the Shell work on its own thread and return within the time limit.
+
+    If Windows does not finish an item, the call still returns and releases _BATCH_LOCK, so later
+    calls are not queued behind it. The worker starts no further item after the deadline.
+    """
+    if not _BATCH_LOCK.acquire(timeout=_TIME_LIMIT + _GRACE):
+        _fail_rest(paths, failures, progress, _BUSY)
+        return
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recycle-bin")
+    try:
+        future = worker.submit(_perform, paths, recursive, failures, progress)
+        future.result(timeout=max(0.0, progress.deadline - time.monotonic()) + _GRACE)
+    except TimeoutError:  # Before OSError, which it subclasses.
+        progress.deadline = 0.0  # The worker starts nothing more.
+    except (OSError, pywintypes.error):
+        _fail_rest(paths, failures, progress, "Could not isolate Recycle Bin confirmations.")
+    except pythoncom.com_error as exc:
+        _fail_rest(paths, failures, progress, _shell_error(exc.hresult))
+    finally:
+        worker.shutdown(wait=False)
+        _BATCH_LOCK.release()
 
 
 def recycle_paths(paths: list[str], *, recursive: bool = False) -> str:
@@ -335,16 +411,15 @@ def recycle_paths(paths: list[str], *, recursive: bool = False) -> str:
         elif path is not None:
             targets[path] = None
 
-    moved = included = 0
+    progress = _Progress(_TIME_LIMIT)
     if targets:
-        try:
-            with _BATCH_LOCK, ThreadPoolExecutor(max_workers=1, thread_name_prefix="recycle-bin") as worker:
-                moved, included = worker.submit(_perform, list(targets), recursive, failures).result()
-        except (OSError, pywintypes.error):
-            failures.update((str(path), "Could not isolate Recycle Bin confirmations.") for path in targets)
-        except pythoncom.com_error as exc:
-            failures.update((str(path), _shell_error(exc.hresult)) for path in targets)
+        _run_worker(list(targets), recursive, failures, progress)
+        # Whatever the worker did not reach is reported, never silently dropped.
+        for path in targets:
+            if path not in progress.finished and str(path) not in failures:
+                failures[str(path)] = _UNFINISHED if path == progress.current else _NOT_ATTEMPTED
 
+    moved, included = progress.moved, progress.included
     summary = f"Moved {moved} item{'s' if moved != 1 else ''} to the Recycle Bin."
     if included:
         summary += f" Included in a moved folder: {included}."
