@@ -419,12 +419,36 @@ class Tree:
 
             if is_kb_focusable:
                 child=node
+                visited_rids: set[tuple[int, ...]] = set()
                 try:
-                    while child.GetFirstChildControl() is not None:
+                    rid = child.GetRuntimeId()
+                    if rid:
+                        visited_rids.add(tuple(rid))
+                except Exception:
+                    pass
+                max_dom_correction_depth = 128
+                try:
+                    for _ in range(max_dom_correction_depth):
+                        next_child = child.GetFirstChildControl()
+                        if next_child is None:
+                            break
                         # Children from GetFirstChildControl() are NOT cached — use live access
                         if child.ControlTypeName in INTERACTIVE_CONTROL_TYPE_NAMES:
                             return None
-                        child=child.GetFirstChildControl()
+                        try:
+                            next_rid = next_child.GetRuntimeId()
+                            next_rid_key = tuple(next_rid) if next_rid else None
+                        except Exception:
+                            next_rid_key = None
+                        if next_rid_key is not None:
+                            if next_rid_key in visited_rids:
+                                logger.warning("Cycle detected in _dom_correction first-child walk; aborting.")
+                                return None
+                            visited_rids.add(next_rid_key)
+                        child = next_child
+                    else:
+                        logger.warning("Depth cap (%d) exceeded in _dom_correction; aborting.", max_dom_correction_depth)
+                        return None
                 except Exception:
                     return None
                 if child.ControlTypeName!='TextControl':

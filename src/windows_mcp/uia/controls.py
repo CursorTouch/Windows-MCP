@@ -1254,14 +1254,22 @@ class Control:
         for visibleRange in textPattern.GetVisibleRanges():
             wordRange = visibleRange.Clone()
             wordRange.ExpandToEnclosingUnit(TextUnit.Word, waitTime=0)
-            while wordRange.CompareEndpoints(
-                TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
-            ) < 0:
+            max_word_steps = 50_000
+            for _ in range(max_word_steps):
+                if wordRange.CompareEndpoints(
+                    TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
+                ) >= 0:
+                    break
                 text = wordRange.GetText(-1).strip()
                 if text:
                     yield text, wordRange
+                prevRange = wordRange.Clone()
                 moved = wordRange.Move(TextUnit.Word, 1, waitTime=0)
-                if moved == 0:
+                if moved <= 0:
+                    break
+                if wordRange.CompareEndpoints(
+                    TextPatternRangeEndpoint.Start, prevRange, TextPatternRangeEndpoint.Start
+                ) <= 0:
                     break
 
     def GetAllWordBoundingBoxes(self) -> List[Tuple[str, List[Rect]]] | None:
@@ -1619,23 +1627,42 @@ class Control:
         condition: Callable[[Control], bool], function(control: Control) -> bool.
         Return `Control` subclass or None.
         """
+        max_sibling_walk = 10_000
         if not forward:
             prev = self
-            while True:
+            visited_prev: set[tuple[int, ...]] = set()
+            for _ in range(max_sibling_walk):
                 prev = prev.GetPreviousSiblingControl()
-                if prev:
-                    if condition(prev):
-                        return prev
-                else:
+                if not prev:
                     break
+                try:
+                    rid = prev.GetRuntimeId()
+                    if rid:
+                        key = tuple(rid)
+                        if key in visited_prev:
+                            break
+                        visited_prev.add(key)
+                except Exception:
+                    pass
+                if condition(prev):
+                    return prev
         next_ = self
-        while True:
+        visited_next: set[tuple[int, ...]] = set()
+        for _ in range(max_sibling_walk):
             next_ = next_.GetNextSiblingControl()
-            if next_:
-                if condition(next_):
-                    return next_
-            else:
+            if not next_:
                 break
+            try:
+                rid = next_.GetRuntimeId()
+                if rid:
+                    key = tuple(rid)
+                    if key in visited_next:
+                        break
+                    visited_next.add(key)
+            except Exception:
+                pass
+            if condition(next_):
+                return next_
 
     def GetChildren(self) -> List["Control"]:
         """
@@ -1644,8 +1671,21 @@ class Control:
         if _ViewWalkerState.is_broken():
             return self._FindChildren()
         children = []
+        visited_rids: set[tuple[int, ...]] = set()
+        max_sibling_walk = 10_000
         child = self.GetFirstChildControl()
-        while child:
+        for _ in range(max_sibling_walk):
+            if not child:
+                break
+            try:
+                rid = child.GetRuntimeId()
+                if rid:
+                    key = tuple(rid)
+                    if key in visited_rids:
+                        break
+                    visited_rids.add(key)
+            except Exception:
+                pass
             children.append(child)
             child = child.GetNextSiblingControl()
         if not children and _ViewWalkerState.should_probe():
