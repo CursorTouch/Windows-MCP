@@ -48,12 +48,18 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     return instance
 
 
-def _window_at(monkeypatch: pytest.MonkeyPatch, enabled: bool, title: str = "") -> None:
+def _window_at(
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    title: str = "",
+    popup: int | None = None,
+) -> None:
     """Answer the Win32 queries as if the point sat on one window of a dialog owner."""
     monkeypatch.setattr(service.win32gui, "WindowFromPoint", lambda point: MAIN_WINDOW)
     monkeypatch.setattr(service.win32gui, "GetAncestor", lambda handle, flag: MAIN_WINDOW)
     monkeypatch.setattr(service.win32gui, "IsWindowEnabled", lambda handle: enabled)
-    popup = DIALOG_WINDOW if title else 0
+    if popup is None:
+        popup = DIALOG_WINDOW if title else 0
     monkeypatch.setattr(service.win32gui, "GetWindow", lambda handle, index: popup)
     monkeypatch.setattr(
         service.win32gui, "GetWindowText", lambda handle: title if handle == DIALOG_WINDOW else ""
@@ -68,39 +74,110 @@ def test_a_click_on_a_live_window_adds_no_warning(
     assert desktop.click(loc=[100, 200]) == ""
 
 
-def test_a_click_on_a_disabled_window_names_the_dialog(
+def test_a_click_on_a_disabled_window_is_refused_before_any_input(
     desktop: Desktop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A click at a window disabled by a modal dialog is dropped, so refuse it (#690)."""
     _window_at(monkeypatch, enabled=False, title="Sign in")
+    click = MagicMock(name="Click")
+    owner = MagicMock()
+    owner.checkpoint_current.return_value = None
+    monkeypatch.setattr(service.uia, "Click", click)
+    monkeypatch.setattr(service, "get_controller", lambda: owner)
 
-    warning = desktop.click(loc=[100, 200])
+    with pytest.raises(RuntimeError, match="Sign in"):
+        desktop.click(loc=[100, 200])
 
-    assert "disabled" in warning
-    assert "Sign in" in warning
+    click.assert_not_called()
+    owner.record_step_current.assert_not_called()
+
+
+@pytest.mark.parametrize("button", ["left", "right", "middle"])
+def test_every_click_button_is_refused_on_a_disabled_window(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch, button: str
+) -> None:
+    _window_at(monkeypatch, enabled=False, title="Synthetic dialog")
+    helpers = {name: MagicMock(name=name) for name in ("Click", "RightClick", "MiddleClick")}
+    for name, helper in helpers.items():
+        monkeypatch.setattr(service.uia, name, helper)
+
+    with pytest.raises(RuntimeError, match=r"\(100,200\) is disabled by the modal dialog"):
+        desktop.click(loc=[100, 200], button=button, clicks=2)
+
+    for helper in helpers.values():
+        helper.assert_not_called()
 
 
 def test_a_click_on_a_disabled_window_without_a_popup_still_warns(
     desktop: Desktop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _window_at(monkeypatch, enabled=False)
+    click = MagicMock(name="Click")
+    monkeypatch.setattr(service.uia, "Click", click)
 
     warning = desktop.click(loc=[100, 200])
 
     assert "modal dialog" in warning
     assert "''" not in warning
+    click.assert_called_once_with(100, 200)
+
+
+def test_an_untitled_popup_still_blocks_the_click(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window_at(monkeypatch, enabled=False, popup=DIALOG_WINDOW)
+    click = MagicMock(name="Click")
+    monkeypatch.setattr(service.uia, "Click", click)
+
+    with pytest.raises(RuntimeError, match="an open modal dialog"):
+        desktop.click(loc=[100, 200])
+
+    click.assert_not_called()
+
+
+def test_a_disabled_window_without_a_distinct_popup_still_warns(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window_at(monkeypatch, enabled=False, popup=MAIN_WINDOW)
+    click = MagicMock(name="Click")
+    monkeypatch.setattr(service.uia, "Click", click)
+
+    warning = desktop.click(loc=[100, 200])
+
+    assert "modal dialog" in warning
+    assert "''" not in warning
+    click.assert_called_once_with(100, 200)
+
+
+def test_a_click_that_opens_its_own_dialog_is_not_refused(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both checks run before the click, so a dialog it opens cannot look like a block."""
+    state = {"enabled": True}
+    _window_at(monkeypatch, enabled=True)
+    monkeypatch.setattr(service.win32gui, "IsWindowEnabled", lambda handle: state["enabled"])
+    click = MagicMock(name="Click")
+    click.side_effect = lambda *args, **kwargs: state.update(enabled=False)
+    monkeypatch.setattr(service.uia, "Click", click)
+
+    assert desktop.click(loc=[100, 200]) == ""
+    click.assert_called_once_with(100, 200)
 
 
 def test_a_failing_window_lookup_does_not_break_the_click(
     desktop: Desktop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The click already happened; a Win32 hiccup while explaining it must not surface."""
+    """A Win32 hiccup while checking the target must not block the click."""
 
     def boom(*args: object) -> None:
         raise OSError("window is gone")
 
+    click = MagicMock(name="Click")
     monkeypatch.setattr(service.win32gui, "WindowFromPoint", boom)
+    monkeypatch.setattr(service.uia, "Click", click)
 
     assert desktop.click(loc=[100, 200]) == ""
+    click.assert_called_once_with(100, 200)
 
 
 def test_hover_only_reports_no_warning(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> None:
