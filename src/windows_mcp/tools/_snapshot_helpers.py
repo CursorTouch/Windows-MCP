@@ -190,10 +190,8 @@ def capture_desktop_state(
         desktop_state_ms = (time.perf_counter() - stage_started_at) * 1000
         stage_started_at = time.perf_counter()
 
-    interactive_elements = desktop_state.tree_state.interactive_elements_to_string()
-    scrollable_elements = desktop_state.tree_state.scrollable_elements_to_string()
-    semantic_tree = desktop_state.tree_state.semantic_tree_to_string()
     if use_ui_tree:
+        semantic_tree = desktop_state.tree_state.semantic_tree_to_string()
         windows = desktop_state.windows_to_string()
         active_window = desktop_state.active_window_to_string()
     else:
@@ -235,8 +233,6 @@ def capture_desktop_state(
 
     return {
         "desktop_state": desktop_state,
-        "interactive_elements": interactive_elements,
-        "scrollable_elements": scrollable_elements,
         "semantic_tree": semantic_tree,
         "windows": windows,
         "active_window": active_window,
@@ -255,8 +251,6 @@ def build_snapshot_response(
     saved_path: str | None = None,
 ):
     desktop_state = capture_result["desktop_state"]
-    interactive_elements = capture_result["interactive_elements"]
-    scrollable_elements = capture_result["scrollable_elements"]
     semantic_tree = capture_result["semantic_tree"]
     windows = capture_result["windows"]
     active_window = capture_result["active_window"]
@@ -267,16 +261,12 @@ def build_snapshot_response(
     # Some applications (e.g. VS Code) embed Unicode Private Use Area characters in the
     # Automation Element Name property of certain UI elements (e.g. navigation bar items in VS Code).
     # These characters can cause display issues, so we strip them out before rendering.
-    interactive_elements = remove_private_use_chars(interactive_elements)
-    scrollable_elements = remove_private_use_chars(scrollable_elements)
     semantic_tree = remove_private_use_chars(semantic_tree)
 
     # Emoji reach us from UIA as raw UTF-16 surrogate pairs. Left alone they make
     # the strict UTF-8 JSON encoder reject the entire response, so every string
     # heading into it is repaired -- window titles included, since an emoji in a
     # window title is enough to take the whole snapshot down.
-    interactive_elements = repair_surrogates(interactive_elements)
-    scrollable_elements = repair_surrogates(scrollable_elements)
     semantic_tree = repair_surrogates(semantic_tree)
     windows = repair_surrogates(windows)
     active_window = repair_surrogates(active_window)
