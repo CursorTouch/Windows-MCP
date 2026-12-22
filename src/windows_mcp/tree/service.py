@@ -1059,6 +1059,9 @@ class Tree:
                 return window_name
 
     def get_nodes(self, handle: int, is_browser:bool=False, wait_time:float=0, use_dom:bool=False) -> tuple[list[TreeElementNode],list[ScrollElementNode],list[TextElementNode],Optional[SemanticNode]]:
+        if use_dom and not is_browser:
+            logger.debug("[Tree] Skipping non-browser window %s in use_dom mode", handle)
+            return ([], [], [], None)
         if wait_time > 0:
             sleep(wait_time)
         try:
@@ -1179,10 +1182,7 @@ class Tree:
                         ))
 
             if use_dom:
-                if is_browser:
-                    return (dom_interactive_nodes, scrollable_nodes, dom_informative_nodes, window_sem_node)
-                else:
-                    return ([], [], [], None)
+                return (dom_interactive_nodes, scrollable_nodes, dom_informative_nodes, window_sem_node)
             else:
                 interactive_nodes.extend(dom_interactive_nodes)
                 return (interactive_nodes, scrollable_nodes, dom_informative_nodes, window_sem_node)
