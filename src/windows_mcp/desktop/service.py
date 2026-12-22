@@ -1126,8 +1126,10 @@ class Desktop:
             # while reducing key-loss; each character is a cancellation point.
             for ch in text:
                 owner.checkpoint_current()
-                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0.05)
+                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0)
                 owner.record_step_current()
+            if text:
+                sleep(0.05)
         if clear or text:
             note, landed = self._read_back(target, text, clear, has_control_chars)
             notes.append(note)
@@ -1145,6 +1147,8 @@ class Desktop:
     _ES_MULTILINE = 0x0004
     _ES_PASSWORD = 0x0020
     _READ_BACK_LIMIT = 200
+    # A slow app can still be working through the keys when the last one is sent.
+    _LATE_TEXT_SECONDS = 1.0
 
     @staticmethod
     def _focused_control():
@@ -1362,18 +1366,29 @@ class Desktop:
                 f"Could not read the text back: the focused element is {self._describe(control)}.",
                 True,
             )
+        wanted = self._letters_and_digits(text)
+        deadline = perf_counter() + self._LATE_TEXT_SECONDS
+        while not has_control_chars:
+            # Text with no letter or digit (only symbols) has nothing left to compare, so
+            # it is compared as typed, ignoring case.
+            landed = (
+                wanted in self._letters_and_digits(value)
+                if wanted
+                else text.casefold() in value.casefold()
+            )
+            # In a cleared field, only the start of the text means the rest is on its way.
+            partial = clear and value != text and text.startswith(value)
+            if (landed and not partial) or perf_counter() >= deadline:
+                break
+            sleep(0.05)
+            later = self._read_value(control)
+            if later is None:
+                break
+            value = later
         limit = self._READ_BACK_LIMIT
         shown = value if len(value) <= limit else value[:limit] + "…"
         if has_control_chars:
             return f"Field reads back '{shown}'.", True
-        wanted = self._letters_and_digits(text)
-        # Text with no letter or digit (only symbols) has nothing left to compare, so
-        # it is compared as typed, ignoring case.
-        landed = (
-            wanted in self._letters_and_digits(value)
-            if wanted
-            else text.casefold() in value.casefold()
-        )
         if not landed:
             note = f"The typed text did not arrive: the field reads back '{shown}'."
             if self._ime_composition_pending(control):
