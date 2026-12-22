@@ -24,23 +24,23 @@ logger = logging.getLogger(__name__)
 COMMAND_TIMED_OUT = -1
 
 
-def _timeout_partial_output(exc: subprocess.TimeoutExpired) -> str:
+def _timeout_partial_output(
+    exc: subprocess.TimeoutExpired, combine: Callable[[str, str], str] | None = None
+) -> str:
     """Decode whatever the timed-out command printed before it was ended.
 
     ``run_with_graceful_timeout`` refills ``exc.stdout``/``exc.stderr`` with the
     output gathered during its graceful-shutdown attempts; the plain timeout
     path used to drop it.
     """
-    chunks: list[str] = []
+    streams: list[str] = []
     for stream in (exc.stdout, exc.stderr):
-        if not stream:
-            continue
         if isinstance(stream, bytes):
             stream = stream.decode("utf-8", errors="replace")
-        chunk = decode_clixml(stream).strip()
-        if chunk:
-            chunks.append(chunk)
-    return "\n".join(chunks)
+        streams.append(decode_clixml(stream or "").strip())
+    if combine is not None:
+        return combine(*streams)
+    return "\n".join(filter(None, streams))
 
 
 def _read_reg_env(hkey: int, subkey: str) -> tuple[dict[str, str], str, str]:
@@ -251,6 +251,7 @@ class PowerShellExecutor:
         shell: str | None = None,
         *,
         on_output: Callable[[str, bytes], None] | None = None,
+        combine: Callable[[str, str], str] | None = None,
     ) -> tuple[str, int]:
         """Run *command* in PowerShell and return its output and exit status.
 
@@ -261,6 +262,9 @@ class PowerShellExecutor:
             on_output: Optional callback that sees the raw output as it arrives
                 (``run_with_graceful_timeout``'s ``on_output``), for reporting
                 progress while the command runs. It does not change the result.
+            combine: Optional function that makes the output from the text of stdout
+                and stderr. By default the output is stdout, or stderr when stdout is
+                empty, which suits callers that parse the output of a command of their own.
 
         Returns:
             The output and the exit status, or ``COMMAND_TIMED_OUT`` when the
@@ -310,7 +314,7 @@ class PowerShellExecutor:
             if isinstance(stderr, bytes):
                 stderr = stderr.decode("utf-8", errors="replace")
             stderr = decode_clixml(stderr or "")
-            output = stdout or stderr
+            output = combine(stdout, stderr) if combine is not None else stdout or stderr
             # If the command failed with "Access is denied" and we aren't elevated, add a helpful hint
             if result.returncode != 0 and "Access is denied" in output and not is_elevated():
                 output += (
@@ -325,7 +329,7 @@ class PowerShellExecutor:
             # than for a command that ran and failed. Include how long it ran
             # and whatever it printed before ending.
             elapsed = perf_counter() - started_at
-            partial = _timeout_partial_output(exc)
+            partial = _timeout_partial_output(exc, combine)
             message = (
                 f"Command execution timed out after {elapsed:.1f}s (timeout limit: {timeout}s)"
             )
