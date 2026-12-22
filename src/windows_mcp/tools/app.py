@@ -83,7 +83,7 @@ def register(mcp, *, get_desktop, get_analytics):
             readOnlyHint=False,
             destructiveHint=True,
             idempotentHint=False,
-            openWorldHint=False,
+            openWorldHint=True,
         ),
     )
     @with_analytics(get_analytics(), "App-Tool", run_sync_in_thread=False)
