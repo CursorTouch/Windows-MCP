@@ -292,11 +292,16 @@ class ControlCoordinator:
             self._motion_since = time.monotonic()
         if state != "takeover_pending":
             self._fast_pending = False
-        self._suppress = self._visual_armed and not self._emergency
+        suppress = self._visual_armed and not self._emergency
         if self._stop.is_set():
-            self._suppress = False
+            suppress = False
             self.input_ledger.block_new()
-        self._deadline = time.monotonic() + 1.0 if self._suppress else 0.0
+        # Hooks read _suppress, then _deadline, without our lock. Publish a new deadline
+        # first and leave the old one when suppression ends: resetting it would look like
+        # an expired deadline to a hook that has just read _suppress as True.
+        if suppress:
+            self._deadline = time.monotonic() + 1.0
+        self._suppress = suppress
         # Each state has its own worker cadence: re-plan the worker's wait now.
         self._release_requested.set()
         return True
@@ -549,7 +554,6 @@ class ControlCoordinator:
             return
         self._stop.set()  # Publish shutdown before revoking input permissions.
         self._suppress = False
-        self._deadline = 0.0
         self.input_ledger.block_new()
         self._release_requested.set()  # Wake the watchdog before joining it.
         self._wake_pump()  # The pump may be parked until its next hook rotation.
