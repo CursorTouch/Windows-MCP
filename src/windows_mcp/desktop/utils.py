@@ -10,6 +10,7 @@ from win32com.shell import shell
 __all__ = [
     "resolve_known_folder_guid_path",
     "remove_private_use_chars",
+    "normalize_window_title",
     "repair_surrogates",
     "is_elevated",
     "as_bool",
@@ -134,6 +135,20 @@ _PRIVATE_USE_RE = re.compile(
 def remove_private_use_chars(text: str) -> str:
     """Remove Unicode Private Use Area characters that may cause rendering issues."""
     return _PRIVATE_USE_RE.sub('', text)
+
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+
+
+def normalize_window_title(text: str | None) -> str:
+    """Case-fold a window title for comparison, dropping invisible characters.
+
+    Microsoft Edge puts U+200B between "Microsoft" and "Edge" in its window
+    title, so a plain substring test for "Microsoft Edge" never matches.
+    """
+    if not text:
+        return ""
+    return _ZERO_WIDTH_RE.sub("", remove_private_use_chars(text)).casefold()
 
 
 _SURROGATE_RE = re.compile(r'[\ud800-\udfff]')

@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
+    normalize_window_title,
     remove_private_use_chars,
     repair_surrogates,
 )
@@ -124,13 +125,21 @@ def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
         yield getattr(node, "text", "")
 
 
+def _window_name_matches(actual: object | None, expected: str | None) -> bool:
+    if expected is None:
+        return True
+    if actual is None:
+        return False
+    return normalize_window_title(expected) in normalize_window_title(str(actual))
+
+
 def _node_matches(node: Any, text: str | None, window_name: str | None) -> bool:
     metadata: dict[str, object] = getattr(node, "metadata", {})
     return (
         _text_matches(getattr(node, "name", ""), text)
         or _text_matches(getattr(node, "control_type", ""), text)
         or _metadata_text_matches(metadata, text)
-    ) and _text_matches(getattr(node, "window_name", ""), window_name)
+    ) and _window_name_matches(getattr(node, "window_name", ""), window_name)
 
 
 def _matches_wait_condition(
@@ -153,7 +162,7 @@ def _matches_wait_condition(
                 "active window was not listed: it belongs to the program that launched this server"
             )
         active_name = active_window.name if active_window else ""
-        if _text_matches(active_name, expected):
+        if _window_name_matches(active_name, expected):
             return True, f"active window matched {active_name!r}"
         return False, f"active window was {active_name!r}"
 
@@ -497,11 +506,19 @@ def register(
 
         while True:
             attempts += 1
+            scope_window_name = None
+            if window_name and normalized in {
+                "element_exists",
+                "element_enabled",
+                "focused_element",
+            }:
+                scope_window_name = window_name
             desktop_state = desktop.get_state(
                 use_vision=False,
                 use_dom=use_dom_bool,
                 use_ui_tree=True,
                 use_annotation=False,
+                tree_window_name=scope_window_name,
             )
             matched, last_detail = _matches_wait_condition(
                 desktop_state=desktop_state,
