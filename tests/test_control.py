@@ -270,6 +270,80 @@ def test_small_movement_does_not_change_owner_while_button_held(monkeypatch):
     assert owner.status()["state"] == "ai"
 
 
+@pytest.mark.parametrize("device", ["keyboard", "mouse"])
+@pytest.mark.parametrize("release", [True, False], ids=["released", "expired"])
+def test_hook_deadline_during_release(monkeypatch, device, release):
+    owner = ready_controller()
+    token = owner.begin_call("Click")
+    deadline = owner._deadline
+    assert owner._suppress and deadline > 0
+    next_hook = Mock(return_value=7)
+    monkeypatch.setattr(control._user32, "CallNextHookEx", next_hook)
+
+    def check_time():
+        if clock.monotonic.call_count == 1:
+            return deadline - 0.5  # Physical event timestamp.
+        # End the lease between the suppression check and the deadline read.
+        if release:
+            owner.release()
+            return deadline - 0.5
+        return deadline + 1
+
+    clock = Mock()
+    clock.monotonic.side_effect = check_time
+    monkeypatch.setattr(control.control_hooks, "time", clock)
+    if device == "keyboard":
+        data = control._KeyHookData()
+        data.vkCode = 0x87
+        hook, message = owner._physical_key, 0x100
+    else:
+        data = control._MouseHookData()
+        hook, message = owner._physical_mouse, 0x201
+    try:
+        assert hook(0, message, ctypes.addressof(data)) == 7
+        next_hook.assert_called_once()
+        assert not owner._suppress
+        assert owner._emergency is (not release)
+        assert owner.status()["state"] == ("user" if release else "unavailable")
+    finally:
+        owner.end_call(token)
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["renew", "new_session"])
+def test_hook_rechecks_expired_deadline_after_lease_change(restart):
+    from windows_mcp.desktop.control_worker import refresh_deadline
+
+    owner = ready_controller()
+    token = owner.begin_call("Click")
+    original = token
+
+    class ExpiredDeadline(float):
+        def __lt__(self, now):
+            # The hook has read the old deadline. Resume it after the worker
+            # renews this lease or a new session replaces it.
+            nonlocal token
+            if restart:
+                owner.release()
+                owner.end_call(token)
+                token = owner.begin_call("Click")
+            else:
+                refresh_deadline(owner, now)
+            return super().__lt__(now)
+
+    owner._deadline = ExpiredDeadline(0)
+    try:
+        suppress = control.control_hooks._should_suppress(owner)
+        assert not owner._emergency
+        assert (token != original) is restart
+        assert suppress is (not restart)
+        owner.checkpoint(token)
+        if restart:
+            with pytest.raises(control.ControlBlocked, match="CONTROL_PREEMPTED"):
+                owner.checkpoint(original)
+    finally:
+        owner.end_call(token)
+
+
 def test_small_movement_preserves_current_call(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])

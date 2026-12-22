@@ -31,6 +31,23 @@ _DBE_MODE_VKS = range(0xF0, 0xF7)
 _KOREAN_IME_VKS = frozenset({0x15, 0x19})
 
 
+def _should_suppress(owner: Any) -> bool:
+    generation = owner._generation
+    if not owner._suppress or owner._emergency:
+        return False
+    now = time.monotonic()
+    expired = now > owner._deadline
+    # A release clears suppression before zeroing the deadline. A replacement
+    # session can already be suppressing again when this callback resumes.
+    if not owner._suppress or owner._emergency or owner._generation != generation:
+        return False
+    # The watchdog can renew the deadline without changing the generation.
+    if expired and now > owner._deadline:
+        owner._fail_open()
+        return False
+    return True
+
+
 def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
     """Handle a physical mouse hook callback without waiting on other threads."""
     if code < 0:
@@ -63,12 +80,11 @@ def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
                 owner._mouse_down.discard(button[0])
         if active:
             owner._queue(("point", data.pt.x, data.pt.y, int(wparam)))
-        if owner._suppress and not owner._emergency:
-            # Suppression can start between a forwarded down and its up.
-            if time.monotonic() > owner._deadline:
-                owner._fail_open()
-            elif not (button and not button[1] and button[0] in owner._delivered_mouse):
-                return 1
+        # Suppression can start between a forwarded down and its up.
+        if _should_suppress(owner) and not (
+            button and not button[1] and button[0] in owner._delivered_mouse
+        ):
+            return 1
     except Exception:
         owner._fail_open()
     result = _user32.CallNextHookEx(owner._mouse_hook, code, wparam, lparam)
@@ -133,11 +149,8 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
             owner._queue(("hotkey",))
             return 1
         owner._queue(("key",))
-        if owner._suppress and not owner._emergency:
-            if time.monotonic() > owner._deadline:
-                owner._fail_open()
-            elif down or vk not in owner._delivered_keys:
-                return 1
+        if _should_suppress(owner) and (down or vk not in owner._delivered_keys):
+            return 1
     except Exception:
         owner._fail_open()
     result = _user32.CallNextHookEx(owner._key_hook, code, wparam, lparam)
