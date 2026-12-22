@@ -1399,49 +1399,27 @@ class Desktop:
             raise ValueError("wheel_times must be 1 or more")
         if loc:
             self.move(loc)
+        def _wheel_steps(wheel_fn) -> None:
+            for i in range(wheel_times):
+                owner.checkpoint_current()
+                wheel_fn(1, waitTime=0.0 if i < wheel_times - 1 else uia.OPERATION_WAIT_TIME)
+                owner.record_step_current()
+
         match type:
             case "vertical":
-                match direction:
-                    case "up":
-                        for _ in range(wheel_times):
-                            owner.checkpoint_current()
-                            uia.WheelUp(1)
-                            owner.record_step_current()
-                    case "down":
-                        for _ in range(wheel_times):
-                            owner.checkpoint_current()
-                            uia.WheelDown(1)
-                            owner.record_step_current()
+                _wheel_steps(uia.WheelUp if direction == "up" else uia.WheelDown)
             case "horizontal":
-                match direction:
-                    case "left":
-                        try:
-                            owner.input_ledger.press(
-                                "key:shift",
-                                lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
-                            )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelUp(1)
-                                owner.record_step_current()
-                        finally:
-                            owner.input_ledger.release("key:shift")
-                    case "right":
-                        try:
-                            owner.input_ledger.press(
-                                "key:shift",
-                                lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
-                            )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelDown(1)
-                                owner.record_step_current()
-                        finally:
-                            owner.input_ledger.release("key:shift")
+                wheel_fn = uia.WheelUp if direction == "left" else uia.WheelDown
+                try:
+                    owner.input_ledger.press(
+                        "key:shift",
+                        lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
+                        lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
+                        lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
+                    )
+                    _wheel_steps(wheel_fn)
+                finally:
+                    owner.input_ledger.release("key:shift")
 
     def _normalize_drag_duration(self, duration: float | int | str | None) -> float | None:
         if duration is None:
