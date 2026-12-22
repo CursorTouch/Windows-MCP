@@ -528,6 +528,7 @@ For MCP clients that use OAuth (e.g. Claude Desktop) instead of a static API key
 windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   --ssl-certfile ~/.windows-mcp/cert.pem \
   --ssl-keyfile  ~/.windows-mcp/key.pem \
+  --oauth-public-url "https://<host>:8000" \
   --oauth-client-id my-client \
   --oauth-client-secret my-secret
 ```
@@ -550,7 +551,7 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
 
 The OAuth server exposes:
 - `GET /.well-known/oauth-authorization-server` — authorization server metadata (RFC 8414)
-- `GET /.well-known/oauth-protected-resource` (plus transport path suffix such as `/mcp` or `/sse`) — protected resource metadata (RFC 9728), advertised via `WWW-Authenticate` on `401` responses
+- With `--oauth-public-url`: `GET /.well-known/oauth-protected-resource` (plus transport path suffix such as `/mcp` or `/sse`) — protected resource metadata (RFC 9728), advertised via `WWW-Authenticate` on `401` responses
 - `GET /oauth/authorize` — Authorization Code + PKCE (`S256` required)
 - `POST /oauth/token` — token exchange (client secret required)
 - `POST /oauth/register` — disabled; clients must be pre-provisioned
@@ -563,8 +564,12 @@ windows-mcp serve --transport streamable-http --host 127.0.0.1 --port 8000 \
   --oauth-client-id my-client \
   --oauth-client-secret my-secret \
   --oauth-public-url https://mcp.example.com \
-  --oauth-allowed-redirect-uris https://chatgpt.com/connector_platform_oauth_redirect
+  --oauth-allowed-redirect-uris https://chatgpt.com/connector/oauth/example-callback-id
 ```
+
+Both options require an OAuth client ID and secret. Without a public URL, the server keeps legacy discovery so clients can use either loopback hostname. For RFC 9728 discovery, set the public URL to the exact base URL your client uses, including any port and proxy prefix.
+
+For ChatGPT, copy the **exact production redirect URI** from the MCP server management page. This server does not return `iss` in authorization responses, so new connections normally use `https://chatgpt.com/connector/oauth/{callback_id}`. Replace the example ID in the CLI and TOML snippets with the actual value. Older connections may show a stable URI. Allow only the URI shown for your connection. See [OpenAI authentication](https://developers.openai.com/plugins/build/auth) and [security considerations](SECURITY.md#oauth-access).
 
 - `--oauth-public-url` sets the public `issuer` and endpoint base URL returned in `.well-known` metadata and `WWW-Authenticate` headers, and allows that hostname in `Host` header validation when bound to a loopback interface.
 - `--oauth-allowed-redirect-uris` adds exact-match HTTPS redirect URIs alongside loopback `http(s)` URIs.
@@ -613,7 +618,7 @@ cors_origins        = ["https://my-client.example.com"]   # optional — browser
 oauth_client_id             = "my-client"      # optional — enables OAuth 2.0 + PKCE
 oauth_client_secret         = "my-secret"
 oauth_public_url            = "https://mcp.example.com"  # optional — public base URL behind a reverse proxy
-oauth_allowed_redirect_uris = ["https://chatgpt.com/connector_platform_oauth_redirect"]  # optional — extra exact HTTPS redirect URIs
+oauth_allowed_redirect_uris = ["https://chatgpt.com/connector/oauth/example-callback-id"]  # optional — extra exact HTTPS redirect URIs
 
 [tools]
 exclude = ["PowerShell", "Registry"]   # disable specific tools

@@ -16,6 +16,12 @@ Windows-MCP is **NOT** a sandboxed or isolated tool. It interacts **directly wit
 - **No Safety Net**: There is no intermediate layer, simulation, or preview mode
 - **User Permissions**: The MCP server operates on behalf of the user running it
 
+### OAuth access
+
+The built-in `/oauth/authorize` endpoint has no separate user login or consent screen. Anyone with the client ID and secret can complete the OAuth flow and use enabled tools with the Windows account's privileges, potentially taking full control of the PC. Use a unique, high-entropy secret, protect the credentials, and rotate them immediately if exposed. Use TLS and allow only exact, trusted HTTPS callbacks for hosted clients.
+
+Access tokens expire after one hour. The server issues no refresh tokens, so clients must repeat authorization every hour.
+
 ### Irreversible and Destructive Changes
 
 Many operations performed by Windows-MCP **CANNOT BE UNDONE**:

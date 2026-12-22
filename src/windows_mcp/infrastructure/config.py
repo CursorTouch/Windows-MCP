@@ -206,20 +206,19 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
             _strict_string(security["oauth_client_secret"], "security.oauth_client_secret") or None
         )
     if "oauth_public_url" in security:
-        raw_public_url = (
-            _strict_string(security["oauth_public_url"], "security.oauth_public_url") or None
-        )
-        if raw_public_url is not None:
-            try:
-                cfg.security.oauth_public_url = validate_oauth_public_url(raw_public_url)
-            except ValueError as exc:
-                raise ValueError(f"security.oauth_public_url: {exc}") from None
+        raw_public_url = _strict_string(security["oauth_public_url"], "security.oauth_public_url")
+        try:
+            cfg.security.oauth_public_url = validate_oauth_public_url(raw_public_url)
+        except ValueError as exc:
+            raise ValueError(f"security.oauth_public_url: {exc}") from None
     if "oauth_allowed_redirect_uris" in security:
         raw_redirect_uris = _list_of_strings(
             security["oauth_allowed_redirect_uris"], "security.oauth_allowed_redirect_uris"
         )
         try:
             cfg.security.oauth_allowed_redirect_uris = parse_oauth_redirect_uris(raw_redirect_uris)
+            if not cfg.security.oauth_allowed_redirect_uris:
+                raise ValueError("expected at least one redirect URI")
         except ValueError as exc:
             raise ValueError(f"security.oauth_allowed_redirect_uris: {exc}") from None
 

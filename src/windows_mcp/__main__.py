@@ -932,7 +932,15 @@ def serve(
     if bool(ssl_certfile) != bool(ssl_keyfile):
         raise click.ClickException("--ssl-certfile and --ssl-keyfile must be provided together.")
 
-    if bool(oauth_client_id) != bool(oauth_client_secret):
+    remote_oauth = (
+        raw_oauth_public_url is not None
+        or bool(cli_oauth_redirect_uris)
+        or _param_explicit(ctx, "oauth_public_url")
+        or _param_explicit(ctx, "oauth_allowed_redirect_uris")
+    )
+    if (remote_oauth or oauth_client_id or oauth_client_secret) and not (
+        (oauth_client_id or "").strip() and (oauth_client_secret or "").strip()
+    ):
         raise click.ClickException(
             "OAuth requires both --oauth-client-id and --oauth-client-secret."
         )
@@ -1003,8 +1011,14 @@ def serve(
         oauth_store = OAuthStore()
         scheme = "https" if (ssl_certfile and ssl_keyfile) else "http"
         issuer = parsed_oauth_public_url or f"{scheme}://{_client_host(host)}:{port}"
-        resource_path = "/mcp" if transport == Transport.STREAMABLE_HTTP.value else "/sse"
-        oauth_resource_metadata_url = build_protected_resource_metadata_url(issuer, resource_path)
+        # A bind host cannot identify the client's resource (localhost vs 127.0.0.1).
+        # Preserve legacy discovery unless the operator supplies a canonical URL.
+        resource_path = None
+        if parsed_oauth_public_url:
+            resource_path = "/mcp" if transport == Transport.STREAMABLE_HTTP.value else "/sse"
+            oauth_resource_metadata_url = build_protected_resource_metadata_url(
+                issuer, resource_path
+            )
         routes = build_oauth_routes(
             store=oauth_store,
             issuer=issuer,

@@ -853,3 +853,85 @@ def test_serve_oauth_options_precedence_and_validation(monkeypatch, tmp_path):
     )
     assert bad_redirect.exit_code != 0
     assert "Invalid --oauth-allowed-redirect-uris" in bad_redirect.output
+
+
+
+@pytest.mark.parametrize("source", ["cli", "env", "toml"])
+@pytest.mark.parametrize("options", ["url", "redirect", "both"])
+@pytest.mark.parametrize("credential", [None, "client_id", "client_secret"])
+def test_remote_options_require_credentials(monkeypatch, tmp_path, source, options, credential):
+    settings = {}
+    if options != "redirect":
+        settings["oauth_public_url"] = "https://mcp.example.com"
+    if options != "url":
+        settings["oauth_allowed_redirect_uris"] = "https://client.example.com/cb"
+    if credential:
+        settings[f"oauth_{credential}"] = "demo"
+
+    cfg = tmp_path / "config.toml"
+    args = ["serve", "--config", str(cfg), "--transport", "streamable-http", "--host", "127.0.0.1"]
+    env = {
+        f"WINDOWS_MCP_OAUTH_{key}": None
+        for key in ("CLIENT_ID", "CLIENT_SECRET", "PUBLIC_URL", "ALLOWED_REDIRECT_URIS")
+    }
+    lines = ["[security]"]
+    for key, value in settings.items():
+        if source == "cli":
+            args.extend(["--" + key.replace("_", "-"), value])
+        elif source == "env":
+            env["WINDOWS_MCP_" + key.upper()] = value
+        elif key == "oauth_allowed_redirect_uris":
+            lines.append(f'{key} = ["{value}"]')
+        else:
+            lines.append(f'{key} = "{value}"')
+    cfg.write_text("\n".join(lines), encoding="utf-8")
+    monkeypatch.setattr(cli, "_run_server", lambda **kw: pytest.fail("started server"))
+    result = CliRunner().invoke(cli.main, args, env=env)
+    assert result.exit_code == 1
+    assert "requires both --oauth-client-id and --oauth-client-secret" in result.output
+
+
+def test_local_oauth_keeps_legacy_discovery(monkeypatch):
+    monkeypatch.setattr(cli, "discover_config_path", lambda path: None)
+    started = {}
+    monkeypatch.setattr(cli, "_run_server", lambda **kw: started.update(kw))
+    args = [
+        "serve",
+        "--transport",
+        "streamable-http",
+        "--oauth-client-id",
+        CLIENT_ID,
+        "--oauth-client-secret",
+        CLIENT_SECRET,
+    ]
+    result = CliRunner().invoke(
+        cli.main,
+        args,
+        env={
+            "WINDOWS_MCP_OAUTH_PUBLIC_URL": None,
+            "WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS": None,
+        },
+    )
+    assert result.exit_code == 0, result.output
+    assert started["oauth_resource_metadata_url"] is None
+    paths = started["oauth_public_paths"]
+    assert "/.well-known/oauth-authorization-server" in paths
+    assert not any("oauth-protected-resource" in path for path in paths)
+
+
+def test_authorizing_again_discards_only_expired_codes(oauth_client):
+    client, store = oauth_client
+    _, challenge = _pkce_pair()
+    expired = _mint_code(client, challenge)
+    active = _mint_code(client, challenge)
+    store.codes[expired].expires_at = 0
+    latest = _mint_code(client, challenge)
+    assert set(store.codes) == {active, latest}
+
+
+@pytest.mark.parametrize("setting", ['oauth_public_url = ""', "oauth_allowed_redirect_uris = []"])
+def test_empty_remote_config_is_rejected(tmp_path, setting):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f"[security]\n{setting}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="security.oauth_"):
+        cli.load_config(cfg)

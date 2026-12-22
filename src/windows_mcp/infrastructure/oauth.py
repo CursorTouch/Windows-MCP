@@ -11,6 +11,7 @@ Supports:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Sequence
 import hashlib
 import base64
@@ -61,7 +62,7 @@ class OAuthStore:
 
     def __init__(self) -> None:
         self.clients: dict[str, RegisteredClient] = {}
-        self.codes: dict[str, AuthorizationCode] = {}
+        self.codes: OrderedDict[str, AuthorizationCode] = OrderedDict()
         self.tokens: dict[str, AccessToken] = {}
 
 
@@ -355,6 +356,14 @@ def build_oauth_routes(
         if redirect_uri not in client.redirect_uris:
             client.redirect_uris.append(redirect_uri)
 
+        # Codes are inserted in expiry order with the same lifetime.
+        now = time.time()
+        while store.codes:
+            oldest = next(iter(store.codes))
+            if store.codes[oldest].expires_at > now:
+                break
+            del store.codes[oldest]
+
         code = secrets.token_urlsafe(32)
         store.codes[code] = AuthorizationCode(
             code=code,
@@ -362,7 +371,7 @@ def build_oauth_routes(
             redirect_uri=redirect_uri,
             code_challenge=code_challenge,
             code_challenge_method=code_challenge_method,
-            expires_at=time.time() + CODE_LIFETIME,
+            expires_at=now + CODE_LIFETIME,
         )
 
         sep = "&" if "?" in redirect_uri else "?"
@@ -442,7 +451,7 @@ def build_oauth_routes(
                 {"error": "invalid_grant", "error_description": "redirect_uri mismatch"}, status_code=400
             )
 
-        if time.time() > auth_code.expires_at:
+        if time.time() >= auth_code.expires_at:
             del store.codes[code_value]
             return JSONResponse(
                 {"error": "invalid_grant", "error_description": "code expired"}, status_code=400
@@ -473,15 +482,18 @@ def build_oauth_routes(
 
     routes: dict = {
         "/.well-known/oauth-authorization-server": (metadata, ["GET"]),
-        "/.well-known/oauth-protected-resource": (
-            _make_protected_resource_handler(normalized_issuer),
-            ["GET"],
-        ),
         "/oauth/register": (register, ["POST"]),
         "/oauth/authorize": (authorize, ["GET"]),
         "/oauth/token": (token, ["POST"]),
     }
 
+    if resource_path is None:
+        return routes
+
+    routes["/.well-known/oauth-protected-resource"] = (
+        _make_protected_resource_handler(normalized_issuer),
+        ["GET"],
+    )
     if issuer_path:
         routes[f"/.well-known/oauth-authorization-server{issuer_path}"] = (metadata, ["GET"])
         routes[f"/.well-known/oauth-protected-resource{issuer_path}"] = (
