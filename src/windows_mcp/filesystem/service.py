@@ -47,6 +47,21 @@ def _bom_encoding(file_path: Path, encoding: str) -> str:
     return encoding
 
 
+# A NUL among this many leading characters marks a file as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+
+def _is_binary(head: str) -> bool:
+    """Return whether a file is binary, given the decoded characters it starts with.
+
+    Images, archives, Office files and programs have NUL bytes near the start. Text has
+    none once it is decoded with the right encoding, UTF-16 included, except that some
+    text files, such as the RTF licenses in Windows, end with one. A PDF may have none,
+    so its signature counts.
+    """
+    return head.startswith('%PDF-') or '\0' in (head.rstrip('\0') or head)
+
+
 # Codecs that continue a file after its BOM: appended text must not repeat the
 # BOM, and must keep the byte order the file already uses.
 _BOM_APPEND_ENCODINGS = (
@@ -101,6 +116,14 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
     try:
         encoding = _bom_encoding(file_path, encoding)
         with open(file_path, 'r', encoding=encoding, errors='replace') as f:
+            if _is_binary(f.read(_BINARY_CHECK_CHARS)):
+                return (
+                    f'Error: Not a text file: {file_path}. It looks binary, such as an image, a '
+                    'PDF or an Office document, so read mode cannot show it. Use the PowerShell '
+                    'tool instead or, if it is UTF-16 text without a byte order mark, pass '
+                    'encoding="utf-16-le".'
+                )
+            f.seek(0)
             if offset is not None or limit is not None:
                 start = (offset or 1) - 1  # Convert 1-based to 0-based
                 end = start + limit if limit is not None else float('inf')

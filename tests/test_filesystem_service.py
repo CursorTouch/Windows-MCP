@@ -62,6 +62,53 @@ class TestReadFile:
         f.write_bytes(codecs.BOM_UTF8 + b"hi")
         assert read_file(str(f), encoding="latin-1").endswith("\nï»¿hi")
 
+    @pytest.mark.parametrize(
+        "data",
+        [
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x02\x80\x00\x00\x01\xe0\x08\x02",
+            b"PK\x03\x04\x14\x00\x00\x00\x08\x00[Content_Types].xml",
+            b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog >>\nendobj\n",
+            b"\x00" * 32768 + b"\x01CD001\x01",
+        ],
+        ids=["png", "docx", "pdf-without-nul", "iso"],
+    )
+    @pytest.mark.parametrize("lines", [{}, {"offset": 1, "limit": 5}], ids=["whole", "range"])
+    def test_read_refuses_binary_files(self, tmp_path, data, lines):
+        f = tmp_path / "file.bin"
+        f.write_bytes(data)
+        result = read_file(str(f), **lines)
+        assert result.startswith(f"Error: Not a text file: {f}")
+        assert "\ufffd" not in result
+
+    @pytest.mark.parametrize("lines", [{}, {"offset": 1, "limit": 5}], ids=["whole", "range"])
+    def test_read_text_that_ends_with_a_nul(self, tmp_path, lines):
+        # As the RTF licenses in C:\Windows\System32 do.
+        f = tmp_path / "license.rtf"
+        f.write_bytes(b"{\\rtf1\\ansi MICROSOFT SOFTWARE LICENSE TERMS\\par}\r\n\x00")
+        assert "MICROSOFT SOFTWARE LICENSE TERMS" in read_file(str(f), **lines)
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32", "cp1252"])
+    def test_read_starts_at_the_first_character(self, tmp_path, encoding):
+        # Longer than the part that is checked, so the read has to rewind.
+        text = "".join(f"línea {i}\n" for i in range(2000))
+        f = tmp_path / "long.txt"
+        f.write_bytes(text.encode(encoding))
+        asked = "utf-8" if encoding in ("utf-8-sig", "utf-16") else encoding
+        assert read_file(str(f), encoding=asked) == f"File: {f}\n{text}"
+
+    def test_read_utf16_without_bom(self, tmp_path):
+        f = tmp_path / "utf16.txt"
+        f.write_bytes("héllo\r\n".encode("utf-16-le"))
+        assert 'pass encoding="utf-16-le"' in read_file(str(f))
+        assert read_file(str(f), encoding="utf-16-le").endswith("\nhéllo\n")
+
+    def test_read_text_in_another_encoding(self, tmp_path):
+        # Not UTF-8, but still text: the readable part is returned as before.
+        f = tmp_path / "ansi.txt"
+        f.write_bytes("café au lait\r\n".encode("cp1252"))
+        assert read_file(str(f)).endswith("\ncaf\ufffd au lait\n")
+        assert read_file(str(f), encoding="cp1252").endswith("\ncafé au lait\n")
+
     @pytest.fixture
     def large_file(self, tmp_path):
         # 110,000 numbered lines of 101 bytes: 11,110,000 bytes, just over MAX_READ_SIZE.
