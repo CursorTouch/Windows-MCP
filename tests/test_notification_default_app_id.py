@@ -64,6 +64,8 @@ async def test_only_title_and_message_are_required(server):
 
     assert set(tool.input_schema["required"]) == {"title", "message"}
     assert "app_id" in tool.input_schema["properties"]
+    # A toast changes nothing on disk or in an app, so it is not destructive.
+    assert tool.annotations.destructiveHint is False
 
 
 async def test_toast_without_app_id_is_sent_as_windows_powershell(server, sent):

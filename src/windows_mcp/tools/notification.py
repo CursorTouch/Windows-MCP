@@ -16,7 +16,7 @@ def register(mcp, *, get_desktop, get_analytics):
         annotations=ToolAnnotations(
             title="Notification",
             readOnlyHint=False,
-            destructiveHint=True,
+            destructiveHint=False,
             idempotentHint=False,
             openWorldHint=False,
         ),
