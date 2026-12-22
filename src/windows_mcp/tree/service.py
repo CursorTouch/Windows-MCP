@@ -108,16 +108,58 @@ class Tree:
         self.dom:Optional[Control]=None
         self.dom_bounding_box:BoundingBox=None
         self.dom_is_ia2:bool=False
+        self._dom_node:Optional[ScrollElementNode]=None
+        self._has_uia_dom:bool=False
         self.screen_box=desktop.get_screen_box()
         self.tree_state=None
         self.element_budget=TreeElementBudget(resolve_max_tree_elements())
 
+    @staticmethod
+    def _build_dom_node(
+        dom_control: Control, dom_bounding_box: BoundingBox
+    ) -> Optional[ScrollElementNode]:
+        try:
+            scroll_pattern: ScrollPattern = dom_control.GetCachedPattern(
+                PatternId.ScrollPattern, True
+            )
+            metadata = {
+                'has_focused': dom_control.CachedHasKeyboardFocus,
+                'horizontal_scrollable': (
+                    scroll_pattern.HorizontallyScrollable if scroll_pattern else False
+                ),
+                'horizontal_scroll_percent': (
+                    round(scroll_pattern.HorizontalScrollPercent, 2)
+                    if scroll_pattern and scroll_pattern.HorizontallyScrollable
+                    else 0
+                ),
+                'vertical_scrollable': (
+                    scroll_pattern.VerticallyScrollable if scroll_pattern else False
+                ),
+                'vertical_scroll_percent': (
+                    round(scroll_pattern.VerticalScrollPercent, 2)
+                    if scroll_pattern and scroll_pattern.VerticallyScrollable
+                    else 0
+                ),
+            }
+            return ScrollElementNode(
+                name='DOM',
+                control_type='DocumentControl',
+                bounding_box=dom_bounding_box,
+                center=dom_bounding_box.get_center(),
+                window_name='DOM',
+                metadata=metadata,
+            )
+        except Exception as e:
+            logger.debug(f"Failed to get DOM scroll pattern: {e}")
+            return None
 
     def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False)->TreeState:
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
         self.dom_is_ia2 = False
+        self._dom_node = None
+        self._has_uia_dom = False
         # Clip to the virtual screen as it is now: it can change while the server runs
         # (a monitor plugged in or rearranged, an RDP reconnect at another size).
         self.screen_box = self.desktop.get_screen_box()
@@ -134,57 +176,49 @@ class Tree:
         else:
             windows_handles=other_windows_handles
 
-        interactive_nodes,scrollable_nodes,dom_informative_nodes,failed_handles,window_sem_nodes=self.get_window_wise_nodes(windows_handles=windows_handles,active_window_flag=active_window_flag,use_dom=use_dom)
-        root_node=TreeElementNode(
-            name="Desktop",
-            control_type="PaneControl",
-            bounding_box=self.screen_box,
-            center=self.screen_box.get_center(),
-            window_name="Desktop",
-            metadata={}
-        )
-        if self.dom:
-            try:
-                scroll_pattern:ScrollPattern=self.dom.GetCachedPattern(PatternId.ScrollPattern, True)
-                metadata={
-                    'has_focused': self.dom.CachedHasKeyboardFocus if self.dom else False,
-                    'horizontal_scrollable':scroll_pattern.HorizontallyScrollable if scroll_pattern else False,
-                    'horizontal_scroll_percent':round(scroll_pattern.HorizontalScrollPercent,2) if scroll_pattern and scroll_pattern.HorizontallyScrollable else 0,
-                    'vertical_scrollable':scroll_pattern.VerticallyScrollable if scroll_pattern else False,
-                    'vertical_scroll_percent':round(scroll_pattern.VerticalScrollPercent,2) if scroll_pattern and scroll_pattern.VerticallyScrollable else 0,
-                }
+        try:
+            interactive_nodes,scrollable_nodes,dom_informative_nodes,failed_handles,window_sem_nodes=self.get_window_wise_nodes(windows_handles=windows_handles,active_window_flag=active_window_flag,use_dom=use_dom)
+            root_node=TreeElementNode(
+                name="Desktop",
+                control_type="PaneControl",
+                bounding_box=self.screen_box,
+                center=self.screen_box.get_center(),
+                window_name="Desktop",
+                metadata={}
+            )
+            if self.dom is not None:
+                dom_node = self._build_dom_node(self.dom, self.dom_bounding_box)
+            elif self._dom_node is not None:
+                dom_node = self._dom_node
+            elif self.dom_is_ia2 and self.dom_bounding_box is not None:
+                # Firefox / IA2 path — no UIA scroll pattern, so emit a stub ScrollElementNode.
+                # Downstream consumers (Scrape) only need a truthy dom_node and the bounding
+                # box. The scroll state is unknown, so vertical_scrollable is None: False
+                # would tell Scrape that the page fits on screen.
                 dom_node=ScrollElementNode(**{
                     'name':'DOM',
                     'control_type':'DocumentControl',
                     'bounding_box':self.dom_bounding_box,
                     'center':self.dom_bounding_box.get_center(),
                     'window_name':'DOM',
-                    'metadata':metadata
+                    'metadata':{
+                        'has_focused': False,
+                        'horizontal_scrollable': False,
+                        'horizontal_scroll_percent': 0,
+                        'vertical_scrollable': None,
+                        'vertical_scroll_percent': 0,
+                    }
                 })
-            except Exception as e:
-                logger.debug(f"Failed to get DOM scroll pattern: {e}")
+            else:
                 dom_node=None
-        elif self.dom_is_ia2 and self.dom_bounding_box is not None:
-            # Firefox / IA2 path — no UIA scroll pattern, so emit a stub ScrollElementNode.
-            # Downstream consumers (Scrape) only need a truthy dom_node and the bounding
-            # box. The scroll state is unknown, so vertical_scrollable is None: False
-            # would tell Scrape that the page fits on screen.
-            dom_node=ScrollElementNode(**{
-                'name':'DOM',
-                'control_type':'DocumentControl',
-                'bounding_box':self.dom_bounding_box,
-                'center':self.dom_bounding_box.get_center(),
-                'window_name':'DOM',
-                'metadata':{
-                    'has_focused': False,
-                    'horizontal_scrollable': False,
-                    'horizontal_scroll_percent': 0,
-                    'vertical_scrollable': None,
-                    'vertical_scroll_percent': 0,
-                }
-            })
-        else:
-            dom_node=None
+        finally:
+            # Drop transient DOM capture state so an idle server does not keep a live
+            # UIA COM element reference pinned on a browser window (#660).
+            self.dom = None
+            self._dom_node = None
+            self._has_uia_dom = False
+            self.dom_bounding_box = None
+            self.dom_is_ia2 = False
         # Build semantic tree: desktop → windows → structural/interactive/scrollable
         desktop_root = SemanticNode(control_type='Desktop', element_type='desktop', name='Desktop', window_name='Desktop')
         for win_node in window_sem_nodes:
@@ -957,7 +991,10 @@ class Tree:
                         self.dom_bounding_box=BoundingBox(left=bounding_box.left,top=bounding_box.top,
                         right=bounding_box.right,bottom=bounding_box.bottom,width=bounding_box.width(),
                         height=bounding_box.height())
-                        self.dom=child
+                        # Capture the plain ScrollElementNode immediately instead of keeping the
+                        # live UIA Control on self.dom, so no COM reference outlives the walk.
+                        self._dom_node=self._build_dom_node(child, self.dom_bounding_box)
+                        self._has_uia_dom=True
                         # enter DOM subtree
                         self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=True, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=None, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium)
                     # Check if the child is a dialog
@@ -1060,7 +1097,7 @@ class Tree:
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no
             # DOM, walk the IAccessible tree (MSAA / IA2) instead.
-            if is_browser and use_dom and self.dom is None:
+            if is_browser and use_dom and not getattr(self, '_has_uia_dom', False) and getattr(self, 'dom', None) is None:
                 try:
                     window_box = BoundingBox(
                         left=window_bounding_box.left,
