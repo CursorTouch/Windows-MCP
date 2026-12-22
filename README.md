@@ -567,7 +567,7 @@ windows-mcp serve --transport streamable-http --host 127.0.0.1 --port 8000 \
   --oauth-allowed-redirect-uris https://chatgpt.com/connector/oauth/example-callback-id
 ```
 
-Both options require an OAuth client ID and secret, even when clearing extra callbacks. CLI values override environment variables, which override TOML. To clear extra callbacks, pass `--oauth-allowed-redirect-uris=`, set its environment variable to an empty string, or use `oauth_allowed_redirect_uris = []` in TOML. Unsetting a variable restores the TOML value. Empty public URLs and empty credentials are invalid.
+Stdio does not use OAuth. For HTTP transports, empty values alone do not enable OAuth. Any nonempty OAuth setting requires both a client ID and a secret. CLI values override environment variables, which override TOML. To clear extra callbacks, pass `--oauth-allowed-redirect-uris=`, set its environment variable to an empty string, or use `oauth_allowed_redirect_uris = []` in TOML. Unsetting a variable restores the TOML value. When OAuth is enabled, an explicitly empty public URL is invalid.
 
 Without a public URL, the server keeps legacy discovery for local clients. For RFC 9728 discovery, use the external HTTPS base URL including any port and proxy prefix, without the transport path. HTTP is allowed only for loopback testing. Use an ASCII hostname (Punycode for international domains) and literal ASCII paths without percent escapes, dot segments or repeated slashes.
 

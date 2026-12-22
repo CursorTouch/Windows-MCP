@@ -39,7 +39,7 @@ def test_oauth_client_id_without_secret_errors(monkeypatch):
     _prepare_serve(monkeypatch)
 
     runner = CliRunner()
-    result = runner.invoke(main, ["serve", "--oauth-client-id", "abc"])
+    result = runner.invoke(main, ["serve", "--transport", "sse", "--oauth-client-id", "abc"])
 
     assert result.exit_code != 0
     assert (
@@ -51,7 +51,7 @@ def test_oauth_client_secret_without_id_errors(monkeypatch):
     _prepare_serve(monkeypatch)
 
     runner = CliRunner()
-    result = runner.invoke(main, ["serve", "--oauth-client-secret", "secret"])
+    result = runner.invoke(main, ["serve", "--transport", "sse", "--oauth-client-secret", "secret"])
 
     assert result.exit_code != 0
     assert (

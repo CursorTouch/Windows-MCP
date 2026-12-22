@@ -13,11 +13,12 @@ CREDENTIALS = ["--oauth-client-id", "fixture", "--oauth-client-secret", "test-on
 PUBLIC = "--oauth-public-url"
 REDIRECTS = "--oauth-allowed-redirect-uris"
 PREVIOUS = "https://client.example/cb"
+OAUTH_KEYS = ("CLIENT_ID", "CLIENT_SECRET", "PUBLIC_URL", "ALLOWED_REDIRECT_URIS")
 
 
 @pytest.fixture
 def serve(monkeypatch, tmp_path):
-    for key in ("CLIENT_ID", "CLIENT_SECRET", "PUBLIC_URL", "ALLOWED_REDIRECT_URIS"):
+    for key in OAUTH_KEYS:
         monkeypatch.delenv(f"WINDOWS_MCP_OAUTH_{key}", raising=False)
     cfg = tmp_path / "config.toml"
     server = fastmcp.FastMCP("fixture")
@@ -25,6 +26,8 @@ def serve(monkeypatch, tmp_path):
     started = {}
 
     def capture(**kw):
+        if kw["transport"] == "stdio":
+            return
         started["app"] = server.http_app(transport=kw["transport"], middleware=kw["middleware"])
 
     monkeypatch.setattr(server, "run", capture)
@@ -39,11 +42,24 @@ def serve(monkeypatch, tmp_path):
     return invoke
 
 
-@pytest.mark.parametrize("option", ["PUBLIC_URL", "ALLOWED_REDIRECT_URIS"])
-def test_empty_env_still_requires_credentials(serve, option):
-    result, app = serve(env={f"WINDOWS_MCP_OAUTH_{option}": ""})
+@pytest.mark.parametrize("transport", ["stdio", "sse", "streamable-http"])
+@pytest.mark.parametrize("key", [*OAUTH_KEYS, "all"])
+def test_empty_env_does_not_enable_oauth(serve, transport, key):
+    keys = OAUTH_KEYS if key == "all" else (key,)
+    env = {f"WINDOWS_MCP_OAUTH_{name}": "" for name in keys}
+    result, _ = serve(env=env, transport=transport)
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize("key", OAUTH_KEYS)
+def test_partial_oauth_requires_credentials_only_on_http(serve, key):
+    value = "https://client.example" if key.endswith(("URL", "URIS")) else "fixture"
+    env = {f"WINDOWS_MCP_OAUTH_{key}": value}
+    stdio, _ = serve(env=env, transport="stdio")
+    assert stdio.exit_code == 0, stdio.output
+    http, app = serve(env=env)
     assert app is None
-    assert "requires both" in result.output
+    assert "requires both" in http.output
 
 
 @pytest.mark.parametrize("source", ["cli", "env", "toml"])
@@ -143,7 +159,10 @@ def test_empty_env_credential_does_not_restore_toml_value(serve, key):
     assert "requires both" in result.output
 
 
-def test_cleared_toml_allowlist_still_requires_credentials(serve):
-    result, app = serve(settings="oauth_allowed_redirect_uris = []")
-    assert app is None
-    assert "requires both" in result.output
+def test_clearing_last_setting_does_not_restore_toml_or_enable_oauth(serve):
+    result, _ = serve(
+        PUBLIC,
+        "",
+        settings='oauth_public_url = "https://old.test"\noauth_allowed_redirect_uris = []',
+    )
+    assert result.exit_code == 0, result.output

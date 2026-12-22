@@ -962,8 +962,11 @@ def serve(
     if bool(ssl_certfile) != bool(ssl_keyfile):
         raise click.ClickException("--ssl-certfile and --ssl-keyfile must be provided together.")
 
-    remote_oauth = raw_oauth_public_url is not None or cli_oauth_redirect_uris is not None
-    if (remote_oauth or oauth_client_id is not None or oauth_client_secret is not None) and not (
+    # Check the effective values after explicit clears have overridden TOML.
+    configured_oauth = transport != Transport.STDIO.value and any(
+        (oauth_client_id, oauth_client_secret, raw_oauth_public_url, cli_oauth_redirect_uris)
+    )
+    if configured_oauth and not (
         (oauth_client_id or "").strip() and (oauth_client_secret or "").strip()
     ):
         raise click.ClickException(
@@ -978,22 +981,20 @@ def serve(
             raise click.ClickException(f"Invalid ip_allowlist: {exc}")
 
     parsed_oauth_public_url = None
-    if raw_oauth_public_url is not None:
+    if configured_oauth and raw_oauth_public_url is not None:
         try:
             parsed_oauth_public_url = validate_oauth_public_url(raw_oauth_public_url)
         except ValueError as exc:
             raise click.ClickException(f"Invalid --oauth-public-url: {exc}")
 
     parsed_oauth_redirect_uris: list[str] = []
-    if cli_oauth_redirect_uris:
+    if configured_oauth and cli_oauth_redirect_uris:
         try:
             parsed_oauth_redirect_uris = parse_oauth_redirect_uris(cli_oauth_redirect_uris)
             if not parsed_oauth_redirect_uris:
                 raise ValueError("expected at least one redirect URI")
         except ValueError as exc:
             raise click.ClickException(f"Invalid --oauth-allowed-redirect-uris: {exc}")
-
-    configured_oauth = bool(oauth_client_id and oauth_client_secret)
 
     if (
         transport != Transport.STDIO.value
@@ -1033,7 +1034,7 @@ def serve(
     oauth_validator = None
     oauth_resource_metadata_url = None
     oauth_public_paths = None
-    if configured_oauth and transport != Transport.STDIO.value:
+    if configured_oauth:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
         scheme = "https" if (ssl_certfile and ssl_keyfile) else "http"
