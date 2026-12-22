@@ -1836,14 +1836,50 @@ class Desktop:
         return None
 
     def get_window_from_element_handle(self, element_handle: int) -> uia.Control:
-        current = uia.ControlFromHandle(element_handle)
+        starting_control = uia.ControlFromHandle(element_handle)
+        current = starting_control
         root_handle = uia.GetRootControl().NativeWindowHandle
+        visited_rids: set[tuple[int, ...]] = set()
+        visited_handles: set[int] = set()
 
-        while True:
+        def _record(ctrl: uia.Control) -> bool:
+            try:
+                rid = ctrl.GetRuntimeId()
+                if rid:
+                    key = tuple(rid)
+                    if key in visited_rids:
+                        return False
+                    visited_rids.add(key)
+                    return True
+            except Exception:
+                pass
+            try:
+                hwnd = ctrl.NativeWindowHandle
+                if hwnd:
+                    if hwnd in visited_handles:
+                        return False
+                    visited_handles.add(hwnd)
+            except Exception:
+                pass
+            return True
+
+        _record(current)
+        max_parent_walk_depth = 256
+        for _ in range(max_parent_walk_depth):
             parent = current.GetParentControl()
             if parent is None or parent.NativeWindowHandle == root_handle:
                 return current
+            if not _record(parent):
+                logger.warning(
+                    "Cycle detected in get_window_from_element_handle; returning starting control."
+                )
+                return starting_control
             current = parent
+        logger.warning(
+            "Depth cap (%d) exceeded in get_window_from_element_handle; returning starting control.",
+            max_parent_walk_depth,
+        )
+        return starting_control
 
     def get_windows(
         self, controls_handles: list[int] | None = None
