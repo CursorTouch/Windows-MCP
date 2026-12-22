@@ -1,4 +1,4 @@
-"""Scrape must not return the data of images that are embedded in a page.
+"""Scrape must not return the data of images and other files that are embedded in a page.
 
 The bug: an image can be part of the page itself, as a ``data:`` URL. Scrape
 returned such a URL in full, so the charts of one Jupyter notebook page came back
@@ -37,8 +37,17 @@ def _scrape_html(monkeypatch: pytest.MonkeyPatch, body: str) -> str:
             f'<source type="video/mp4" src="data:video/mp4;base64,{PAYLOAD}"></video>',
             "[![Orbit](data:image/png;base64,...)](data:video/mp4;base64,...)",
         ),
+        (
+            f'<a download="sales.csv" href="data:text/csv;base64,{PAYLOAD}">Download CSV</a>',
+            "[Download CSV](data:text/csv;base64,...)",
+        ),
+        (
+            f'<a href="data:image/png;base64,{PAYLOAD}">'
+            f'<img alt="Sales" src="data:image/png;base64,{PAYLOAD}"></a>',
+            "[![Sales](data:image/png;base64,...)](data:image/png;base64,...)",
+        ),
     ],
-    ids=["png", "uppercase", "svg", "no-comma", "video"],
+    ids=["png", "uppercase", "svg", "no-comma", "video", "download-link", "linked-image"],
 )
 def test_scrape_leaves_out_embedded_data(
     monkeypatch: pytest.MonkeyPatch, element: str, expected: str
