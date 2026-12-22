@@ -164,6 +164,31 @@ class TestWriteFile:
         write_file(str(f), f"second{newline}", append=True)
         assert f.read_bytes() == b"first\r\nsecond\r\n"
 
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+    @pytest.mark.parametrize("append", [False, True], ids=["overwrite", "append"])
+    @pytest.mark.parametrize("codec", ["utf-8", "utf-16-le"])
+    def test_write_keeps_lf_line_endings(self, tmp_path, codec, append, newline):
+        f = tmp_path / "entrypoint.sh"
+        f.write_bytes("set -e\n".encode(codec))
+        write_file(str(f), f"cd /app{newline}exec node .{newline}", append=append, encoding=codec)
+        written = "cd /app\nexec node .\n"
+        assert f.read_bytes().decode(codec) == ("set -e\n" + written if append else written)
+
+    @pytest.mark.parametrize(
+        "name, old",
+        [
+            ("empty.txt", b""),
+            ("no-line-ending.txt", b"one line"),
+            ("mixed.txt", b"a\r\nb\n"),
+            ("batch.CMD", b"@echo off\n"),
+        ],
+    )
+    def test_write_still_uses_crlf(self, tmp_path, name, old):
+        f = tmp_path / name
+        f.write_bytes(old)
+        write_file(str(f), "first\nsecond\n")
+        assert f.read_bytes() == b"first\r\nsecond\r\n"
+
     @pytest.mark.parametrize(
         "bom, codec",
         [
