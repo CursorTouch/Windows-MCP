@@ -539,7 +539,7 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   "mcpServers": {
     "windows-mcp": {
       "type": "http",
-      "url": "https://<host>:8000/mcp/",
+      "url": "https://<host>:8000/mcp",
       "oauth": {
         "clientId": "my-client",
         "clientSecret": "my-secret"
@@ -567,7 +567,11 @@ windows-mcp serve --transport streamable-http --host 127.0.0.1 --port 8000 \
   --oauth-allowed-redirect-uris https://chatgpt.com/connector/oauth/example-callback-id
 ```
 
-Both options require an OAuth client ID and secret. Without a public URL, the server keeps legacy discovery so clients can use either loopback hostname. For RFC 9728 discovery, set the public URL to the exact base URL your client uses, including any port and proxy prefix.
+Both options require an OAuth client ID and secret, even when clearing extra callbacks. CLI values override environment variables, which override TOML. To clear extra callbacks, pass `--oauth-allowed-redirect-uris=`, set its environment variable to an empty string, or use `oauth_allowed_redirect_uris = []` in TOML. Unsetting a variable restores the TOML value. Empty public URLs and empty credentials are invalid.
+
+Without a public URL, the server keeps legacy discovery for local clients. For RFC 9728 discovery, use the external HTTPS base URL including any port and proxy prefix, without the transport path. HTTP is allowed only for loopback testing. Use an ASCII hostname (Punycode for international domains) and literal ASCII paths without percent escapes, dot segments or repeated slashes.
+
+For a prefix such as `/team`, forward the root `/.well-known/` discovery routes unchanged and strip `/team` when forwarding `/team/mcp` and `/team/oauth/...`. Use `/mcp` without a trailing slash to avoid proxy redirects. Legacy SSE also needs its advertised message endpoint (default `/messages/`) routed to the same protected server.
 
 For ChatGPT, copy the **exact production redirect URI** from the MCP server management page. This server does not return `iss` in authorization responses, so new connections normally use `https://chatgpt.com/connector/oauth/{callback_id}`. Replace the example ID in the CLI and TOML snippets with the actual value. Older connections may show a stable URI. Allow only the URI shown for your connection. See [OpenAI authentication](https://developers.openai.com/plugins/build/auth) and [security considerations](SECURITY.md#oauth-access).
 
@@ -888,8 +892,8 @@ sampling filters transient readings but cannot distinguish persistent query fail
 | `WINDOWS_MCP_SSL_KEYFILE` | _(none)_ | Path to TLS private key file (.pem) for HTTPS. Must be provided with `WINDOWS_MCP_SSL_CERTFILE`. |
 | `WINDOWS_MCP_OAUTH_CLIENT_ID` | _(none)_ | OAuth client ID for HTTP transports. Must be provided with `WINDOWS_MCP_OAUTH_CLIENT_SECRET`. |
 | `WINDOWS_MCP_OAUTH_CLIENT_SECRET` | _(none)_ | OAuth client secret for HTTP transports. Must be provided with `WINDOWS_MCP_OAUTH_CLIENT_ID`. |
-| `WINDOWS_MCP_OAUTH_PUBLIC_URL` | _(none)_ | Public base URL for OAuth metadata endpoints (RFC 8414 / RFC 9728) when running behind a reverse proxy. Alternative to `--oauth-public-url` CLI flag. |
-| `WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS` | _(none)_ | Comma-separated list of additional exact-match HTTPS redirect URIs allowed for OAuth alongside loopback URIs. Alternative to `--oauth-allowed-redirect-uris` CLI flag. |
+| `WINDOWS_MCP_OAUTH_PUBLIC_URL` | _(none)_ | Public HTTPS base URL for OAuth discovery (HTTP only on loopback). Alternative to `--oauth-public-url` CLI flag. |
+| `WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS` | _(none)_ | Comma-separated list of additional exact-match HTTPS redirect URIs allowed for OAuth alongside loopback URIs. An empty value clears extra callbacks. Alternative to `--oauth-allowed-redirect-uris` CLI flag. |
 | `WINDOWS_MCP_STATELESS_HTTP` | `false` | Set to `1`, `true`, `yes`, or `on` to run `streamable-http` without `Mcp-Session-Id` connection state. Useful for reconnects after restarts and for horizontally scaled deployments. |
 
 ### Telemetry

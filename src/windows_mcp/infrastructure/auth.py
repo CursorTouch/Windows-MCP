@@ -27,10 +27,13 @@ _PUBLIC_PATHS = frozenset(
 )
 
 
-def _www_authenticate_header(resource_metadata_url: str | None) -> str:
-    if resource_metadata_url:
-        return f'Bearer resource_metadata="{resource_metadata_url}"'
-    return "Bearer"
+def _challenge_headers(resource_metadata_url: str | None, path: str) -> dict[str, str]:
+    if not resource_metadata_url:
+        return {"WWW-Authenticate": "Bearer"}
+    # RFC 9728 §3.3 requires the advertised resource to match the requested URI.
+    if path.endswith("/") and resource_metadata_url.endswith(path[:-1]):
+        resource_metadata_url += "/"
+    return {"WWW-Authenticate": f'Bearer resource_metadata="{resource_metadata_url}"'}
 
 
 class AuthKeyMiddleware(BaseHTTPMiddleware):
@@ -52,7 +55,7 @@ class AuthKeyMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self._key = auth_key.encode()
         self.oauth_validator = oauth_validator
-        self._www_authenticate = _www_authenticate_header(resource_metadata_url)
+        self._metadata_url = resource_metadata_url
         self._public_paths = (
             _PUBLIC_PATHS if public_paths is None else _PUBLIC_PATHS | frozenset(public_paths)
         )
@@ -66,7 +69,7 @@ class AuthKeyMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 {"error": "Missing or invalid Authorization header. Expected: Bearer <token>"},
                 status_code=401,
-                headers={"WWW-Authenticate": self._www_authenticate},
+                headers=_challenge_headers(self._metadata_url, request.url.path),
             )
 
         token = auth_header[7:]
@@ -80,7 +83,7 @@ class AuthKeyMiddleware(BaseHTTPMiddleware):
         return JSONResponse(
             {"error": "Invalid authentication token"},
             status_code=401,
-            headers={"WWW-Authenticate": self._www_authenticate},
+            headers=_challenge_headers(self._metadata_url, request.url.path),
         )
 
 
@@ -97,7 +100,7 @@ class OAuthOnlyMiddleware(BaseHTTPMiddleware):
     ) -> None:
         super().__init__(app)
         self.oauth_validator = oauth_validator
-        self._www_authenticate = _www_authenticate_header(resource_metadata_url)
+        self._metadata_url = resource_metadata_url
         self._public_paths = (
             _PUBLIC_PATHS if public_paths is None else _PUBLIC_PATHS | frozenset(public_paths)
         )
@@ -115,7 +118,7 @@ class OAuthOnlyMiddleware(BaseHTTPMiddleware):
         return JSONResponse(
             {"error": "Unauthorized"},
             status_code=401,
-            headers={"WWW-Authenticate": self._www_authenticate},
+            headers=_challenge_headers(self._metadata_url, request.url.path),
         )
 
 

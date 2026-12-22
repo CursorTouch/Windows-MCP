@@ -43,7 +43,7 @@ class SecurityConfig:
     oauth_client_id: str | None = None
     oauth_client_secret: str | None = None
     oauth_public_url: str | None = None
-    oauth_allowed_redirect_uris: list[str] = field(default_factory=list)
+    oauth_allowed_redirect_uris: list[str] | None = None
 
 
 @dataclass
@@ -217,7 +217,7 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
         )
         try:
             cfg.security.oauth_allowed_redirect_uris = parse_oauth_redirect_uris(raw_redirect_uris)
-            if not cfg.security.oauth_allowed_redirect_uris:
+            if raw_redirect_uris and not cfg.security.oauth_allowed_redirect_uris:
                 raise ValueError("expected at least one redirect URI")
         except ValueError as exc:
             raise ValueError(f"security.oauth_allowed_redirect_uris: {exc}") from None
@@ -309,7 +309,7 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
         sec_lines.append(f"oauth_client_secret = {_toml_string(sec.oauth_client_secret)}")
     if sec.oauth_public_url:
         sec_lines.append(f"oauth_public_url = {_toml_string(sec.oauth_public_url)}")
-    if sec.oauth_allowed_redirect_uris:
+    if sec.oauth_allowed_redirect_uris is not None:
         items = ", ".join(_toml_string(uri) for uri in sec.oauth_allowed_redirect_uris)
         sec_lines.append(f"oauth_allowed_redirect_uris = [{items}]")
     if sec_lines:

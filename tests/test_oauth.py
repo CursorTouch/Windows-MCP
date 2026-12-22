@@ -929,7 +929,7 @@ def test_authorizing_again_discards_only_expired_codes(oauth_client):
     assert set(store.codes) == {active, latest}
 
 
-@pytest.mark.parametrize("setting", ['oauth_public_url = ""', "oauth_allowed_redirect_uris = []"])
+@pytest.mark.parametrize("setting", ['oauth_public_url = ""', 'oauth_allowed_redirect_uris = [" "]'])
 def test_empty_remote_config_is_rejected(tmp_path, setting):
     cfg = tmp_path / "config.toml"
     cfg.write_text(f"[security]\n{setting}\n", encoding="utf-8")

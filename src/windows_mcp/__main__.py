@@ -28,9 +28,11 @@ from windows_mcp.infrastructure import (
     install_selfpipe_guard,
 )
 from click.core import ParameterSource
-from fastmcp import FastMCP
+from fastmcp import FastMCP, settings as fastmcp_settings
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import Receive, Scope, Send
 from textwrap import dedent
 from enum import Enum
 from typing import Any, NoReturn
@@ -114,6 +116,21 @@ def _get_analytics():
     return analytics
 
 
+class _OAuthTrustedHostMiddleware(TrustedHostMiddleware):
+    """Compare public DNS names case-insensitively, retaining Starlette validation."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            scope = dict(
+                scope,
+                headers=[
+                    (key, value.lower() if key == b"host" else value)
+                    for key, value in scope["headers"]
+                ],
+            )
+        await super().__call__(scope, receive, send)
+
+
 def _http_middleware(
     auth_key: str | None = None,
     ip_allowlist: list | None = None,
@@ -128,9 +145,11 @@ def _http_middleware(
         Middleware(OptionsMiddleware, allowed_origins=cors_origins or []),
     ]
     if allowed_hosts:
-        from starlette.middleware.trustedhost import TrustedHostMiddleware
-
-        middleware.append(Middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts))
+        host_guard = TrustedHostMiddleware
+        if oauth_resource_metadata_url:
+            host_guard = _OAuthTrustedHostMiddleware
+            allowed_hosts = [host.lower() for host in allowed_hosts]
+        middleware.append(Middleware(host_guard, allowed_hosts=allowed_hosts))
     if cors_origins:
         middleware.append(
             Middleware(
@@ -163,6 +182,15 @@ def _http_middleware(
             )
         )
     return middleware
+
+
+class _OAuthOption(click.Option):
+    """Preserve an explicit empty environment value instead of falling back to TOML."""
+
+    def value_from_envvar(self, ctx: click.Context) -> str | None:
+        if isinstance(self.envvar, str):
+            return os.environ.get(self.envvar)
+        return super().value_from_envvar(ctx)
 
 
 def _param_explicit(ctx: click.Context, name: str) -> bool:
@@ -750,6 +778,7 @@ def main():
     "--oauth-client-id",
     help="OAuth client ID (pre-provisioned confidential client). Requires --oauth-client-secret.",
     default=None,
+    cls=_OAuthOption,
     envvar="WINDOWS_MCP_OAUTH_CLIENT_ID",
     type=str,
     show_default=False,
@@ -758,22 +787,25 @@ def main():
     "--oauth-client-secret",
     help="OAuth client secret. Requires --oauth-client-id.",
     default=None,
+    cls=_OAuthOption,
     envvar="WINDOWS_MCP_OAUTH_CLIENT_SECRET",
     type=str,
     show_default=False,
 )
 @click.option(
     "--oauth-public-url",
-    help="Public base URL for OAuth metadata endpoints (e.g. 'https://mcp.example.com'). Useful behind a reverse proxy.",
+    help="Public HTTPS base URL for OAuth discovery (HTTP only for loopback).",
     default=None,
+    cls=_OAuthOption,
     envvar="WINDOWS_MCP_OAUTH_PUBLIC_URL",
     type=str,
     show_default=False,
 )
 @click.option(
     "--oauth-allowed-redirect-uris",
-    help="Comma-separated list of additional HTTPS redirect URIs allowed for OAuth (exact match; loopback http(s) URIs remain allowed).",
+    help="Additional exact HTTPS callbacks, comma-separated. Empty clears extras, keeping loopback.",
     default=None,
+    cls=_OAuthOption,
     envvar="WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS",
     type=str,
     show_default=False,
@@ -901,16 +933,14 @@ def serve(
     oauth_client_secret = _choose_value(
         ctx, "oauth_client_secret", oauth_client_secret, cfg.security.oauth_client_secret, None
     )
-    raw_oauth_public_url = (
-        oauth_public_url
-        if oauth_public_url and _param_explicit(ctx, "oauth_public_url")
-        else cfg.security.oauth_public_url
+    raw_oauth_public_url = _choose_value(
+        ctx, "oauth_public_url", oauth_public_url, cfg.security.oauth_public_url, None
     )
-    cli_oauth_redirect_uris = (
-        [u.strip() for u in oauth_allowed_redirect_uris.split(",") if u.strip()]
-        if oauth_allowed_redirect_uris and _param_explicit(ctx, "oauth_allowed_redirect_uris")
-        else list(cfg.security.oauth_allowed_redirect_uris)
-    )
+    cli_oauth_redirect_uris = cfg.security.oauth_allowed_redirect_uris
+    if oauth_allowed_redirect_uris is not None:
+        cli_oauth_redirect_uris = (
+            oauth_allowed_redirect_uris.split(",") if oauth_allowed_redirect_uris else []
+        )
 
     cli_tools = [t.strip() for t in tools.split(",") if t.strip()] if tools else []
     cli_exclude = (
@@ -932,13 +962,8 @@ def serve(
     if bool(ssl_certfile) != bool(ssl_keyfile):
         raise click.ClickException("--ssl-certfile and --ssl-keyfile must be provided together.")
 
-    remote_oauth = (
-        raw_oauth_public_url is not None
-        or bool(cli_oauth_redirect_uris)
-        or _param_explicit(ctx, "oauth_public_url")
-        or _param_explicit(ctx, "oauth_allowed_redirect_uris")
-    )
-    if (remote_oauth or oauth_client_id or oauth_client_secret) and not (
+    remote_oauth = raw_oauth_public_url is not None or cli_oauth_redirect_uris is not None
+    if (remote_oauth or oauth_client_id is not None or oauth_client_secret is not None) and not (
         (oauth_client_id or "").strip() and (oauth_client_secret or "").strip()
     ):
         raise click.ClickException(
@@ -963,6 +988,8 @@ def serve(
     if cli_oauth_redirect_uris:
         try:
             parsed_oauth_redirect_uris = parse_oauth_redirect_uris(cli_oauth_redirect_uris)
+            if not parsed_oauth_redirect_uris:
+                raise ValueError("expected at least one redirect URI")
         except ValueError as exc:
             raise click.ClickException(f"Invalid --oauth-allowed-redirect-uris: {exc}")
 
@@ -1015,10 +1042,17 @@ def serve(
         # Preserve legacy discovery unless the operator supplies a canonical URL.
         resource_path = None
         if parsed_oauth_public_url:
-            resource_path = "/mcp" if transport == Transport.STREAMABLE_HTTP.value else "/sse"
-            oauth_resource_metadata_url = build_protected_resource_metadata_url(
-                issuer, resource_path
+            resource_path = (
+                fastmcp_settings.streamable_http_path
+                if transport == Transport.STREAMABLE_HTTP.value
+                else fastmcp_settings.sse_path
             )
+            try:
+                oauth_resource_metadata_url = build_protected_resource_metadata_url(
+                    issuer, resource_path
+                )
+            except ValueError as exc:
+                raise click.ClickException(f"Invalid OAuth transport path: {exc}") from None
         routes = build_oauth_routes(
             store=oauth_store,
             issuer=issuer,

@@ -16,6 +16,7 @@ from collections.abc import Sequence
 import hashlib
 import base64
 import ipaddress
+import re
 import secrets
 import time
 import urllib.parse
@@ -134,23 +135,30 @@ def _is_loopback_redirect_uri(redirect_uri: str) -> bool:
     return _is_loopback_hostname(parsed.hostname)
 
 
+def _validate_path(path: str) -> None:
+    # Starlette matches decoded paths and interprets braces as route parameters.
+    # Keep the published URI and the literal ASGI route identical.
+    if not re.fullmatch(r"(?:/[A-Za-z0-9._~!$&'()*+,;=:@-]+)*/?", path) or any(
+        part in {".", ".."} for part in path.split("/")
+    ):
+        raise ValueError("Expected a literal ASCII path without escapes or dot segments")
+
+
 def validate_oauth_public_url(url: str) -> str:
     """Validate and normalize a public base URL for OAuth metadata endpoints.
 
-    Accepts ``http`` or ``https`` URLs with a hostname and optional path prefix,
-    rejecting query strings, fragments, embedded credentials, wildcard hostnames,
-    and whitespace/control characters. Trailing slashes are stripped so the result
-    can be used directly as an RFC 8414 ``issuer`` identifier.
+    Require HTTPS except for local loopback clients. Strip trailing slashes
+    for the RFC 8414 issuer and keep metadata URLs safe for HTTP headers.
     """
     value = url.strip()
     if not value:
         raise ValueError("OAuth public URL must not be empty")
-    if _has_unsafe_uri_chars(value) or '"' in value or "\\" in value:
+    if not value.isascii() or _has_unsafe_uri_chars(value) or '"' in value or "\\" in value:
         raise ValueError(f"OAuth public URL contains invalid characters: {url!r}")
     if "?" in value or "#" in value:
         raise ValueError(f"OAuth public URL must not contain a query string or fragment: {url!r}")
     try:
-        parsed = urllib.parse.urlparse(value)
+        parsed = urllib.parse.urlsplit(value)
         port = parsed.port
     except ValueError as exc:
         raise ValueError(f"Invalid OAuth public URL {url!r}: {exc}") from None
@@ -161,10 +169,15 @@ def validate_oauth_public_url(url: str) -> str:
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("OAuth public URL must not contain embedded credentials")
 
+    if parsed.scheme == "http" and not _is_loopback_hostname(parsed.hostname):
+        raise ValueError("OAuth public URL must use HTTPS outside loopback")
+
     host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     netloc = f"{host}:{port}" if port is not None else host
-    path = parsed.path.rstrip("/")
-    return f"{parsed.scheme}://{netloc}{path}"
+    if netloc != parsed.netloc.lower() or not re.fullmatch(r"[a-z0-9._:\[\]-]+", host):
+        raise ValueError("Invalid OAuth public URL host or port")
+    _validate_path(parsed.path)
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path.rstrip("/"), "", ""))
 
 
 def oauth_public_url_host(url: str) -> str:
@@ -237,14 +250,19 @@ def build_protected_resource_metadata_url(issuer: str, resource_path: str | None
     (scheme + authority) and the resource's path component.
     """
     normalized = issuer.rstrip("/")
-    parsed = urllib.parse.urlparse(normalized)
+    parsed = urllib.parse.urlsplit(normalized)
     origin = f"{parsed.scheme}://{parsed.netloc}"
     issuer_path = parsed.path.rstrip("/")
     suffix = ""
-    if resource_path:
-        cleaned = resource_path.strip("/")
-        if cleaned:
-            suffix = f"/{cleaned}"
+    if resource_path is not None:
+        _validate_path(resource_path)
+        if (
+            not resource_path.strip("/")
+            or resource_path.rstrip("/") == "/health"
+            or (resource_path.startswith(("/.well-known/", "/oauth/")))
+        ):
+            raise ValueError("OAuth requires a non-root transport path outside public routes")
+        suffix = resource_path.rstrip("/")
     return f"{origin}/.well-known/oauth-protected-resource{issuer_path}{suffix}"
 
 
@@ -477,7 +495,7 @@ def build_oauth_routes(
             "expires_in": TOKEN_LIFETIME,
         })
 
-    parsed_issuer = urllib.parse.urlparse(normalized_issuer)
+    parsed_issuer = urllib.parse.urlsplit(normalized_issuer)
     issuer_path = parsed_issuer.path.rstrip("/")
 
     routes: dict = {
