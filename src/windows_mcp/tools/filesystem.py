@@ -16,7 +16,7 @@ from fastmcp import Context
 _LEADING_VARIABLE = re.compile(r'(?:%([^%\\/:]+)%|\$env:(\w+))(?=[\\/]|$)', re.IGNORECASE)
 
 
-def _resolve_path(path: str, default_dir: str, argument: str) -> str:
+def _resolve_path(path: str, default_dir: str, argument: str = 'path') -> str:
     """Expand a leading ~ or variable; resolve other relative paths from *default_dir*.
 
     Raises:
@@ -77,7 +77,7 @@ def register(mcp, *, get_desktop, get_analytics):
         try:
             from platformdirs import user_desktop_dir
             default_dir = user_desktop_dir()
-            path = _resolve_path(path, default_dir, 'path')
+            path = _resolve_path(path, default_dir)
             if destination:
                 destination = _resolve_path(destination, default_dir, 'destination')
 
