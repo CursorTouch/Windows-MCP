@@ -13,6 +13,7 @@ This means that the code can be freely copied and distributed, and costs nothing
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -40,6 +41,11 @@ MAX_PATH = 260
 DEBUG_SEARCH_TIME = False
 DEBUG_EXIST_DISAPPEAR = False
 S_OK = 0
+
+logger = logging.getLogger(__name__)
+_MAX_SIBLING_WALK = 10_000
+_MAX_WORD_STEPS = 50_000
+_WORD_PROGRESS_CHECK_INTERVAL = 100
 
 IsPy38OrHigher = sys.version_info[:2] >= (3, 8)
 IsNT6orHigher = os.sys.getwindowsversion().major >= 6
@@ -1254,23 +1260,42 @@ class Control:
         for visibleRange in textPattern.GetVisibleRanges():
             wordRange = visibleRange.Clone()
             wordRange.ExpandToEnclosingUnit(TextUnit.Word, waitTime=0)
-            max_word_steps = 50_000
-            for _ in range(max_word_steps):
-                if wordRange.CompareEndpoints(
-                    TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
-                ) >= 0:
+            checkpoint = None
+            for step in range(_MAX_WORD_STEPS):
+                if (
+                    wordRange.CompareEndpoints(
+                        TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
+                    )
+                    >= 0
+                ):
                     break
                 text = wordRange.GetText(-1).strip()
                 if text:
                     yield text, wordRange
-                prevRange = wordRange.Clone()
                 moved = wordRange.Move(TextUnit.Word, 1, waitTime=0)
                 if moved <= 0:
                     break
-                if wordRange.CompareEndpoints(
-                    TextPatternRangeEndpoint.Start, prevRange, TextPatternRangeEndpoint.Start
-                ) <= 0:
-                    break
+                if (step + 1) % _WORD_PROGRESS_CHECK_INTERVAL == 0:
+                    if (
+                        checkpoint is not None
+                        and wordRange.CompareEndpoints(
+                            TextPatternRangeEndpoint.Start,
+                            checkpoint,
+                            TextPatternRangeEndpoint.Start,
+                        )
+                        <= 0
+                    ):
+                        logger.warning(
+                            "TextRange.Move stopped advancing in _iter_word_ranges after %d steps; aborting.",
+                            step + 1,
+                        )
+                        break
+                    checkpoint = wordRange.Clone()
+            else:
+                logger.warning(
+                    "Word step cap (%d) exceeded in _iter_word_ranges; aborting.",
+                    _MAX_WORD_STEPS,
+                )
 
     def GetAllWordBoundingBoxes(self) -> List[Tuple[str, List[Rect]]] | None:
         """
@@ -1627,42 +1652,32 @@ class Control:
         condition: Callable[[Control], bool], function(control: Control) -> bool.
         Return `Control` subclass or None.
         """
-        max_sibling_walk = 10_000
         if not forward:
             prev = self
-            visited_prev: set[tuple[int, ...]] = set()
-            for _ in range(max_sibling_walk):
+            for _ in range(_MAX_SIBLING_WALK):
                 prev = prev.GetPreviousSiblingControl()
                 if not prev:
                     break
-                try:
-                    rid = prev.GetRuntimeId()
-                    if rid:
-                        key = tuple(rid)
-                        if key in visited_prev:
-                            break
-                        visited_prev.add(key)
-                except Exception:
-                    pass
                 if condition(prev):
                     return prev
+            else:
+                logger.warning(
+                    "Sibling walk cap (%d) exceeded in GetSiblingControl (previous).",
+                    _MAX_SIBLING_WALK,
+                )
         next_ = self
-        visited_next: set[tuple[int, ...]] = set()
-        for _ in range(max_sibling_walk):
+        for _ in range(_MAX_SIBLING_WALK):
             next_ = next_.GetNextSiblingControl()
             if not next_:
                 break
-            try:
-                rid = next_.GetRuntimeId()
-                if rid:
-                    key = tuple(rid)
-                    if key in visited_next:
-                        break
-                    visited_next.add(key)
-            except Exception:
-                pass
             if condition(next_):
                 return next_
+        else:
+            logger.warning(
+                "Sibling walk cap (%d) exceeded in GetSiblingControl (next).",
+                _MAX_SIBLING_WALK,
+            )
+        return None
 
     def GetChildren(self) -> List["Control"]:
         """
@@ -1671,23 +1686,18 @@ class Control:
         if _ViewWalkerState.is_broken():
             return self._FindChildren()
         children = []
-        visited_rids: set[tuple[int, ...]] = set()
-        max_sibling_walk = 10_000
         child = self.GetFirstChildControl()
-        for _ in range(max_sibling_walk):
+        for _ in range(_MAX_SIBLING_WALK):
             if not child:
                 break
-            try:
-                rid = child.GetRuntimeId()
-                if rid:
-                    key = tuple(rid)
-                    if key in visited_rids:
-                        break
-                    visited_rids.add(key)
-            except Exception:
-                pass
             children.append(child)
             child = child.GetNextSiblingControl()
+        else:
+            if child:
+                logger.warning(
+                    "Sibling walk cap (%d) exceeded in GetChildren; truncating children.",
+                    _MAX_SIBLING_WALK,
+                )
         if not children and _ViewWalkerState.should_probe():
             # The RawViewWalker returns nothing for every element on some
             # configurations (observed on Windows ARM64 running x86-emulated
