@@ -518,24 +518,21 @@ class ControlCoordinator:
         self._release_requested.clear()
         self._ready.clear()
         self._startup_error = None
-        if not _interactive_desktop():
-            raise RuntimeError("No active interactive desktop for physical input control")
-        self.input_ledger.release_all()
-        self.input_ledger.enable()
         self._emergency = False
         self._fail_reason = None
         self._fast_takeover = False
         self._fast_pending = False
         self._rotating = False
-        self._thread = threading.Thread(target=self._run, name="windows-mcp-input", daemon=True)
-        self._thread.start()
-        if not self._ready.wait(3.0) or self._startup_error:
-            self.stop()
-            raise RuntimeError("Physical input monitor could not start") from self._startup_error
-        self._watchdog = threading.Thread(
-            target=self._watch, name="windows-mcp-input-watch", daemon=True
-        )
-        self._watchdog.start()
+        if not _interactive_desktop():
+            # A locked or disconnected session must not fail the whole server (#710):
+            # start unavailable and let the watchdog bring the monitor up when the
+            # desktop is back, without a restart.
+            self._start_unavailable()
+            return
+        self.input_ledger.release_all()
+        self.input_ledger.enable()
+        self._start_monitor()
+        self._start_watchdog()
         with self._lock:
             now = time.monotonic()
             # A new server must not impose a cooldown without physical input.
@@ -547,6 +544,58 @@ class ControlCoordinator:
             result = self._snapshot_locked(now)
         self._notify(result)
 
+    def _start_monitor(self) -> None:
+        """Start the raw-input thread and wait until its hooks are installed."""
+        self._ready.clear()
+        self._startup_error = None
+        self._thread = threading.Thread(target=self._run, name="windows-mcp-input", daemon=True)
+        self._thread.start()
+        if not self._ready.wait(3.0) or self._startup_error:
+            self._thread.join(timeout=2.0)
+            raise RuntimeError("Physical input monitor could not start") from self._startup_error
+
+    def _start_watchdog(self) -> None:
+        self._watchdog = threading.Thread(
+            target=self._watch, name="windows-mcp-input-watch", daemon=True
+        )
+        self._watchdog.start()
+
+    def _start_unavailable(self) -> None:
+        """Run with control unavailable while there is no input desktop (#710).
+
+        Everything that does not need physical input keeps working: the MCP tools,
+        the watchdog, and ownership status. A gated call refuses with this reason,
+        exactly as it does when the desktop disappears after startup.
+        """
+        self._fail_reason = "No active interactive desktop for physical input control"
+        self._emergency = True
+        self.input_ledger.block_new()
+        # Set the state before starting the watchdog: if the desktop comes back
+        # while it starts, the worker must not have its recovery overwritten by
+        # this write. (#710)
+        with self._lock:
+            changed = self._set_locked("unavailable")
+            result = self._snapshot_locked(time.monotonic())
+        self._start_watchdog()
+        if changed:
+            self._notify(result)
+
+    def _ensure_monitor(self) -> bool:
+        """Start the input monitor once a desktop exists again. Never raises."""
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        try:
+            self._start_monitor()
+        except RuntimeError:
+            self._fail_reason = "Physical input monitor could not start"
+            self._emergency = True
+            return False
+        # The hooks are installed, so recovery may reopen the lease on the next
+        # healthy pass without waiting for a periodic rotation.
+        self._rehook_completed = self._fault_token
+        self._release_requested.set()
+        return True
+
     def stop(self) -> None:
         if not self.enabled:
             self.input_ledger.block_new()
@@ -557,10 +606,13 @@ class ControlCoordinator:
         self.input_ledger.block_new()
         self._release_requested.set()  # Wake the watchdog before joining it.
         self._wake_pump()  # The pump may be parked until its next hook rotation.
-        if self._thread:
-            self._thread.join(timeout=2.0)
+        # Join the watchdog first: it may be in the middle of starting the
+        # monitor thread, and joining an unstarted thread raises and skips the
+        # rest of the clean-up. (#710)
         if self._watchdog:
             self._watchdog.join(timeout=1.0)
+        if self._thread:
+            self._thread.join(timeout=2.0)
         with self._lock:
             changed = self._set_locked("unavailable")
             result = self._snapshot_locked(time.monotonic())
