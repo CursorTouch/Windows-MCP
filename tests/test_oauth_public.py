@@ -147,16 +147,20 @@ def test_discovery_matches_request(serve, monkeypatch, transport, setting, path,
             assert metadata.json()["authorization_servers"] == [issuer]
 
 
-@pytest.mark.parametrize("key", ["CLIENT_ID", "CLIENT_SECRET"])
-def test_empty_env_credential_does_not_restore_toml_value(serve, key):
+@pytest.mark.parametrize(
+    "keys", [("CLIENT_ID",), ("CLIENT_SECRET",), ("CLIENT_ID", "CLIENT_SECRET")]
+)
+def test_empty_env_credentials_preserve_toml_auth(serve, keys):
     result, app = serve(
-        PUBLIC,
-        "https://mcp.example",
+        "--host",
+        "127.0.0.1",
         settings='oauth_client_id = "fixture"\noauth_client_secret = "test-only"',
-        env={f"WINDOWS_MCP_OAUTH_{key}": ""},
+        env={f"WINDOWS_MCP_OAUTH_{key}": "" for key in keys},
     )
-    assert app is None
-    assert "requires both" in result.output
+    assert result.exit_code == 0, result.output
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.post("/mcp").status_code == 401
+        assert client.get("/.well-known/oauth-authorization-server").status_code == 200
 
 
 def test_clearing_last_setting_does_not_restore_toml_or_enable_oauth(serve):
