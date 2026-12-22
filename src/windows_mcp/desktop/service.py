@@ -1645,7 +1645,8 @@ class Desktop:
             get_controller().checkpoint_current()
             x, y, text = loc
             note = self.type((x, y), text=text, clear=True)
-            notes.append(note.replace("Warning:", f"Warning at ({x},{y}):"))
+            # Type's own warnings start a sentence; elsewhere the word is the field's text or name.
+            notes.append(re.sub(r"(?:^|(?<=\. ))Warning:", f"Warning at ({x},{y}):", note))
         return notes
 
     def scrape(self, url: str) -> str:

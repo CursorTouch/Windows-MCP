@@ -562,3 +562,34 @@ def test_type_tool_appends_the_desktop_note() -> None:
     result = asyncio.run(mcp.tools["Type"](text="EF", loc=[100, 100], clear=True))
 
     assert result == "Typed EF at (100,100). Field reads back 'EF'."
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [("", "Warning: low disk"), ("Warning: threshold", "30")],
+    ids=["typed-text", "field-name"],
+)
+def test_multi_edit_does_not_mark_the_word_warning_in_a_clean_field(
+    desktop: Desktop, focus: Callable[..., list[str]], name: str, text: str
+) -> None:
+    # The word also stands in the field's own text or name. Marking it there changed
+    # that text and made MultiEdit show the note of a clean field as a warning.
+    focus(FakeField("old", name=name))
+
+    [note] = desktop.multi_edit([(100, 200, text)])
+
+    label = f"EditControl '{name}'" if name else "EditControl"
+    assert note == f"Cleared {label} with Home, Shift+End, Backspace. Field reads back '{text}'."
+
+
+def test_multi_edit_marks_a_warning_first_and_after_the_clear_note(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    focus(FakeField("old ", backspace_clears=False, read_only=True))
+    [not_cleared] = desktop.multi_edit([(100, 200, "30")])
+    assert not_cleared.startswith("Warning at (100,200): EditControl still held text")
+    assert "Warning at (100,200): the field reads back 'old 30'" in not_cleared
+
+    focus(FakeField("old"), after_typing=FakeField(type_name="ButtonControl", name="OK"))
+    [moved] = desktop.multi_edit([(100, 240, "3")])
+    assert "Backspace. Warning at (100,240): focus moved to ButtonControl 'OK'" in moved
