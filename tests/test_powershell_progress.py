@@ -39,7 +39,7 @@ class _SlowExecutor:
     def __init__(self) -> None:
         self.on_output_given: list[bool] = []
 
-    def execute_command(self, command, timeout, shell=None, *, on_output=None):
+    def execute_command(self, command, timeout, shell=None, *, on_output=None, combine=None):
         self.on_output_given.append(on_output is not None)
         for line in (b"step one\r\n", b"step two\r\n"):
             if on_output is not None:
