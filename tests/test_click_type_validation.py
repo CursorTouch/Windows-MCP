@@ -56,6 +56,7 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     instance.desktop_state = None
     monkeypatch.setattr(service, "sleep", lambda seconds: None)
     monkeypatch.setattr(service.uia, "GetVirtualScreenRect", lambda: SINGLE_MONITOR)
+    monkeypatch.setattr("win32api.MonitorFromPoint", lambda point, flags: 1)
     for name in ("Click", "RightClick", "MiddleClick", "SetCursorPos", "SendKeys"):
         monkeypatch.setattr(
             service.uia,

@@ -33,6 +33,7 @@ from time import sleep, time, perf_counter
 from psutil import Process
 import math
 import win32process
+import win32api
 import win32gui
 import win32con
 import requests
@@ -920,7 +921,7 @@ class Desktop:
         its legitimate negative coordinates.
 
         Raises:
-            ValueError: If (x, y) falls outside the virtual desktop.
+            ValueError: If (x, y) is not on any monitor.
         """
         left, top, width, height = uia.GetVirtualScreenRect()
         right = left + width - 1
@@ -930,6 +931,9 @@ class Desktop:
                 f"Coordinates ({x},{y}) are outside the desktop bounds "
                 f"x={left}..{right}, y={top}..{bottom}"
             )
+        # The virtual screen is a bounding rectangle. Offset monitors leave gaps inside it.
+        if win32api.MonitorFromPoint((x, y), win32con.MONITOR_DEFAULTTONULL) is None:
+            raise ValueError(f"Coordinates ({x},{y}) are not on any monitor")
 
     @staticmethod
     def _modal_dialog_warning(x: int, y: int) -> str:
