@@ -17,7 +17,7 @@ Tool names are defined by the `name=` argument of each `@mcp.tool(...)` in `src/
 
 The English tool descriptions, `Field` parameter descriptions and server instructions (`instructions` in `__main__.py`) are mirrored in `src/windows_mcp/language/en.json`, which translations fall back to; `tests/test_language_en.py` fails when the two differ, so change both together. The other `language/*.json` files (zh, ja, ko, es, pt, de, fr, ru) are not checked against later English changes: when changing English text, update the matching entries there too, or say in the PR which translations are now out of date. Keep code tokens (tool and parameter names, `key=value`, quoted literals, key names, paths) byte-identical in every translation; `python scripts/check_language.py` checks this. `language/__init__.py` applies a translation for the Windows display language at startup (`serve --language`, `[server] language`, `WINDOWS_MCP_LANGUAGE`).
 
-`README.md` has translations `README.<tag>.md` (zh-CN, zh-TW, ja, ko, es, pt-BR, de, fr, ru), linked from the language switcher at the top of each. They say the English README is the up-to-date one, so a README change does not have to update them; when one is updated, `python scripts/check_readme.py` checks that its code blocks, links, tables, switcher and anchors still match `README.md`.
+`README.md` has translations `README.<tag>.md` (zh-CN, zh-TW, ja, ko, es, pt-BR, de, fr, ru, th), linked from the language switcher at the top of each. They say the English README is the up-to-date one, so a README change does not have to update them; when one is updated, `python scripts/check_readme.py` checks that its code blocks, links, tables, switcher and anchors still match `README.md`.
 
 ## Build & Development Commands
 
