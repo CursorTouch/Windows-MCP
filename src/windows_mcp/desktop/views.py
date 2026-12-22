@@ -1,3 +1,4 @@
+from windows_mcp.tree.host_process import FOCUSED_HOST_WINDOW_NOTE, host_windows_note
 from windows_mcp.tree.views import TreeState, BoundingBox
 from dataclasses import dataclass
 from tabulate import tabulate
@@ -78,6 +79,10 @@ class DesktopState:
     screenshot_backend: str | None = None
     tree_state: TreeState | None = None
     capture_sec: float = 0.0
+    # Windows of the program that launched the server, left out of `windows` on purpose.
+    # The one in front is not counted here: `active_window_is_host` stands for it.
+    host_windows_not_listed: int = 0
+    active_window_is_host: bool = False
 
     def active_desktop_to_string(self):
         desktop_name = self.active_desktop.get("name")
@@ -91,13 +96,17 @@ class DesktopState:
 
     def active_window_to_string(self):
         if not self.active_window:
+            if self.active_window_is_host:
+                return FOCUSED_HOST_WINDOW_NOTE
             return "No active window found"
         headers = ["Name", "Depth", "Status", "Width", "Height", "Handle"]
         return tabulate([self.active_window.to_row()], headers=headers, tablefmt="simple")
 
     def windows_to_string(self):
+        note = host_windows_note(self.host_windows_not_listed)
         if not self.windows:
-            return "No windows found"
+            return note or "No windows found"
         headers = ["Name", "Depth", "Status", "Width", "Height", "Handle"]
         rows = [window.to_row() for window in self.windows]
-        return tabulate(rows, headers=headers, tablefmt="simple")
+        table = tabulate(rows, headers=headers, tablefmt="simple")
+        return f"{table}\n{note}" if note else table
