@@ -1576,6 +1576,7 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y, action="clicked")
         try:
             if press_ctrl:
                 owner.input_ledger.press(

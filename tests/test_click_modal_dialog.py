@@ -164,6 +164,28 @@ def test_a_click_that_opens_its_own_dialog_is_not_refused(
     click.assert_called_once_with(100, 200)
 
 
+def test_multi_select_refuses_a_blocked_point_before_pressing_ctrl_or_clicking(
+    desktop: Desktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        Desktop,
+        "_blocking_popup",
+        staticmethod(lambda x, y: "the modal dialog 'Save As'" if x == 300 else None),
+    )
+    click = MagicMock(name="Click")
+    owner = MagicMock()
+    owner.checkpoint_current.return_value = None
+    monkeypatch.setattr(service.uia, "Click", click)
+    monkeypatch.setattr(service, "get_controller", lambda: owner)
+
+    with pytest.raises(RuntimeError, match=r"Nothing was clicked"):
+        desktop.multi_select(press_ctrl=True, locs=[[100, 200], [300, 400]])
+
+    click.assert_not_called()
+    owner.input_ledger.press.assert_not_called()
+    owner.record_step_current.assert_not_called()
+
+
 def test_a_failing_window_lookup_does_not_break_the_click(
     desktop: Desktop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
