@@ -90,8 +90,23 @@ _KEY_ALIASES = {
     "quote": "'",
 }
 
-# Scrape converts only these to Markdown; any other body is returned as fetched.
+# Scrape converts only these to Markdown; any other text is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# A NUL among this many leading characters marks a body as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+
+def _is_binary(text: str) -> bool:
+    """Return whether a fetched body, decoded to *text*, is a binary file.
+
+    The body decides, not its Content-Type: text files are often served as
+    application/octet-stream, those on GitHub release pages for example. Images,
+    archives, Office files and programs have NUL bytes near the start. Text has none
+    once it is decoded with the right charset, UTF-16 included. A PDF may have none
+    either, so its signature counts.
+    """
+    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS]
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -1675,9 +1690,15 @@ class Desktop:
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.
         media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        text = response.text
+        if media_type not in _HTML_MEDIA_TYPES and _is_binary(text):
+            raise ValueError(
+                "This URL is a binary file such as a PDF or an image, which Scrape cannot read. "
+                "Open it in a browser, or download it, for example with Invoke-WebRequest -OutFile."
+            )
         if media_type and media_type not in _HTML_MEDIA_TYPES:
-            return response.text
-        return markdownify(html=response.text)
+            return text
+        return markdownify(html=text)
 
     def is_overlay_window(self, element: uia.Control) -> bool:
         """Return True if the window is a decorative overlay rather than a real app window.
