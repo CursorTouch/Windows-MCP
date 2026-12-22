@@ -7,7 +7,8 @@ alone or followed by a slash or a backslash is the home folder: names such as
 "~$report.docx" (an Office lock file) stay relative to the Desktop.
 
 A leading environment variable had the same problem: "%TEMP%\\build.ps1" was written
-to a folder named "%TEMP%" on the Desktop.
+to a folder named "%TEMP%" on the Desktop. A variable that holds no folder is an error,
+so that a file never ends up in such a folder unnoticed.
 """
 
 import asyncio
@@ -17,6 +18,7 @@ from unittest.mock import MagicMock
 import platformdirs
 import pytest
 
+from windows_mcp.powershell import service as powershell
 from windows_mcp.tools.filesystem import register
 
 
@@ -125,12 +127,43 @@ def test_a_variable_can_hold_only_the_drive(file_system, desktop, home, monkeypa
     assert (home / "notes.txt").read_text(encoding="utf-8") == "in home"
 
 
+def test_a_variable_the_client_did_not_pass_on_is_looked_up(
+    file_system, desktop, home, monkeypatch
+):
+    # The PowerShell tool finds it in the registry, and both tools must mean the same folder.
+    monkeypatch.delenv("OneDrive", raising=False)
+    monkeypatch.setattr(powershell, "_read_reg_env", lambda *key: ({"OneDrive": str(home)}, "", ""))
+
+    file_system(mode="write", path="%onedrive%/notes.txt", content="in home")
+
+    assert (home / "notes.txt").read_text(encoding="utf-8") == "in home"
+
+
+@pytest.mark.parametrize(
+    "path", ["%NOT_SET%/a.txt", "%NOT_SET%", "$env:NOT_SET/a.txt", "%USERNAME%/a.txt"]
+)
+def test_a_variable_without_a_folder_is_an_error(file_system, desktop, home, path):
+    with pytest.raises(ValueError, match="^path starts with a variable"):
+        file_system(mode="write", path=path, content="lost")
+    (desktop / "report.txt").write_text("quarterly", encoding="utf-8")
+    with pytest.raises(ValueError, match="^destination starts with a variable"):
+        file_system(mode="copy", path="report.txt", destination=path)
+
+    assert [entry.name for entry in desktop.iterdir()] == ["report.txt"]
+
+
+def test_a_folder_named_like_a_variable_has_an_absolute_path(file_system, desktop, home):
+    file = desktop / "%NOT_SET%" / "a.txt"
+
+    file_system(mode="write", path=str(file), content="as named")
+
+    assert file.read_text(encoding="utf-8") == "as named"
+
+
 @pytest.mark.parametrize(
     "name",
     [
         "%NOT_SET%.txt",
-        "%NOT_SET%/a.txt",
-        "%USERNAME%/a.txt",
         "%USERPROFILE%.txt",
         "a%USERPROFILE%.txt",
         "a/%USERPROFILE%/b.txt",
