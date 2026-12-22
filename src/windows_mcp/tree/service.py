@@ -9,7 +9,7 @@ from windows_mcp.tree.cache_utils import (
 )
 from windows_mcp.tree.budget import TreeElementBudget, resolve_max_tree_elements
 from windows_mcp.tree.utils import random_point_within_bounding_box
-from windows_mcp.tree.word_runs import merge_word_nodes_enabled, merge_word_runs
+from windows_mcp.tree.word_runs import is_chromium_window, merge_word_nodes_enabled, merge_word_runs
 from windows_mcp.tree import ia2 as ia2_traversal
 from typing import TYPE_CHECKING,Optional,Any
 from time import sleep,perf_counter
@@ -360,9 +360,14 @@ class Tree:
         return BoundingBox(left=0, top=0, right=0, bottom=0, width=0, height=0)
 
     def _append_word_nodes(self, word_elements:list[tuple[str,Rect]], reference_box:Rect, window_name:str,
-                            target_nodes:list[TreeElementNode], current_semantic_node:'Optional[SemanticNode]'=None):
-        """Append one interactive `TreeElementNode` (control_type='Word') per (word, rect) pair."""
-        if merge_word_nodes_enabled():
+                            target_nodes:list[TreeElementNode], current_semantic_node:'Optional[SemanticNode]'=None,
+                            is_chromium:bool=False):
+        """Append one interactive `TreeElementNode` (control_type='Word') per (word, rect) pair.
+
+        Adjacent words on one line are merged when this top-level window should
+        merge them (Chromium/Electron by default, or an explicit env override).
+        """
+        if merge_word_nodes_enabled(is_chromium=is_chromium):
             word_elements = merge_word_runs(word_elements)
         for word, rect in word_elements:
             if not self.element_budget.try_consume():
@@ -494,7 +499,8 @@ class Tree:
                     is_dom:bool=False, is_dialog:bool=False,
                     element_cache_req:Optional[Any]=None, children_cache_req:Optional[Any]=None,
                     current_semantic_node:'Optional[SemanticNode]'=None,
-                    ancestor_runtime_ids:Optional[frozenset[tuple[int, ...]]]=None):
+                    ancestor_runtime_ids:Optional[frozenset[tuple[int, ...]]]=None,
+                    is_chromium:bool=False):
         try:
             # Build cached control if caching is enabled
             if not hasattr(node, '_is_cached') and element_cache_req:
@@ -827,7 +833,7 @@ class Tree:
                                 self.element_budget.try_consume()
                                 dom_interactive_nodes.append(tree_node)
                                 self._dom_correction(node, dom_interactive_nodes, window_name)
-                                self._append_word_nodes(word_elements, self.dom_bounding_box, window_name, dom_interactive_nodes)
+                                self._append_word_nodes(word_elements, self.dom_bounding_box, window_name, dom_interactive_nodes, is_chromium=is_chromium)
                             else:
                                 bounding_box=self.iou_bounding_box(window_bounding_box,element_bounding_box)
                                 center = bounding_box.get_center()
@@ -854,7 +860,7 @@ class Tree:
                                             element=tree_node,
                                         ))
                                         semantic_added = True
-                                self._append_word_nodes(word_elements, window_bounding_box, window_name, interactive_nodes, current_semantic_node)
+                                self._append_word_nodes(word_elements, window_bounding_box, window_name, interactive_nodes, current_semantic_node, is_chromium=is_chromium)
 
                     # Informative Check
                     if dom_informative_nodes is not None:
@@ -922,7 +928,7 @@ class Tree:
                         height=bounding_box.height())
                         self.dom=child
                         # enter DOM subtree
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=True, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=None, ancestor_runtime_ids=ancestor_runtime_ids)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=True, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=None, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium)
                     # Check if the child is a dialog
                     elif isinstance(child,WindowControl):
                         if not child.CachedIsOffscreen:
@@ -942,10 +948,10 @@ class Tree:
                                 if is_modal:
                                     interactive_nodes.clear()
                         # enter dialog subtree
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium)
                     else:
                         # normal non-dialog children
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium)
                 except TypeError as e:
                     if not _is_comtypes_variant_ord_typeerror(e):
                         raise
@@ -1015,7 +1021,10 @@ class Tree:
             # tree like any app's. use_dom=True leaves them out and keeps the page alone.
             traversal_parent = None if is_browser and use_dom else window_sem_node
 
-            self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent)
+            # Class name, not is_window_browser(): that helper matches Firefox and
+            # misses Electron apps such as VS Code, Cursor, Slack, and Discord.
+            is_chromium = is_chromium_window(node)
+            self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no
