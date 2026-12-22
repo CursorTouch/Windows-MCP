@@ -830,6 +830,8 @@ A window is excluded *before* any UI Automation call is made against it, so its 
 
 This is an exclusion mechanism — a mitigation, not a complete fix for every form of [#383](https://github.com/CursorTouch/Windows-MCP/issues/383). It only skips the processes you name; a pathological window you have not listed can still stall a capture.
 
+Chromium-based browsers (`chrome.exe`, `msedge.exe`, `brave.exe`) keep web accessibility active for the rest of the browser session once UI Automation walks their children, even after Windows-MCP releases its references and exits ([#660](https://github.com/CursorTouch/Windows-MCP/issues/660)). You can inspect active nodes and connected UIA clients at `chrome://accessibility` or `edge://accessibility`, and add browser executables to `WINDOWS_MCP_EXCLUDE_PROCESSES` when you do not need UI trees from them.
+
 ### Windows of the program that launched the server
 
 | Variable | Default | Description |
