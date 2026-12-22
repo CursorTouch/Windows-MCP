@@ -70,7 +70,20 @@ def test_scrape_still_converts_html_with_a_nul(monkeypatch: pytest.MonkeyPatch) 
     assert content == markdownify(html=page)
 
 
-@pytest.mark.parametrize("content_type", ["text/plain", "application/octet-stream"])
+@pytest.mark.parametrize("content_type", ["application/rtf", "application/octet-stream"])
+def test_scrape_still_reads_text_that_ends_with_a_nul(
+    monkeypatch: pytest.MonkeyPatch, content_type: str
+) -> None:
+    # The RTF licenses in Windows' System32 folder do.
+    body = "{\\rtf1\\ansi MICROSOFT SOFTWARE LICENSE TERMS\\par\r\n}\r\n\0"
+
+    assert _scrape(monkeypatch, body.encode("ascii"), content_type) == body
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["text/plain", "text/plain; charset=utf-8", "application/json", "application/octet-stream"],
+)
 def test_scrape_still_reads_utf16_text(monkeypatch: pytest.MonkeyPatch, content_type: str) -> None:
     # Every other byte of this body is NUL, but the decoded text has none.
     content = _scrape(monkeypatch, PYTHON_SOURCE.encode("utf-16"), content_type)

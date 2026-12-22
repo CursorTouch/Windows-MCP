@@ -47,6 +47,7 @@ import requests
 import logging
 import random
 import ctypes
+import codecs
 import csv
 import re
 import os
@@ -103,10 +104,11 @@ def _is_binary(text: str) -> bool:
     The body decides, not its Content-Type: text files are often served as
     application/octet-stream, those on GitHub release pages for example. Images,
     archives, Office files and programs have NUL bytes near the start. Text has none
-    once it is decoded with the right charset, UTF-16 included. A PDF may have none
-    either, so its signature counts.
+    once it is decoded with the right charset, UTF-16 included, except that some text
+    files, such as the RTF licenses in Windows, end with one. A PDF may have none, so its
+    signature counts.
     """
-    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS]
+    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS].rstrip("\0")
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -1686,6 +1688,9 @@ class Desktop:
             # (RFC 2616) and ignores the in-document ``<meta charset>``, so
             # non-ASCII pages come back as mojibake. Sniff the body instead.
             response.encoding = response.apparent_encoding or "utf-8"
+        if response.content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            # As in a browser, a byte order mark wins over the charset the server declares.
+            response.encoding = "utf-16"
         # markdownify reads any other body as one HTML text node: it collapses
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.
