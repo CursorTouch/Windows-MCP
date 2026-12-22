@@ -15,7 +15,11 @@ import re
 
 from windows_mcp.powershell import PowerShellExecutor
 from windows_mcp.powershell.utils import ps_quote
-from windows_mcp.registry.views import ALLOWED_REGISTRY_TYPES, RegistryType
+from windows_mcp.registry.views import (
+    ALLOWED_REGISTRY_TYPES,
+    DEFAULT_LIST_MAX_OUTPUT,
+    RegistryType,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -265,7 +269,36 @@ def delete_entry(path: str, name: str | None = None) -> str:
 _LIST_ITEM_LIMIT = 256
 
 
-def list_key(path: str) -> str:
+def cap_list_output(text: str, max_output: int) -> str:
+    """Keep the head and tail of *text* when it exceeds *max_output* characters.
+
+    A large key can produce more text than an MCP client accepts, and the client
+    then drops the whole result. Keeping both ends preserves the first values
+    and the sub-keys; max_output=0 disables capping, as in the PowerShell tool.
+    """
+    if max_output <= 0 or len(text) <= max_output:
+        return text
+    if max_output < 5:
+        return text[:max_output]
+
+    def make_marker(omitted: int) -> str:
+        return (
+            f"\n...[Output truncated: {omitted:,} of {len(text):,} characters omitted. "
+            "Raise max_output (0 disables capping) to see more of this key.]...\n"
+        )
+
+    marker = make_marker(len(text))
+    if len(marker) + 2 > max_output:
+        marker = "..."
+    budget = max_output - len(marker)
+    head = max(budget * 2 // 5, 1)
+    tail = budget - head
+    if marker != "...":
+        marker = make_marker(len(text) - head - tail)
+    return text[:head] + marker + text[-tail:]
+
+
+def list_key(path: str, max_output: int = DEFAULT_LIST_MAX_OUTPUT) -> str:
     """List values and sub-keys under *path*.
 
     Each value is listed as "name (type) : value", with the value as stored:
@@ -275,6 +308,10 @@ def list_key(path: str) -> str:
     Get-ItemProperty expanded the %VARIABLES% of an ExpandString and did not
     say which type a value had. A binary value longer than _LIST_ITEM_LIMIT
     bytes is cut there, followed by its length.
+
+    The answer is capped at *max_output* characters (20,000 by default; 0
+    disables the cap). When it is cut, the head and tail are kept and a note
+    says how many characters were omitted and how to raise the limit.
     """
     ps_path = _registry_path(path)
     if ps_path is None:
@@ -303,4 +340,5 @@ def list_key(path: str) -> str:
     response, status = PowerShellExecutor.execute_command(command)
     if status != 0:
         return f'Error listing registry: {response.strip()}'
-    return f'Registry key [{path}]:\n{response.strip()}'
+    answer = f'Registry key [{path}]:\n{response.strip()}'
+    return cap_list_output(answer, max_output)

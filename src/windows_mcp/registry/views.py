@@ -16,6 +16,9 @@ ALLOWED_REGISTRY_TYPES = frozenset(
     }
 )
 
+# Default character budget for one list-mode answer; 0 disables the cap.
+DEFAULT_LIST_MAX_OUTPUT = 20_000
+
 RegistryType = Literal[
     "String",
     "ExpandString",
