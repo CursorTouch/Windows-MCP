@@ -26,7 +26,6 @@ def refresh_deadline(owner: Any, now: float, fault=None) -> None:
             owner._suppress = True
             if not current():
                 owner._suppress = False
-                owner._deadline = 0.0
                 owner.input_ledger.block_new()
         else:
             owner._suppress = False
