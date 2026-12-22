@@ -462,7 +462,18 @@ class TestListDirectory:
 
     def test_list_empty(self, tmp_path):
         result = list_directory(str(tmp_path))
-        assert "empty" in result.lower()
+        assert result == f"Directory {tmp_path} is empty."
+
+    @pytest.mark.parametrize("recursive", [False, True])
+    @pytest.mark.parametrize("pattern", [None, ".*"])
+    def test_list_says_when_only_hidden_entries_match(self, tmp_path, pattern, recursive):
+        (tmp_path / ".env").write_text("x", encoding="utf-8")
+        result = list_directory(str(tmp_path), pattern=pattern, recursive=recursive)
+        matching = f' matching "{pattern}"' if pattern else ""
+        assert result == (
+            f"Directory {tmp_path} has no visible entries{matching}, only hidden ones. "
+            "Set show_hidden=True to list them."
+        )
 
     def test_list_not_found(self, tmp_path):
         result = list_directory(str(tmp_path / "nope"))
@@ -494,7 +505,28 @@ class TestSearchFiles:
 
     def test_search_no_matches(self, tmp_path):
         result = search_files(str(tmp_path), "*.xyz")
-        assert "No matches found" in result
+        assert result == f'No matches found for "*.xyz" in {tmp_path}'
+
+    @pytest.mark.parametrize("pattern", ["*.py", "**.py"])
+    def test_search_says_when_subfolders_were_not_searched(self, tmp_path, pattern):
+        (tmp_path / "sub.py").mkdir()
+        (tmp_path / "sub.py" / "deep.py").write_text("x", encoding="utf-8")
+        assert search_files(str(tmp_path), "deep.py", recursive=False) == (
+            f'No matches found for "deep.py" in {tmp_path}. Subfolders were not searched. '
+            "Set recursive=True to include them."
+        )
+        result = search_files(str(tmp_path), pattern, recursive=False)
+        header = f'Search: "{pattern}" in {tmp_path} (1 matches, subfolders not searched)'
+        assert result.splitlines()[0] == header
+
+    @pytest.mark.parametrize("pattern", ["sub/*.py", "sub\\*.py", "**/*.py"])
+    def test_search_pattern_that_names_subfolders(self, tmp_path, pattern):
+        (tmp_path / "sub").mkdir()
+        result = search_files(str(tmp_path), pattern, recursive=False)
+        assert result == f'No matches found for "{pattern}" in {tmp_path}'
+        (tmp_path / "sub" / "deep.py").write_text("x", encoding="utf-8")
+        result = search_files(str(tmp_path), pattern, recursive=False)
+        assert result.startswith(f'Search: "{pattern}" in {tmp_path} (1 matches)\n')
 
     def test_search_path_not_found(self, tmp_path):
         result = search_files(str(tmp_path / "nope"), "*.py")
