@@ -91,6 +91,13 @@ def test_scrape_still_reads_utf16_text(monkeypatch: pytest.MonkeyPatch, content_
     assert content == PYTHON_SOURCE
 
 
+def test_scrape_still_reads_utf32_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The byte order mark of UTF-32 starts with the one of UTF-16.
+    content = _scrape(monkeypatch, PYTHON_SOURCE.encode("utf-32"), "text/plain")
+
+    assert content == PYTHON_SOURCE
+
+
 @pytest.mark.parametrize(
     ("body", "content_type"),
     [

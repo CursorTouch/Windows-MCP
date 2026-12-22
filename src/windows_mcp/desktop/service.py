@@ -1688,7 +1688,10 @@ class Desktop:
             # (RFC 2616) and ignores the in-document ``<meta charset>``, so
             # non-ASCII pages come back as mojibake. Sniff the body instead.
             response.encoding = response.apparent_encoding or "utf-8"
-        if response.content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        body = response.content
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) and not body.startswith(
+            codecs.BOM_UTF32_LE  # begins with the same two bytes
+        ):
             # As in a browser, a byte order mark wins over the charset the server declares.
             response.encoding = "utf-16"
         # markdownify reads any other body as one HTML text node: it collapses
