@@ -5,6 +5,9 @@ Relative paths are resolved from the Desktop, and os.path.isabs() is false for
 named "~" on the Desktop and wrote the file there. As in PowerShell, only "~"
 alone or followed by a slash or a backslash is the home folder: names such as
 "~$report.docx" (an Office lock file) stay relative to the Desktop.
+
+A leading environment variable had the same problem: "%TEMP%\\build.ps1" was written
+to a folder named "%TEMP%" on the Desktop.
 """
 
 import asyncio
@@ -85,6 +88,64 @@ def test_names_starting_with_a_tilde_stay_relative_to_the_desktop(file_system, d
     (desktop / name).write_text("lock", encoding="utf-8")
 
     assert file_system(mode="read", path=name).endswith("\nlock")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "%USERPROFILE%\\Documents\\report.md",
+        "%userprofile%/Documents/report.md",
+        "$env:USERPROFILE\\Documents\\report.md",
+        "$Env:UserProfile/Documents/report.md",
+    ],
+)
+def test_write_to_a_variable_path_lands_in_the_folder_it_holds(file_system, desktop, home, path):
+    file_system(mode="write", path=path, content="quarterly")
+
+    assert (home / "Documents" / "report.md").read_text(encoding="utf-8") == "quarterly"
+    assert not list(desktop.iterdir())
+
+
+def test_copy_between_variable_paths(file_system, desktop, home, monkeypatch):
+    (home / "notes.txt").write_text("in home", encoding="utf-8")
+    monkeypatch.setenv("Backup(x86)", str(home / "backup"))
+
+    file_system(mode="copy", path="%USERPROFILE%/notes.txt", destination="%Backup(x86)%/notes.txt")
+
+    assert (home / "backup" / "notes.txt").read_text(encoding="utf-8") == "in home"
+    assert "[FILE] notes.txt" in file_system(mode="list", path="%Backup(x86)%")
+
+
+def test_a_variable_can_hold_only_the_drive(file_system, desktop, home, monkeypatch):
+    monkeypatch.setenv("SystemDrive", home.drive)
+    path = "%SystemDrive%" + str(home).removeprefix(home.drive) + "\\notes.txt"
+
+    file_system(mode="write", path=path, content="in home")
+
+    assert (home / "notes.txt").read_text(encoding="utf-8") == "in home"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "%NOT_SET%.txt",
+        "%NOT_SET%/a.txt",
+        "%USERNAME%/a.txt",
+        "%USERPROFILE%.txt",
+        "a%USERPROFILE%.txt",
+        "a/%USERPROFILE%/b.txt",
+        "$env/a.txt",
+        "$USERPROFILE/a.txt",
+        "100%.txt",
+    ],
+)
+def test_other_names_with_percent_or_dollar_stay_relative_to_the_desktop(
+    file_system, desktop, home, name
+):
+    (desktop / name).parent.mkdir(parents=True, exist_ok=True)
+    (desktop / name).write_text("as named", encoding="utf-8")
+
+    assert file_system(mode="read", path=name).endswith("\nas named")
 
 
 def test_relative_paths_still_resolve_from_the_desktop(file_system, desktop, home):

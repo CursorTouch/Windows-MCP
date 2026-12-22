@@ -1,6 +1,7 @@
 """FileSystem tool — file and directory operations."""
 
 import os
+import re
 from typing import Literal
 
 from mcp.types import ToolAnnotations
@@ -10,13 +11,23 @@ from windows_mcp import filesystem
 from fastmcp import Context
 
 
+# An environment variable as the first part of a path: %NAME%, or $env:NAME as in PowerShell.
+_LEADING_VARIABLE = re.compile(r'(?:%([^%\\/:]+)%|\$env:(\w+))(?=[\\/]|$)', re.IGNORECASE)
+
+
 def _resolve_path(path: str, default_dir: str) -> str:
-    """Expand a leading ~ to the home folder; resolve other relative paths from *default_dir*."""
+    """Expand a leading ~ or variable; resolve other relative paths from *default_dir*."""
     # Only '~' alone or followed by a separator, as in PowerShell. expanduser() also
     # expands '~name', which would turn '~$report.docx' (an Office lock file) into a
     # '$report.docx' next to the profile folder.
     if path == '~' or path.startswith(('~/', '~\\')):
         path = os.path.expanduser(path)
+    # Only at the start, and only if that gives an absolute path: '%' and '$' are allowed
+    # in file names, so os.path.expandvars() could change which file is meant.
+    elif variable := _LEADING_VARIABLE.match(path):
+        value = os.environ.get(variable[1] or variable[2])
+        if value and os.path.isabs(value + path[variable.end():]):
+            path = value + path[variable.end():]
     if not os.path.isabs(path):
         path = os.path.join(default_dir, path)
     return path
