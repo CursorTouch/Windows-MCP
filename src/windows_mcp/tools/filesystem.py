@@ -50,7 +50,7 @@ def _resolve_path(path: str, default_dir: str, argument: str = 'path') -> str:
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name='FileSystem',
-        description="Manages file system operations with eight modes: 'read' (read text file contents, optionally from a 1-based line offset for up to limit lines; a read returns at most max_output characters, 40,000 by default and 0 disables the cap, and says which line offset continues it), 'write' (create or overwrite a file, set append=True to append), 'copy' (copy file or directory to destination), 'move' (move or rename file/directory), 'delete' (delete file or directory, set recursive=True for non-empty dirs), 'list' (list directory contents with optional pattern filter, set show_hidden=True to include hidden entries), 'search' (find files matching a glob pattern), 'info' (get file/directory metadata like size, dates, type). Relative paths are resolved from the user's Desktop folder. Use absolute paths to access other locations.",
+        description="File operations in eight modes: read, write, copy, move, delete, list, search, info. Keywords: file, folder, directory, read, write, copy, move, delete. read takes offset (a 1-based line number), limit and max_output (returns at most max_output characters, 40,000 by default and 0 disables the cap, and says which line offset continues it); write append=True appends; delete recursive=True removes a non-empty directory; list show_hidden=True includes hidden entries. Relative paths resolve from the user's Desktop, so use absolute paths elsewhere.",
         annotations=ToolAnnotations(
             title="FileSystem",
             readOnlyHint=False,

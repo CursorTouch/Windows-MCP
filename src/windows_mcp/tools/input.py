@@ -319,10 +319,7 @@ def register(
     @mcp.tool(
         name="Click",
         description=(
-            "Performs mouse clicks at specified coordinates [x, y] or passing a UI element's label/id. "
-            "Supports button types: 'left' for selection/activation, 'right' for context menus, 'middle'. "
-            "Supports clicks: 0=hover only (no click), 1=single click (select/focus), 2=double click (open/activate). "
-            "Provide either loc or label."
+            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label.'
         ),
         annotations=ToolAnnotations(
             title="Click",
@@ -361,7 +358,7 @@ def register(
 
     @mcp.tool(
         name="Type",
-        description="Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first (Home, Shift+End, Backspace; never Ctrl+A, which many apps treat as 'mark every record'), False to append. The answer says how the field was cleared and what it reads back when the field exposes its text, and warns when focus moved away while typing (e.g. a message box took the keystrokes). If the field reads back without the typed text (wrong characters or nothing arrived), Type fails with an error and does not press Enter. Set press_enter=True to submit after typing. Set caret_position to 'start' or 'end' to type at the beginning or end of the field (Home/End; Ctrl+Home/Ctrl+End when the clicked field is a document or a native multi-line edit box, so the whole text rather than the clicked line), or 'idle' (default) to type where the click put the caret. Provide either loc or label. clear and press_enter accept only true or false. An empty text types nothing, so combine it with clear=True to just empty a field.",
+        description='Type text at coordinates [x, y] or a UI element label. clear=True empties the field first (an empty text with clear=True just empties it); caret_position is start, end or idle; press_enter submits afterwards. The call fails instead of pressing Enter when the field does not read back the typed text.',
         annotations=ToolAnnotations(
             title="Type",
             readOnlyHint=False,
@@ -403,7 +400,7 @@ def register(
 
     @mcp.tool(
         name="Scroll",
-        description="Scrolls at coordinates [x, y], a UI element's label/id, or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls amount (1 wheel ≈ 3-5 lines). Use for navigating long content, lists, and web pages.",
+        description='Scrolls at coordinates, a UI element label, or the current pointer. type is vertical or horizontal, direction up, down, left or right, wheel_times the amount (one wheel is roughly 3-5 lines).',
         annotations=ToolAnnotations(
             title="Scroll",
             readOnlyHint=False,
@@ -436,16 +433,7 @@ def register(
     @mcp.tool(
         name="Move",
         description=(
-            "Moves mouse cursor to coordinates [x, y] or passing a UI element's label/id. "
-            "Set drag=True to perform a drag-and-drop operation from the current mouse position "
-            "to the target coordinates, or provide from_loc=[x, y] to make the drag explicit-start "
-            "and atomic in one tool call. Optional duration controls bounded intermediate movement. "
-            "Default (drag=False) is a simple cursor move (hover). "
-            "Drag uses synthesized mouse input, which XAML shell surfaces such as Start menu "
-            "tiles and pinned taskbar buttons ignore: there the drag does nothing even though "
-            "the call succeeds, so use their context-menu commands (for example Move to front) "
-            "instead and check the result with a Screenshot. "
-            "Provide either loc or label."
+            'Move the pointer to loc=[x, y] or a UI element label, or drag: drag=True drags from the current position, from_loc=[x, y] makes the start explicit, duration sets how long the drag takes. XAML shell surfaces such as Start menu tiles and pinned taskbar buttons ignore synthesized drags; use their context-menu commands instead and verify with a Screenshot.'
         ),
         annotations=ToolAnnotations(
             title="Move",
@@ -510,7 +498,7 @@ def register(
 
     @mcp.tool(
         name="Shortcut",
-        description='Executes keyboard shortcuts using key combinations separated by +. Examples: "ctrl+c" (copy), "ctrl+v" (paste), "alt+tab" (switch apps), "win+r" (Run dialog), "win" (Start menu), "ctrl+shift+esc" (Task Manager). Use for quick actions and system commands.',
+        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command.',
         annotations=ToolAnnotations(
             title="Shortcut",
             readOnlyHint=False,
@@ -526,7 +514,7 @@ def register(
 
     @mcp.tool(
         name="Wait",
-        description="Pauses execution for a non-negative duration in seconds, including fractional seconds. Use when waiting for: applications to launch/load, UI animations to complete, page content to render, dialogs to appear, or between rapid actions. Helps ensure UI is ready before next interaction.",
+        description='Pause for a number of seconds, fractional values allowed, before the next action.',
         annotations=ToolAnnotations(
             title="Wait",
             readOnlyHint=True,
@@ -546,13 +534,7 @@ def register(
     @mcp.tool(
         name="WaitFor",
         description=(
-            "Waits until a UI condition is satisfied, polling the Windows accessibility tree "
-            "inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, "
-            "active_window, window_exists, window_closed, element_exists, element_enabled, "
-            "focused_element. window_exists and window_closed match the title of any visible "
-            "top-level window, dialogs and message boxes included, so window_closed confirms "
-            "that a dialog went away after OK. Provide text and/or window_name depending on "
-            "the condition. Set use_dom=True for browser DOM text."
+            "Poll the accessibility tree until a condition holds: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled or focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True for the text of a web page. Prefer this over repeated Snapshot calls while waiting."
         ),
         annotations=ToolAnnotations(
             title="WaitFor",
