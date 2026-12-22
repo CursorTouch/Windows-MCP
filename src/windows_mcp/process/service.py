@@ -1,12 +1,12 @@
 import time
 from typing import Literal
 
+from windows_mcp.process.snapshot import query_processes
 
 __all__ = ["list_processes", "kill_process"]
 
-#: Window over which CPU usage is measured. psutil's ``cpu_percent()`` reports
-#: usage since the previous call on the same process, and a meaningless 0.0 on
-#: the first one, so a single pass shows every process idle.
+#: Window over which CPU usage is measured. A process only reports the CPU time
+#: it has used since it started, so usage takes two readings.
 CPU_SAMPLE_SECONDS = 0.25
 
 
@@ -27,41 +27,32 @@ def list_processes(
     if limit < 1:
         raise ValueError(f"limit must be at least 1, got {limit}")
 
-    import psutil
     from tabulate import tabulate
 
-    candidates = []
-    for p in psutil.process_iter(["pid", "name", "memory_info"]):
-        # PID 0 is the System Idle Process: its "CPU" is idle time summed over
-        # every core, so it would top any CPU ranking. It is not a real process.
-        if p.info["pid"] == 0:
-            continue
-        try:
-            p.cpu_percent(None)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-        candidates.append(p)
+    before = query_processes()
+    started_at = time.perf_counter()
     time.sleep(CPU_SAMPLE_SECONDS)
+    after = query_processes()
+    elapsed = time.perf_counter() - started_at
 
     procs = []
-    for p in candidates:
-        try:
-            info = p.info
-            mem_mb = info["memory_info"].rss / (1024 * 1024) if info["memory_info"] else 0
-            try:
-                cpu = p.cpu_percent(None)
-            except psutil.AccessDenied:
-                cpu = 0
-            procs.append(
-                {
-                    "pid": info["pid"],
-                    "name": info["name"] or "Unknown",
-                    "cpu": cpu or 0,
-                    "mem_mb": round(mem_mb, 1),
-                }
-            )
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
+    for pid, p in after.items():
+        # PID 0 is the System Idle Process: its "CPU" is idle time summed over
+        # every core, so it would top any CPU ranking. It is not a real process.
+        if pid == 0:
             continue
+        # Skip a process that started in between, also one that reused a PID.
+        earlier = before.get(pid)
+        if earlier is None or earlier.create_time != p.create_time:
+            continue
+        procs.append(
+            {
+                "pid": pid,
+                "name": p.name or "Unknown",
+                "cpu": max(0.0, p.cpu_seconds - earlier.cpu_seconds) / elapsed * 100,
+                "mem_mb": round(p.rss / (1024 * 1024), 1),
+            }
+        )
     if name:
         procs = _filter_by_name(procs, name)
     sort_key = {

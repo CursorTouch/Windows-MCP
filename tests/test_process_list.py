@@ -1,52 +1,45 @@
 """Process(mode="list") must report measured CPU usage, even on its first call.
 
-psutil's cpu_percent() compares against the previous call on the same
-process and returns 0.0 the first time, so a single pass listed every process
-at 0.0% and sort_by="cpu" ranked them arbitrarily. On Windows, PID 0 (the
+A process only reports the CPU time used since it started, so usage takes two
+readings; a single pass listed every process at 0.0% and sort_by="cpu" ranked
+them arbitrarily. On Windows, PID 0 (the
 System Idle Process) reports idle time summed over all cores and topped every
 CPU ranking once usage was measured.
 """
 
+import itertools
+import os
 from types import SimpleNamespace
 
 import psutil
 import pytest
 
-from windows_mcp.process import service
+from windows_mcp.process import service, snapshot
 from windows_mcp.process.service import list_processes
+from windows_mcp.process.snapshot import ProcessSample
 
 
 class FakeProcess:
     def __init__(self, pid: int, name: str, cpu: float, rss_mb: float = 10.0) -> None:
-        self._attrs = {
-            "pid": pid,
-            "name": name,
-            "memory_info": SimpleNamespace(rss=int(rss_mb * 1024 * 1024)),
-        }
-        self.info: dict = {}
-        self._cpu = cpu
-        self._sampled = False
-
-    def cpu_percent(self, interval=None) -> float:
-        # Like psutil: the first call has no earlier sample to compare against.
-        if not self._sampled:
-            self._sampled = True
-            return 0.0
-        return self._cpu
+        self.pid = pid
+        self.name = name
+        self.cpu = cpu
+        self.rss = int(rss_mb * 1024 * 1024)
 
 
-def fake_process_iter(procs):
-    def process_iter(attrs=None, ad_value=None):
-        # Like psutil, fill .info with the requested attributes, calling
-        # cpu_percent() for "cpu_percent".
-        for proc in procs:
-            proc.info = {
-                attr: proc.cpu_percent() if attr == "cpu_percent" else proc._attrs[attr]
-                for attr in attrs
-            }
-            yield proc
+def patch_processes(monkeypatch: pytest.MonkeyPatch, procs: list[FakeProcess]) -> None:
+    """Let each snapshot come one second after the last, with the CPU time used since."""
+    snapshots = itertools.count()
+    ticks = itertools.count()
 
-    return process_iter
+    def query_processes() -> dict[int, ProcessSample]:
+        second = next(snapshots)
+        return {p.pid: ProcessSample(p.name, 1, p.cpu / 100 * second, p.rss) for p in procs}
+
+    monkeypatch.setattr(service, "query_processes", query_processes)
+    monkeypatch.setattr(
+        service, "time", SimpleNamespace(perf_counter=lambda: next(ticks), sleep=lambda _: None)
+    )
 
 
 @pytest.fixture
@@ -57,8 +50,7 @@ def processes(monkeypatch):
         FakeProcess(200, "busy.exe", 97.5),
         FakeProcess(300, "some.exe", 12.0),
     ]
-    monkeypatch.setattr(psutil, "process_iter", fake_process_iter(procs))
-    monkeypatch.setattr(service, "CPU_SAMPLE_SECONDS", 0, raising=False)
+    patch_processes(monkeypatch, procs)
     return procs
 
 
@@ -109,3 +101,65 @@ def test_limit_one_lists_one_process(processes: list[FakeProcess]) -> None:
     assert _rows(list_processes(sort_by="name", limit=1)) == [
         ["200", "busy.exe", "97.5%", "10.0", "MB"]
     ]
+
+
+def test_process_that_reused_a_pid_between_the_snapshots_is_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshots = iter(
+        [
+            {1: ProcessSample("old.exe", 1, 9.0, 1), 2: ProcessSample("kept.exe", 1, 0.0, 1)},
+            {
+                1: ProcessSample("new.exe", 2, 0.1, 1),
+                2: ProcessSample("kept.exe", 1, 0.0, 1),
+                3: ProcessSample("started.exe", 2, 0.1, 1),
+            },
+        ]
+    )
+    monkeypatch.setattr(service, "query_processes", lambda: next(snapshots))
+    monkeypatch.setattr(service, "CPU_SAMPLE_SECONDS", 0.001)
+
+    assert [row[1] for row in _rows(list_processes())] == ["kept.exe"]
+
+
+def test_listing_does_not_query_processes_one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    # psutil reads the whole system again for each process it may not open, which
+    # made a list of 429 processes take about 4 seconds.
+    def fail(*args: object, **kwargs: object) -> None:
+        pytest.fail("listed processes one at a time")
+
+    calls: list[None] = []
+    query_buffer = snapshot._query_buffer
+    monkeypatch.setattr(psutil, "process_iter", fail)
+    monkeypatch.setattr(psutil, "Process", fail)
+    monkeypatch.setattr(snapshot, "_query_buffer", lambda: calls.append(None) or query_buffer())
+    monkeypatch.setattr(service, "CPU_SAMPLE_SECONDS", 0.001)
+
+    assert list_processes(limit=1).startswith("Processes (1 shown):")
+    assert len(calls) == 2
+
+
+def test_snapshot_agrees_with_psutil() -> None:
+    own = psutil.Process(os.getpid())
+    sample = snapshot.query_processes()[own.pid]
+    times = own.cpu_times()
+
+    assert sample.name == own.name()
+    assert sample.cpu_seconds == pytest.approx(times.user + times.system, abs=0.5)
+    assert sample.rss == pytest.approx(own.memory_info().rss, rel=0.2)
+
+
+def test_snapshot_grows_its_buffer_until_the_list_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes: list[int] = []
+    create = snapshot.ctypes.create_string_buffer
+
+    def small_first(size: int) -> object:
+        sizes.append(size)
+        return create(size)
+
+    monkeypatch.setattr(snapshot, "_INITIAL_BUFFER_BYTES", 1024)
+    monkeypatch.setattr(snapshot.ctypes, "create_string_buffer", small_first)
+
+    assert os.getpid() in snapshot.query_processes()
+    assert sizes[0] == 1024
+    assert len(sizes) > 1
