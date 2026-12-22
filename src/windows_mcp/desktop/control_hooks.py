@@ -74,7 +74,8 @@ def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
     result = _user32.CallNextHookEx(owner._mouse_hook, code, wparam, lparam)
     if valid and button:
         if button[1]:
-            if not result:  # A downstream hook can still swallow this down.
+            # CallNextHookEx can dispatch the matching up before returning.
+            if not result and button[0] in owner._mouse_down:
                 owner._delivered_mouse.add(button[0])
         else:
             owner._delivered_mouse.discard(button[0])
@@ -142,7 +143,8 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
     result = _user32.CallNextHookEx(owner._key_hook, code, wparam, lparam)
     if vk is not None and not mode_switch:
         if down:
-            if not result:  # Forwarding alone is not proof of delivery.
+            # Record only a forwarded down that is still held after CallNextHookEx.
+            if not result and vk in owner._pressed:
                 owner._delivered_keys.add(vk)
         else:
             owner._delivered_keys.discard(vk)

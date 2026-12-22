@@ -234,6 +234,36 @@ def test_fail_open_before_first_enable_does_not_reopen_ledger(owner, monkeypatch
 
 
 @pytest.mark.parametrize("device", ["keyboard", "mouse"])
+def test_reentrant_release_during_forwarded_down_allows_next_call(owner, monkeypatch, device):
+    assert owner.open_consent()
+    owner.close_consent("allow")
+    if device == "keyboard":
+        data = control._KeyHookData()
+        data.vkCode = 0x87  # F24
+        hook, down, up = owner._physical_key, 0x100, 0x101
+    else:
+        data = control._MouseHookData()
+        hook, down, up = owner._physical_mouse, 0x201, 0x202
+
+    def forward(handle, code, message, pointer):
+        # Windows can dispatch the release while a downstream hook handles the press.
+        if message == down:
+            assert hook(code, up, pointer) == 0
+        return 0
+
+    monkeypatch.setattr(control._user32, "CallNextHookEx", forward)
+    assert hook(0, down, ctypes.addressof(data)) == 0
+    assert not owner._pressed and not owner._mouse_down
+    token = owner.begin_call("Click")
+    try:
+        owner.arm_visible(token)
+        owner.checkpoint(token)
+        assert not owner._delivered_keys and not owner._delivered_mouse
+    finally:
+        owner.end_call(token)
+
+
+@pytest.mark.parametrize("device", ["keyboard", "mouse"])
 def test_wait_for_forwarded_release_before_suppressing(owner, monkeypatch, device):
     assert owner.open_consent()
     owner.close_consent("allow")
