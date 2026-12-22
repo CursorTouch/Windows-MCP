@@ -321,7 +321,7 @@ class _Indicator:
             if generation is not None and generation < self.generation:
                 return False
             if self.stopping:
-                raise RuntimeError("AI control indicator is stopping")
+                return False
             if self.error:
                 raise RuntimeError("AI control indicator failed") from self.error
             if not self.thread.is_alive():
@@ -376,12 +376,18 @@ class _Indicator:
                     f"generation={requested_generation}, version={version})"
                 )
             if self.stopping:
-                raise RuntimeError("AI control indicator is stopping")
-            if self.error:
+                if self.applied >= version:
+                    self.missed_ack = False
+                    return True
+                # Shutdown destroys the indicator; a normal stop settles
+                # pending work as not applied instead of a live fault.
+                return False
+            if self.error is not None:
                 raise RuntimeError("AI control indicator failed") from self.error
             if self.applied >= version:
                 self.missed_ack = False
-            return True
+                return True
+            raise RuntimeError("AI control indicator stopped")
 
     def stop(self) -> None:
         with self.condition:
@@ -567,11 +573,20 @@ class _Indicator:
 _lock = threading.Lock()
 _capture_lock = threading.RLock()
 _instance: _Indicator | None = None
+# Bumped whenever _instance is created or removed, so stale updates cannot
+# reach a replacement indicator.
+_epoch = 0
+
+
+def instance_epoch() -> int:
+    """Return the current indicator instance epoch for stale-update checks."""
+    with _lock:
+        return _epoch
 
 
 def start() -> None:
     """Start the window owner thread, without displaying AI control yet."""
-    global _instance
+    global _instance, _epoch
     with _capture_lock:
         with _lock:
             current = _instance
@@ -580,6 +595,7 @@ def start() -> None:
                 # leave a live thread that must be stopped before retrying.
                 indicator = _Indicator()
                 _instance = indicator
+                _epoch += 1
             else:
                 indicator = current
         if current is not None:
@@ -600,12 +616,13 @@ def start() -> None:
             with _lock:
                 if _instance is indicator:
                     _instance = None
+                    _epoch += 1
             raise startup_error
 
 
 def stop() -> None:
     """Destroy all indication windows and join the owner thread."""
-    global _instance
+    global _instance, _epoch
     with _capture_lock:
         with _lock:
             indicator = _instance
@@ -616,16 +633,22 @@ def stop() -> None:
             with _lock:
                 if _instance is indicator:
                     _instance = None
+                    _epoch += 1
 
 
-def set_active(active: bool, *, generation: int | None = None) -> bool:
-    """Display or hide AI indication; activation failure raises."""
+def set_active(active: bool, *, generation: int | None = None, epoch: int | None = None) -> bool:
+    """Display or hide AI indication; activation failure raises.
+
+    When *epoch* is given, ignore requests for an earlier indicator instance.
+    """
 
     # Deactivation must remain immediate during a capture: the screenshot's
     # final resume will then observe active=False and leave the window hidden.
     def apply() -> bool:
         with _lock:
             indicator = _instance
+            if epoch is not None and epoch != _epoch:
+                return False
         if indicator is None:
             if not active:
                 return True
@@ -638,11 +661,13 @@ def set_active(active: bool, *, generation: int | None = None) -> bool:
     return apply()
 
 
-def set_pending(pending: bool, *, generation: int | None = None) -> bool:
+def set_pending(pending: bool, *, generation: int | None = None, epoch: int | None = None) -> bool:
     """Use amber edge indication without cursor following during takeover check."""
     with _capture_lock:
         with _lock:
             indicator = _instance
+            if epoch is not None and epoch != _epoch:
+                return False
         if indicator:
             return indicator.change(pending=pending, generation=generation)
     return True
@@ -708,7 +733,8 @@ def suspend_for_capture():
         with _lock:
             indicator = _instance
         if indicator:
-            indicator.change(suspended=1)
+            if indicator.change(suspended=1) is False:
+                raise RuntimeError("AI control indicator is stopping")
         try:
             yield
         finally:

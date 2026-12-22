@@ -42,6 +42,8 @@ import sys
 
 logger = logging.getLogger(__name__)
 
+_CONTROL_INDICATOR_SHUTDOWN_TIMEOUT = 2.0
+
 
 def _echo_section(title: str) -> None:
     """Print a section heading via click.echo, falling back to ASCII
@@ -306,8 +308,15 @@ def _build_mcp() -> FastMCP:
     notifier = ControlNotifier(controller)
     _control_notifier = notifier
     control_loop: asyncio.AbstractEventLoop | None = None
+    indicator_updates: set[asyncio.Task] = set()
+    shutting_down = False
+    server_epoch = 0
+    # Serialize lifespan transitions with fail-open actions from indicator workers.
+    transition_lock = threading.Lock()
 
-    def apply_control_state(status: dict) -> None:
+    def apply_control_state(status: dict, update_epoch: int, overlay_epoch: int) -> None:
+        if shutting_down or update_epoch != server_epoch:
+            return
         try:
             # Queued input-thread updates can arrive after a later takeover.
             # Never let an old AI event re-show the indicator in user mode.
@@ -317,16 +326,21 @@ def _build_mcp() -> FastMCP:
                 return
             generation = status.get("generation")
             if status["state"] == "ai":
-                applied = control_overlay.set_active(True, generation=generation)
+                applied = control_overlay.set_active(
+                    True, generation=generation, epoch=overlay_epoch
+                )
                 if applied and generation is not None:
                     controller.arm_visible(status["generation"])
             elif status["state"] == "takeover_pending":
-                control_overlay.set_pending(True, generation=generation)
+                control_overlay.set_pending(True, generation=generation, epoch=overlay_epoch)
             else:
-                control_overlay.set_active(False, generation=generation)
+                control_overlay.set_active(False, generation=generation, epoch=overlay_epoch)
         except Exception as exc:
-            # A missing visual indicator invalidates the AI control lease.
-            release_control(f"AI control indicator failed: {describe_failure(exc)}")
+            with transition_lock:
+                if shutting_down or update_epoch != server_epoch:
+                    return
+                # A missing visual indicator invalidates the AI control lease.
+                release_control(f"AI control indicator failed: {describe_failure(exc)}")
             logger.exception("AI control indicator failed; releasing physical input")
 
     def release_control(reason: str) -> None:
@@ -339,6 +353,8 @@ def _build_mcp() -> FastMCP:
             controller._fail_open()
 
     def show_control_state(status: dict) -> None:
+        if shutting_down:
+            return
         if threading.current_thread() is controller._thread or not (
             status["state"] == "ai" and controller.visible_ack_required()
         ):
@@ -346,22 +362,56 @@ def _build_mcp() -> FastMCP:
             # A capture may hold the overlay lock for an unbounded backend call;
             # only a new MCP lease may wait for the visible AI acknowledgement.
             # Other state transitions must not block the MCP event loop.
+            update_epoch = server_epoch
             try:
-                if control_loop is None or control_loop.is_closed():
+                loop = control_loop
+                if loop is None or loop.is_closed():
                     raise RuntimeError("server event loop unavailable")
-                control_loop.call_soon_threadsafe(
-                    lambda: asyncio.create_task(
-                        asyncio.to_thread(apply_control_state, status.copy())
+
+                def schedule() -> None:
+                    if shutting_down or update_epoch != server_epoch:
+                        return
+                    task = asyncio.create_task(
+                        asyncio.to_thread(
+                            apply_control_state,
+                            status.copy(),
+                            update_epoch,
+                            control_overlay.instance_epoch(),
+                        )
                     )
-                )
+                    indicator_updates.add(task)
+                    task.add_done_callback(indicator_updates.discard)
+
+                loop.call_soon_threadsafe(schedule)
             except RuntimeError as exc:
-                release_control(f"Could not schedule AI control indicator: {describe_failure(exc)}")
+                with transition_lock:
+                    if shutting_down or update_epoch != server_epoch:
+                        return
+                    release_control(
+                        f"Could not schedule AI control indicator: {describe_failure(exc)}"
+                    )
                 logger.exception("Could not schedule AI control indicator update")
         else:
             # begin_call waits for the visible AI indicator before any tool runs.
-            apply_control_state(status)
+            apply_control_state(status, server_epoch, control_overlay.instance_epoch())
 
     controller.subscribe(show_control_state)
+
+    async def settle_indicator_updates() -> None:
+        try:
+            if indicator_updates:
+                _, pending = await asyncio.wait(
+                    tuple(indicator_updates),
+                    timeout=_CONTROL_INDICATOR_SHUTDOWN_TIMEOUT,
+                )
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            for task in tuple(indicator_updates):
+                task.cancel()
+            indicator_updates.clear()
 
     def ask_consent(seconds: int) -> str:
         from windows_mcp.desktop import control_consent
@@ -376,8 +426,11 @@ def _build_mcp() -> FastMCP:
     async def lifespan(app: FastMCP):
         """Runs initialization code before the server starts and cleanup code after it shuts down."""
         global desktop, watchdog, analytics, screen_size
-        nonlocal control_loop
+        nonlocal control_loop, shutting_down, server_epoch
         control_loop = asyncio.get_running_loop()
+        with transition_lock:
+            server_epoch += 1
+            shutting_down = False
 
         if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
             analytics = PostHogAnalytics()
@@ -404,20 +457,27 @@ def _build_mcp() -> FastMCP:
             logger.debug("Server started, entering main loop")
             yield
         finally:
-            await notifier.close()
             try:
-                controller.stop()
+                await notifier.close()
             finally:
                 try:
-                    if controller.enabled:
-                        control_overlay.stop()
+                    controller.stop()
                 finally:
-                    logger.debug("Shutting down: stopping watchdog and analytics")
-                    if watchdog:
-                        watchdog.stop()
-                    if analytics:
-                        await analytics.close()
-                    control_loop = None
+                    with transition_lock:
+                        shutting_down = True
+                    try:
+                        if controller.enabled:
+                            control_overlay.stop()
+                    finally:
+                        try:
+                            await settle_indicator_updates()
+                        finally:
+                            logger.debug("Shutting down: stopping watchdog and analytics")
+                            if watchdog:
+                                watchdog.stop()
+                            if analytics:
+                                await analytics.close()
+                            control_loop = None
 
     _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
