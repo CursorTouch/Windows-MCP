@@ -34,7 +34,7 @@ CAPTURED = (
 def test_decode_clixml_keeps_stream_text_and_drops_progress():
     assert decode_clixml(CAPTURED) == (
         "nat \r\n"
-        "w1"
+        "WARNING: w1\r\n"
         'Write-Error : caf\u00e9 <x> & "q" _x\r\n'
         "    + FullyQualifiedErrorId : WriteErrorException\r\n"
     )
@@ -78,6 +78,40 @@ def test_decode_clixml_surrogate_escapes(escaped, expected):
     output = decode_clixml(f'#< CLIXML\r\n<Objs><S S="Error">{escaped}</S></Objs>')
     assert output == expected
     output.encode("utf-8")
+
+
+def test_decode_clixml_labels_each_message_on_its_own_line():
+    text = (
+        "#< CLIXML\r\n<Objs>"
+        '<S S="verbose">connecting</S><S S="warning">slow link</S><S S="debug">raw=1</S></Objs>'
+    )
+    assert decode_clixml(text) == "VERBOSE: connecting\r\nWARNING: slow link\r\nDEBUG: raw=1\r\n"
+
+
+def test_decode_clixml_drops_the_colors_of_powershell_7_errors():
+    # Captured from pwsh 7.7.1 with NO_COLOR=1.
+    text = (
+        '#< CLIXML\r\n<Objs><S S="Error">_x001B_[31;1mGet-Item: _x001B_[31;1mCannot find path '
+        "'C:\\x' because it does not exist._x001B_[0m_x000D__x000A_</S></Objs>"
+    )
+    assert decode_clixml(text) == (
+        "Get-Item: Cannot find path 'C:\\x' because it does not exist.\r\n"
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs PowerShell")
+@pytest.mark.parametrize("shell", [None, "powershell"], ids=["default-shell", "windows-powershell"])
+def test_warnings_and_an_error_are_returned_as_separate_lines(shell):
+    output, status = PowerShellExecutor.execute_command(
+        "Write-Warning 'disk is almost full'; Write-Warning 'backup skipped'; "
+        "Get-Item -LiteralPath 'C:\\windows-mcp-no-such-item'",
+        timeout=60,
+        shell=shell,
+    )
+    assert status != 0
+    assert output.splitlines()[:2] == ["WARNING: disk is almost full", "WARNING: backup skipped"]
+    assert output.splitlines()[2].startswith("Get-Item")
+    assert "\x1b" not in output
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
