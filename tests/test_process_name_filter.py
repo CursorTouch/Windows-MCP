@@ -57,5 +57,9 @@ def test_substring_still_matches(processes):
     assert _names(list_processes(name="notepad")) == ["notepad++.exe"]
 
 
-def test_misspelled_name_falls_back_to_fuzzy_matching(processes):
-    assert "svchost.exe" in _names(list_processes(name="svchots"))
+@pytest.mark.parametrize(
+    "query",
+    ["vlc.exe", "vlc", "definitely-not-running.exe", "svchots"],
+)
+def test_unmatched_names_return_no_rows(processes, query):
+    assert list_processes(name=query, limit=8) == f"No processes found matching {query}."

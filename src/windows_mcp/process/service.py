@@ -11,21 +11,10 @@ CPU_SAMPLE_SECONDS = 0.25
 
 
 def _filter_by_name(procs: list[dict], name: str) -> list[dict]:
-    """Keep the processes whose name contains *name*, or fuzzy matches when none does.
-
-    A fuzzy score alone lets unrelated names through ("svchost.exe" scores
-    above 60 against "chrome.exe" on the shared ".exe"), and the extra rows
-    push the real matches past *limit*. Fuzzy matching stays as the fallback
-    for a misspelled name.
-    """
+    """Keep the processes whose name contains *name* (optionally without ".exe")."""
     query = name.strip().lower()
     stem = query.removesuffix(".exe")
-    exact = [p for p in procs if stem and stem in p["name"].lower()]
-    if exact:
-        return exact
-    from thefuzz import fuzz
-
-    return [p for p in procs if fuzz.partial_ratio(query, p["name"].lower()) > 60]
+    return [p for p in procs if stem and stem in p["name"].lower()]
 
 
 def list_processes(
