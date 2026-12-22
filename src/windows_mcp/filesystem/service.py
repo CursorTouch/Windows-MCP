@@ -3,12 +3,14 @@ File system service for the Windows MCP server.
 Provides structured, safe file operations as an alternative to raw Shell commands.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 import codecs
 import fnmatch
+import io
 import logging
+import secrets
 import shutil
 import stat
 import os
@@ -138,14 +140,17 @@ def write_file(path: str, content: str, append: bool = False, encoding: str = 'u
     file_path = Path(path).resolve()
 
     try:
-        if create_parents:
-            file_path.parent.mkdir(parents=True, exist_ok=True)
-
         mode = 'a' if append else 'w'
         if append:
             # Appending UTF-8 to a UTF-16 file (what Windows PowerShell's `>` writes)
             # would corrupt it, so continue in the encoding its BOM names.
             encoding = _append_encoding(file_path, encoding)
+        # Mode 'w' empties the file on open, before an unknown encoding or a character
+        # it cannot represent raises, so find out first with the encoder open() uses.
+        io.TextIOWrapper(io.BytesIO(), encoding=encoding).write(content)
+
+        if create_parents:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
         with open(file_path, mode, encoding=encoding) as f:
             # Text mode turns '\n' into '\r\n', so CRLF content would be saved as '\r\r\n'.
             f.write(content.replace('\r\n', '\n'))
@@ -181,6 +186,50 @@ def _remove_link(path: Path) -> None:
         path.rmdir()
     else:
         path.unlink()
+
+
+def _discard(path: Path) -> None:
+    """Remove whatever is at *path*, if anything: a link, a directory tree or a file."""
+    if _is_link(path):
+        _remove_link(path)
+    elif path.is_dir():
+        _rmtree(path)
+    elif path.exists():
+        os.chmod(path, stat.S_IWRITE)
+        path.unlink()
+
+
+def _replace(dst: Path, create: Callable[[], object]) -> str:
+    """Run *create*, which makes a new *dst*, and only then delete the existing one.
+
+    The existing *dst* is renamed to a sibling meanwhile, and renamed back if *create*
+    fails, so a locked source file or a full disk does not cost the caller the old data.
+
+    Returns:
+        A note for the tool result if the old data could not be deleted, else ''.
+    """
+    if dst.is_file() and not os.access(dst, os.W_OK):
+        # Renaming ignores the read-only attribute, which protects a file from deletion.
+        raise PermissionError(f'Destination is read-only: {dst}')
+    old = dst.with_name(f'~{secrets.token_hex(4)}.old')
+    dst.rename(old)
+    try:
+        create()
+    except BaseException as error:
+        try:
+            _discard(dst)
+            old.rename(dst)
+        except OSError as restore_error:
+            raise RuntimeError(
+                f'{error}. The previous {dst} could not be put back ({restore_error}); '
+                f'it is kept at {old}'
+            ) from error
+        raise
+    try:
+        _discard(old)
+    except OSError as error:
+        return f'\nWarning: the replaced data could not be fully deleted ({error}); what is left is at {old}'
+    return ''
 
 
 def _kind_mismatch(src: Path, dst: Path, verb: str) -> str | None:
@@ -221,18 +270,19 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
     try:
         if src.is_file():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            if dst_is_link and overwrite:
-                _remove_link(dst)
-            shutil.copy2(str(src), str(dst))
-            return f'Copied file: {src} -> {dst}'
+            note = ''
+            if dst_is_link:
+                note = _replace(dst, lambda: shutil.copy2(str(src), str(dst)))
+            else:
+                shutil.copy2(str(src), str(dst))
+            return f'Copied file: {src} -> {dst}{note}'
         elif src.is_dir():
-            if dst_exists and overwrite:
-                if dst_is_link:
-                    _remove_link(dst)
-                else:
-                    _rmtree(dst)
-            shutil.copytree(str(src), str(dst))
-            return f'Copied directory: {src} -> {dst}'
+            note = ''
+            if dst_exists:
+                note = _replace(dst, lambda: shutil.copytree(str(src), str(dst)))
+            else:
+                shutil.copytree(str(src), str(dst))
+            return f'Copied directory: {src} -> {dst}{note}'
         else:
             return f'Error: Unsupported file type: {src}'
     except PermissionError:
@@ -242,6 +292,26 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
         return msg
     except Exception as e:
         return f'Error copying: {e}'
+
+
+def _move_or_copy(src: Path, dst: Path) -> bool:
+    """Move *src* to *dst*, but only copy a directory that cannot be renamed.
+
+    Returns:
+        Whether *src* is still there for the caller to remove. Removing a directory can
+        stop halfway, and then the copy is the only complete one, so that step must not
+        be undone together with the copying.
+    """
+    if not src.is_dir() or _is_link(src):
+        shutil.move(str(src), str(dst))
+        return False
+    try:
+        os.rename(src, dst)
+        return False
+    except OSError:
+        # Another volume, or a file in it is in use.
+        shutil.copytree(str(src), str(dst), symlinks=True)
+        return True
 
 
 def move_path(source: str, destination: str, overwrite: bool = False) -> str:
@@ -291,15 +361,19 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
 
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if dst_exists and overwrite:
-            if dst_is_link:
-                _remove_link(dst)
-            elif dst.is_dir():
-                _rmtree(dst)
-            else:
-                dst.unlink()
-        shutil.move(str(src), str(dst))
-        return f'Moved: {src} -> {dst}'
+        if not dst_exists:
+            shutil.move(str(src), str(dst))
+            return f'Moved: {src} -> {dst}'
+        copied = False
+
+        def create() -> None:
+            nonlocal copied
+            copied = _move_or_copy(src, dst)
+
+        note = _replace(dst, create)
+        if copied:
+            _rmtree(src)
+        return f'Moved: {src} -> {dst}{note}'
     except PermissionError:
         msg = 'Error: Permission denied.'
         if not is_elevated():
