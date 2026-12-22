@@ -324,3 +324,72 @@ def test_move_replaces_a_link_to_a_read_only_file(tmp_path: Path, files: tuple[P
     assert result.startswith("Moved"), result
     assert not link.is_symlink()
     assert _tree(tmp_path) == {"link.txt": "new", "destination.txt": "old"}
+
+
+@pytest.mark.parametrize("destination_exists", [True, False])
+def test_partly_removed_source_names_the_complete_copy(
+    folders: tuple[Path, Path], other_volume: None, destination_exists: bool
+) -> None:
+    # "Permission denied" invites the caller to repeat the move, and then what is left of
+    # the source replaces the only complete copy.
+    source, destination = folders
+    if not destination_exists:
+        service.delete_path(str(destination), recursive=True)
+
+    with _held_open(source / "b.txt", share=FILE_SHARE_READ):
+        result = service.move_path(str(source), str(destination), overwrite=destination_exists)
+
+    assert result.startswith(f"Error moving: {destination} has the complete copy"), result
+    assert "Do not repeat the move" in result
+    assert str(source) in result
+    assert "elevated" not in result
+    assert _tree(destination) == {"a.txt": "new a", "b.txt": "new b"}
+
+
+def test_partly_removed_source_still_names_the_replaced_data(
+    tmp_path: Path,
+    folders: tuple[Path, Path],
+    other_volume: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, destination = folders
+
+    def refuse(path: Path) -> None:
+        raise PermissionError(errno.EACCES, "Access is denied")
+
+    monkeypatch.setattr(service, "_rmtree", refuse)
+    result = service.move_path(str(source), str(destination), overwrite=True)
+
+    (leftover,) = [p for p in tmp_path.iterdir() if p.name not in ("source", "destination")]
+    assert "has the complete copy" in result
+    assert str(leftover) in result
+
+
+def test_move_read_only_files_to_another_volume(
+    tmp_path: Path, folders: tuple[Path, Path], other_volume: None
+) -> None:
+    # A git clone holds read-only files, which a plain rmtree cannot remove.
+    source, _ = folders
+    os.chmod(source / "b.txt", stat.S_IREAD)
+
+    result = service.move_path(str(source), str(tmp_path / "moved"))
+
+    assert result.startswith("Moved"), result
+    assert not source.exists()
+    assert _tree(tmp_path / "moved") == {"a.txt": "new a", "b.txt": "new b"}
+
+
+@pytest.mark.parametrize("operation", ["copy_path", "move_path"])
+def test_destination_in_use_is_named_and_nothing_changes(
+    tmp_path: Path, folders: tuple[Path, Path], operation: str
+) -> None:
+    source, destination = folders
+    before = _tree(tmp_path)
+
+    with _held_open(destination / "z.txt"):
+        result = getattr(service, operation)(str(source), str(destination), overwrite=True)
+
+    assert result.startswith("Error"), result
+    assert "Nothing was changed" in result
+    assert f"{destination}, or something in it, may be open in another program" in result
+    assert _tree(tmp_path) == before

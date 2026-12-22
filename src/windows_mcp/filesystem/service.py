@@ -212,7 +212,13 @@ def _replace(dst: Path, create: Callable[[], object]) -> str:
         # Renaming ignores the read-only attribute, which protects a file from deletion.
         raise PermissionError(f'Destination is read-only: {dst}')
     old = dst.with_name(f'~{secrets.token_hex(4)}.old')
-    dst.rename(old)
+    try:
+        dst.rename(old)
+    except PermissionError as error:
+        raise RuntimeError(
+            f'Nothing was changed: {dst}, or something in it, may be open in another program, '
+            f'or you may not have permission to replace it ({error})'
+        ) from error
     try:
         create()
     except BaseException as error:
@@ -361,18 +367,26 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
 
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if not dst_exists:
-            shutil.move(str(src), str(dst))
-            return f'Moved: {src} -> {dst}'
         copied = False
 
         def create() -> None:
             nonlocal copied
             copied = _move_or_copy(src, dst)
 
-        note = _replace(dst, create)
+        note = ''
+        if dst_exists:
+            note = _replace(dst, create)
+        else:
+            create()
         if copied:
-            _rmtree(src)
+            try:
+                _rmtree(src)
+            except OSError as error:
+                # Repeating the move would replace the complete copy with what is left.
+                return (
+                    f'Error moving: {dst} has the complete copy, but {src} could not be fully '
+                    f'removed ({error}). Do not repeat the move; delete what is left of {src}.{note}'
+                )
         return f'Moved: {src} -> {dst}{note}'
     except PermissionError:
         msg = 'Error: Permission denied.'
