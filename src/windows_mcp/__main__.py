@@ -673,6 +673,10 @@ def _run_server(
                     cors_origins=cors_origins,
                     allowed_hosts=allowed_hosts,
                 ),
+                # On localhost FastMCP checks Host and Origin itself, before the middleware
+                # above, so it needs the same lists. No host list means no Host check.
+                allowed_hosts=allowed_hosts or ["*"],
+                allowed_origins=cors_origins,
                 uvicorn_config=uvicorn_config or None,
                 stateless_http=stateless_http,
             )
