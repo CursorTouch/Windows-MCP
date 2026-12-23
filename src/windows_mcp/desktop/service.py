@@ -1,7 +1,9 @@
 from windows_mcp.desktop.utils import (
     as_bool,
     find_app_name,
+    find_window_title,
     normalize_window_title,
+    repair_surrogates,
     resolve_known_folder_guid_path,
 )
 from windows_mcp.powershell.utils import ps_quote
@@ -690,7 +692,7 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by fuzzy name match. Returns (window, error_msg).
+        """Find a window by program or title. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
@@ -710,12 +712,20 @@ class Desktop:
         if not window_list:
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        windows = {window.name: window for window in window_list}
-        matched_window = process.extractOne(name, list(windows.keys()), score_cutoff=70)
-        if matched_window is None:
-            return None, f"Application {name.title()} not found.{self._host_windows_suffix()}"
-        window_name, _ = matched_window
-        return windows.get(window_name), ""
+        titles = [window.name for window in window_list]
+        browser_titles = {window.name for window in window_list if window.is_browser}
+        title = find_window_title(name, titles, browser_titles)
+        if title is None:
+            message = f"Application {name.title()} not found."
+            similar = process.extractBests(
+                name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
+            )
+            if similar:
+                listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
+                message += f" Similar windows: {repair_surrogates(listed)}."
+            return None, message + self._host_windows_suffix()
+        # Windows can have the same title. The list is in z-order, so this is the front one.
+        return window_list[titles.index(title)], ""
 
     def _host_windows_suffix(self) -> str:
         """Return the "Not listed" note to add when a window could not be found by name.

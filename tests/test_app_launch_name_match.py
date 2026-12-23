@@ -137,6 +137,7 @@ def test_a_program_that_is_not_installed_does_not_open_another_one(launch, name:
         ("chrome.exe", "Google Chrome"),
         ("calc", "Calculator"),
         ("mspaint", "Paint"),
+        ("Windows Explorer", "File Explorer"),
         ("komut istemi", "Komut İstemi"),
         ("GÖREV YÖNETİCİSİ", "Görev Yöneticisi"),
         ("HIZLI YARDIM", "Hızlı Yardım"),

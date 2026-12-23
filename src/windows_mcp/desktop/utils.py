@@ -4,7 +4,7 @@ import json
 import os
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 
 import pywintypes
 from win32com.shell import shell
@@ -19,6 +19,7 @@ __all__ = [
     "as_bool",
     "as_int_list",
     "find_app_name",
+    "find_window_title",
 ]
 
 
@@ -127,13 +128,14 @@ def resolve_known_folder_guid_path(path_text: str) -> str:
     return base if not rest else os.path.join(base, rest)
 
 
-# Program file names that callers use, and the Start menu names they stand for.
+# Program file names and old names that callers use, and the names they stand for.
 _PROGRAM_FILES = {
     "calc": "calculator",
     "cmd": "command prompt",
     "mspaint": "paint",
     "powerpnt": "powerpoint",
     "taskmgr": "task manager",
+    "windows explorer": "file explorer",
     "winword": "word",
 }
 _COMPANIES = ("adobe", "google", "microsoft")
@@ -219,6 +221,88 @@ def find_app_name(name: str, app_names: Iterable[str]) -> str | None:
         key=len,
         default=None,
     )
+
+
+# "Report 1 - Word", "Chat | Microsoft Teams". Firefox puts a long dash before its name.
+_TITLE_SEPARATOR_RE = re.compile(r"\s[-\u2013\u2014|]\s")
+# "(3) WhatsApp" and "45% complete" change while the window stays the same.
+_TITLE_COUNTER_RE = re.compile(r"^\W*\(\d+\+?\)|\d+\s?%")
+
+
+def _title_parts(title: str) -> list[list[str]]:
+    steady = _TITLE_COUNTER_RE.sub(" ", title)
+    return [_app_words(part) for part in _TITLE_SEPARATOR_RE.split(steady)]
+
+
+def find_window_title(
+    name: str, titles: Iterable[str], browser_titles: Container[str] = ()
+) -> str | None:
+    """Find the window title that *name* means, or None when there is none.
+
+    A title is often a document or a page and then the program: "Report 1 - Word". So the
+    windows of a program are those that end with its name, and other windows only count when
+    every word of *name* is in the title. As in find_app_name, a similarity score is not
+    enough: "Report 1 - Word" and "Report 2 - Word" are nearly the same text.
+
+    Args:
+        name: The program or the window title that the caller asked for.
+        titles: The titles of the open windows, front first. The front one wins a tie.
+        browser_titles: Those of *titles* that belong to a browser.
+
+    Returns:
+        The matching entry of *titles*, or None.
+    """
+    text = normalize_window_title(name)
+    plain_titles = {title: normalize_window_title(title) for title in titles}
+    for title, plain_title in plain_titles.items():
+        if text and plain_title == text:
+            return title
+
+    words = {title: _app_words(plain_title) for title, plain_title in plain_titles.items()}
+    parts = {title: _title_parts(plain_title) for title, plain_title in plain_titles.items()}
+    wanted = ["microsoft" if word == "ms" else word for word in _app_words(text)]
+    # "Chrome browser" and "chrome.exe" are "Google Chrome", and "calc" is "Calculator".
+    plain = [word for word in wanted if word not in ("app", "browser", "exe", "window")]
+    plain = _PROGRAM_FILES.get(" ".join(plain), " ".join(plain)).split()
+    for query in filter(None, (wanted, plain)):
+        for title in words:
+            if words[title][-len(query) :] == query:
+                return title
+    # The titles of Word end with "Word", not "Microsoft Word", and "WhatsApp Desktop" and
+    # "Excel 2021" are only "WhatsApp" and "Excel" there.
+    program = plain[1:] if plain[:1] in (["microsoft"], ["windows"]) else plain
+    while len(program) > 1 and (program[-1] == "desktop" or program[-1].isdigit()):
+        program = program[:-1]
+    for title in words:
+        if program and parts[title][-1] == program:
+            return title
+    for title in words:
+        # "VS Code" and "VSCode" for "main.py - Visual Studio Code"
+        for start in range(len(words[title]) - 1):
+            *first, last = words[title][start:]
+            if "".join(wanted) == "".join(word[0] for word in first) + last:
+                return title
+    for query in filter(None, (wanted, plain)):
+        for title in words:
+            if _has_words(words[title], query):
+                return title
+
+    # A title that the caller saw a moment ago may have changed.
+    name_parts = _title_parts(text)
+    for title in parts:
+        if any(name_parts) and parts[title] == name_parts:
+            return title
+    rest = name_parts[1:]
+    if rest and rest[-1]:
+        # Another file in the same project, or another tab in the only window of the browser.
+        # "Report 2 - Word" is not enough: that can be a window of its own.
+        for same in (
+            [title for title in parts if len(rest) > 1 and parts[title][1:] == rest],
+            [title for title in parts if title in browser_titles and parts[title][-1] == rest[-1]],
+        ):
+            if len(same) == 1:
+                return same[0]
+    return None
 
 
 _PRIVATE_USE_RE = re.compile(
