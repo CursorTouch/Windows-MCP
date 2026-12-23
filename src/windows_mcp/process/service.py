@@ -61,6 +61,7 @@ def list_processes(
         "name": lambda x: x["name"].lower(),
     }
     procs.sort(key=sort_key.get(sort_by, sort_key["memory"]), reverse=(sort_by != "name"))
+    total = len(procs)
     procs = procs[:limit]
     if not procs:
         return f"No processes found{f' matching {name}' if name else ''}."
@@ -69,7 +70,11 @@ def list_processes(
         headers=["PID", "Name", "CPU%", "Memory"],
         tablefmt="simple",
     )
-    return f"Processes ({len(procs)} shown):\n{table}"
+    if len(procs) < total:
+        shown = f"{len(procs)} of {total} shown, raise limit to see more"
+    else:
+        shown = f"{total} shown"
+    return f"Processes ({shown}):\n{table}"
 
 
 def _server_pids() -> set[int]:
@@ -106,6 +111,7 @@ def kill_process(
     # server: no answer came back, and the processes after it were left running.
     server_pids = _server_pids()
     killed = []
+    denied = []
     skipped = []
     if pid is not None:
         if pid in server_pids:
@@ -131,22 +137,32 @@ def kill_process(
         wanted = name.lower()
         targets = {wanted} if wanted.endswith(".exe") else {wanted, f"{wanted}.exe"}
         for p in psutil.process_iter(["pid", "name"]):
-            try:
-                if p.info["name"] and p.info["name"].lower() in targets:
-                    if p.info["pid"] in server_pids:
-                        skipped.append(f"{p.info['name']} (PID {p.info['pid']})")
-                        continue
-                    if force:
-                        p.kill()
-                    else:
-                        p.terminate()
-                    killed.append(f"{p.info['name']} (PID {p.info['pid']})")
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
+            if not p.info["name"] or p.info["name"].lower() not in targets:
                 continue
+            process = f"{p.info['name']} (PID {p.info['pid']})"
+            if p.info["pid"] in server_pids:
+                skipped.append(process)
+                continue
+            try:
+                if force:
+                    p.kill()
+                else:
+                    p.terminate()
+                killed.append(process)
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.AccessDenied:
+                denied.append(process)
     note = f"Skipped (runs this Windows-MCP server): {', '.join(skipped)}." if skipped else ""
-    if not killed:
+    if not killed and not denied:
         other = "other " if skipped else ""
-        missing = f'No {other}process matching "{name}" found or access denied.'
+        missing = f'No {other}process matching "{name}" found.'
         return f"{note} {missing}" if note else missing
-    result = f"{'Force killed' if force else 'Terminated'}: {', '.join(killed)}"
-    return f"{result}\n{note}" if note else result
+    lines = []
+    if killed:
+        lines.append(f"{'Force killed' if force else 'Terminated'}: {', '.join(killed)}")
+    if denied:
+        lines.append(f"Access denied to kill {', '.join(denied)}. Try running as administrator.")
+    if note:
+        lines.append(note)
+    return "\n".join(lines)
