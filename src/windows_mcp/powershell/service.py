@@ -333,7 +333,11 @@ class PowerShellExecutor:
 
             shell = _resolve_shell(shell, env)
 
-            args = [shell, "-NoProfile"]
+            # Nobody can answer a prompt here: stdin is empty and the console is hidden.
+            # -NonInteractive makes a command that asks for input say so at once. Without
+            # it a confirmation fails with "Object reference not set to an instance of an
+            # object", Read-Host returns "" and a password prompt waits for the timeout.
+            args = [shell, "-NoProfile", "-NonInteractive"]
             # Only older Windows PowerShell (5.1) uses -OutputFormat Text successfully here
             shell_name = os.path.basename(shell).lower().replace(".exe", "")
             if shell_name == "powershell":
