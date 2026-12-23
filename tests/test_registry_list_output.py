@@ -13,6 +13,8 @@ pipeline changed what the caller got back:
   space.
 - Get-ItemProperty expanded the %VARIABLES% of an ExpandString, and the list did
   not name the types. Values are now listed as get mode shows them.
+- Get-ChildItem left out every sub-key that the user may not open, and it read a
+  name with a slash as a path.
 
 The keys read here exist on every Windows install. Nothing is written.
 """
@@ -31,6 +33,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows registr
 ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 SERVICE_GROUP_ORDER = r"SYSTEM\CurrentControlSet\Control\ServiceGroupOrder"
 TIME_ZONE = r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation"
+EVENT_CHANNELS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels"
 PROVIDER_PROPERTIES = ("PSPath", "PSParentPath", "PSChildName", "PSDrive", "PSProvider")
 
 
@@ -79,6 +82,33 @@ def _value_names(subkey: str) -> list[str]:
 def _value(subkey: str, name: str):
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey) as key:
         return winreg.QueryValueEx(key, name)[0]
+
+
+def _subkey_names(subkey: str) -> list[str]:
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey) as key:
+        return [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]
+
+
+def _listed_subkeys(subkey: str) -> list[str]:
+    output = registry.list_key(_hklm(subkey), max_output=0)
+    assert "Sub-Keys:\n" in output, output
+    return output.partition("Sub-Keys:\n")[2].splitlines()
+
+
+def test_subkeys_that_cannot_be_opened_are_listed(shell):
+    # Only SYSTEM may open HKLM\SAM\SAM, so the answer was "No values or sub-keys found."
+    names = _subkey_names("SAM")
+    assert names
+
+    assert _listed_subkeys("SAM") == names
+
+
+def test_subkey_names_with_a_slash_are_listed_in_full(shell):
+    # Event log channels, such as "Microsoft-Windows-TaskScheduler/Operational".
+    names = _subkey_names(EVENT_CHANNELS)
+    assert [name for name in names if "/" in name]
+
+    assert _listed_subkeys(EVENT_CHANNELS) == names
 
 
 def test_values_named_ps_are_listed(shell):
