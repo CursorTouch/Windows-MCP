@@ -202,7 +202,7 @@ def find_app_name(name: str, app_names: Iterable[str]) -> str | None:
             found,
             key=lambda app: (
                 apps[app] != wanted,
-                apps[app][0] not in _COMPANIES or apps[app][1:] != wanted,
+                apps[app][0] not in (*_COMPANIES, "windows") or apps[app][1:] != wanted,
                 apps[app][: len(wanted)] != wanted,
             ),
         )
