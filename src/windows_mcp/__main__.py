@@ -1169,34 +1169,56 @@ def _headless_task_argument(script_path: str) -> str:
     return f'--headless cmd.exe /c "{script_path}"'
 
 
-def _stop_background_server() -> bool:
-    """End the server that the scheduled task started.
+def _server_processes(parent: psutil.Process) -> list[psutil.Process]:
+    """Return the server among the children of ``parent``, with the launchers in between.
 
-    ``schtasks /End`` only ends conhost.exe. The cmd.exe that runs the start script and the
-    server under it keep running, and the server keeps its port. This ends them, also when
-    the task has already ended. Programs that the server has opened for the user stay open.
-
-    Returns:
-        True if a server was running and has been stopped.
+    uvx, windows-mcp.exe and the python.exe of a virtual environment each run the next program
+    with the same arguments at the end. A program that the server opened has others. Processes
+    that can't be read, such as an elevated program or one that just ended, are skipped.
     """
-    script = str(_START_SCRIPT_PATH).casefold()
+    try:
+        arguments = parent.cmdline()[1:]
+        children = parent.children()
+    except psutil.Error:
+        return []
+    found: list[psutil.Process] = []
+    for child in children:
+        try:
+            child_arguments = child.cmdline()[1:]
+        except psutil.Error:
+            continue
+        shared = min(len(arguments), len(child_arguments))
+        if shared > 1 and arguments[-shared:] == child_arguments[-shared:]:
+            found += [child, *_server_processes(child)]
+    return found
+
+
+def _find_background_server() -> list[psutil.Process]:
+    """Return the processes of the server that the scheduled task started.
+
+    ``schtasks /End`` only ends the program that the task runs: conhost.exe, or in older
+    versions the cmd.exe of the start script. The server keeps running and keeps its port.
+    Call this before /End, since the server is found through that cmd.exe.
+    """
+    command = f"/c {_START_SCRIPT_PATH}".casefold()
     processes: list[psutil.Process] = []
     for process in psutil.process_iter():
         try:
             if process.name().casefold() != "cmd.exe":
                 continue
-            # The arguments of _headless_task_argument().
-            if [arg.casefold() for arg in process.cmdline()[1:]] != ["/c", script]:
+            # Older versions ran the script directly, which Windows quotes twice.
+            if " ".join(process.cmdline()[1:]).replace('"', "").casefold() != command:
                 continue
             processes.append(process)
             for server in process.children():
-                processes.append(server)
-                # The python.exe of a virtual environment runs the real one with its arguments.
-                arguments = server.cmdline()[1:]
-                processes += [p for p in server.children() if p.cmdline()[1:] == arguments]
+                processes += [server, *_server_processes(server)]
         except psutil.Error:
             continue
+    return processes
 
+
+def _stop_processes(processes: list[psutil.Process]) -> bool:
+    """End ``processes``, and return True if there were any and all of them are gone."""
     for process in processes:
         try:
             process.kill()
@@ -1256,8 +1278,9 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
 
     # Deleting a task does not stop its program, and the old server would keep the port. Stop
     # it before the start script changes, since cmd.exe reads a batch file while it runs.
+    old_server = _find_background_server()
     _schtasks("/End", "/TN", _TASK_NAME)
-    _stop_background_server()
+    _stop_processes(old_server)
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1292,21 +1315,30 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
 @main.command()
 def uninstall() -> None:
     """Remove the windows-mcp scheduled task and stop the background server."""
+    server = _find_background_server()
     _schtasks("/End", "/TN", _TASK_NAME)
     delete_result = _schtasks("/Delete", "/TN", _TASK_NAME, "/F")
+    # Before the script is removed, since cmd.exe can have it open.
+    stopped = _stop_processes(server)
+    script_existed = _START_SCRIPT_PATH.exists()
+    script_error = None
+    try:
+        _START_SCRIPT_PATH.unlink(missing_ok=True)
+    except OSError as error:
+        script_error = error
+
+    # Print last, because this command may itself run in the server's PowerShell tool, and then
+    # it can't print anything more once the server is gone.
+    if stopped:
+        click.echo("Stopped the running server.")
     if delete_result.returncode == 0:
         click.echo(f"Removed scheduled task '{_TASK_NAME}'.")
     else:
         click.echo("No scheduled task found.")
-
-    if _START_SCRIPT_PATH.exists():
-        _START_SCRIPT_PATH.unlink()
+    if script_error:
+        click.echo(f"Could not remove {_START_SCRIPT_PATH}: {script_error.strerror}", err=True)
+    elif script_existed:
         click.echo(f"Removed {_START_SCRIPT_PATH}")
-
-    # Last, because this command may itself run in the server's PowerShell tool, and then it
-    # can't print anything more once the server is gone.
-    if _stop_background_server():
-        click.echo("Stopped the running server.")
 
     click.echo("windows-mcp will no longer start at login.")
 
