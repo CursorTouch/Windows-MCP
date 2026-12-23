@@ -954,6 +954,9 @@ class Tree:
                                  self.element_budget.try_consume()
                                  dom_informative_nodes.append(TextElementNode(
                                      text=name.strip(),
+                                     bounding_box=BoundingBox.from_bounding_rectangle(
+                                         node.CachedBoundingRectangle
+                                     ),
                                  ))
 
             # Semantic tree: promote named structural containers to tree nodes
@@ -1179,6 +1182,7 @@ class Tree:
                             element_type='informative',
                             name=text_node.text,
                             window_name=window_name,
+                            bounding_box=text_node.bounding_box,
                         ))
 
             if use_dom:

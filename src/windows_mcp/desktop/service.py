@@ -2473,6 +2473,12 @@ class Desktop:
         if tree_state.dom_node is not None:
             filtered_dom_node = self._filter_scroll_node_to_region(tree_state.dom_node, region)
 
+        filtered_texts = [
+            node
+            for node in tree_state.dom_informative_nodes
+            if self._clip_bounding_box_to_region(node.bounding_box, region) is not None
+        ]
+
         filtered_semantic_root = self._filter_semantic_node_to_region(
             tree_state.semantic_tree_root,
             region,
@@ -2495,7 +2501,7 @@ class Desktop:
             dom_node=filtered_dom_node,
             interactive_nodes=filtered_interactive_nodes,
             scrollable_nodes=filtered_scrollable_nodes,
-            dom_informative_nodes=tree_state.dom_informative_nodes if filtered_dom_node else [],
+            dom_informative_nodes=filtered_texts,
             capture_sec=tree_state.capture_sec,
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,

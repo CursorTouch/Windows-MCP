@@ -119,6 +119,7 @@ class TestWalkerRecord:
         assert len(walker.informative) == 1
         assert isinstance(walker.informative[0], TextElementNode)
         assert walker.informative[0].text == "hello world"
+        assert walker.informative[0].bounding_box.xyxy_to_string() == "(0,0,100,20)"
         assert walker.interactive == []
 
     def test_link_becomes_interactive(self, monkeypatch):
@@ -160,6 +161,7 @@ class TestWalkerRecord:
         assert walker.interactive == []
         assert len(walker.informative) == 1
         assert walker.informative[0].text == "Company logo"
+        assert walker.informative[0].bounding_box is not None
 
     def test_graphic_without_alt_is_skipped(self, monkeypatch):
         walker = self._build_walker()
