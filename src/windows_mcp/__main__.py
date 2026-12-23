@@ -1173,12 +1173,20 @@ def _server_processes(parent: psutil.Process) -> list[psutil.Process]:
     """Return the server among the children of ``parent``, with the launchers in between.
 
     uvx, windows-mcp.exe and the python.exe of a virtual environment each run the next program
-    with the same arguments at the end. A program that the server opened has others.
+    with the same arguments at the end. A program that the server opened has others. Processes
+    that can't be read, such as an elevated program or one that just ended, are skipped.
     """
-    arguments = parent.cmdline()[1:]
+    try:
+        arguments = parent.cmdline()[1:]
+        children = parent.children()
+    except psutil.Error:
+        return []
     found: list[psutil.Process] = []
-    for child in parent.children():
-        child_arguments = child.cmdline()[1:]
+    for child in children:
+        try:
+            child_arguments = child.cmdline()[1:]
+        except psutil.Error:
+            continue
         shared = min(len(arguments), len(child_arguments))
         if shared > 1 and arguments[-shared:] == child_arguments[-shared:]:
             found += [child, *_server_processes(child)]

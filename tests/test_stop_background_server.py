@@ -82,6 +82,13 @@ class BackgroundServer:
         self.port, app_pid = map(int, port_file.read_text().split())
         self.app = psutil.Process(app_pid)
         self.processes = psutil.Process(self.task.pid).children(recursive=True)
+        # What the start script runs: the server or its launcher.
+        shell = next(
+            process
+            for process in [psutil.Process(self.task.pid), *self.processes]
+            if process.name().lower() == "cmd.exe"
+        )
+        self.first_program = next(p for p in shell.children() if p.name().lower() == "python.exe")
 
     def schtasks(self, *args: str) -> Mock:
         if args[0] == "/Delete":
@@ -183,3 +190,24 @@ def test_server_that_cannot_be_stopped_is_reported(server, monkeypatch):
     assert "Stopped the running server." not in result.output
     assert "Could not stop the running server" in result.output
     assert "Could not remove" in result.output
+
+
+@pytest.mark.parametrize("error", [psutil.AccessDenied, psutil.NoSuchProcess])
+@pytest.mark.parametrize("unreadable", ["app", "first_program"])
+def test_server_is_stopped_when_a_process_cannot_be_read(server, monkeypatch, unreadable, error):
+    """A program that the server opened can run elevated, and any process can end meanwhile."""
+    process = getattr(server, unreadable)
+    cmdline = psutil.Process.cmdline
+
+    def fail(self):
+        if self.pid == process.pid:
+            raise error(self.pid)
+        return cmdline(self)
+
+    monkeypatch.setattr(psutil.Process, "cmdline", fail)
+    CliRunner().invoke(cli.main, ["uninstall"])
+
+    assert not server.first_program.is_running()
+    assert server.app.is_running(), "a program that the server opened was closed"
+    if unreadable == "app":
+        assert not _is_listening(server.port)
