@@ -612,8 +612,12 @@ class Tree:
                     return
                 ancestor_runtime_ids = (ancestor_runtime_ids or frozenset()) | {runtime_id}
 
+            # Patterns, words, selections and _dom_correction() need calls into the program.
+            # When the time is up, only what is in the cache is read.
+            may_call = not self.element_budget.out_of_time()
+
             # Scrollable check
-            if scrollable_nodes is not None:
+            if scrollable_nodes is not None and may_call:
                 if (control_type_name not in (INTERACTIVE_CONTROL_TYPE_NAMES|INFORMATIVE_CONTROL_TYPE_NAMES)) and not is_offscreen:
                     try:
                         scroll_pattern:ScrollPattern=node.GetCachedPattern(PatternId.ScrollPattern, True)
@@ -811,7 +815,7 @@ class Tree:
                                 try:
                                     value = node.GetCachedPropertyValue(PropertyId.LegacyIAccessibleValueProperty)
                                     metadata['value']=value.strip() if value else '(empty)'
-                                    if not is_password and not is_dom:
+                                    if may_call and not is_password and not is_dom:
                                         words=node.GetAllWordBoundingBoxes(self.element_budget.out_of_time)
                                         for word,boxes in words:
                                             for box in boxes:
@@ -822,7 +826,7 @@ class Tree:
                                 # Selection state, reported only when there is a real (non-empty)
                                 # selection — a bare caret is the resting state of every focused
                                 # field and would be noise on every node.
-                                if not is_password:
+                                if may_call and not is_password:
                                     try:
                                         text_pattern = node.GetPattern(PatternId.TextPattern)
                                         if text_pattern is not None:
@@ -880,7 +884,7 @@ class Tree:
                                 try:
                                     selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
                                     selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
-                                    selected_names = [item.Name for item in selected_items if item.Name]
+                                    selected_names = [item.Name for item in selected_items if item.Name] if may_call else []
                                     if selected_names:
                                         metadata['selection'] = selected_names
                                 except Exception:
@@ -913,7 +917,10 @@ class Tree:
                                 })
                                 self.element_budget.try_consume()
                                 dom_interactive_nodes.append(tree_node)
-                                self._dom_correction(node, dom_interactive_nodes, window_name)
+                                if may_call:
+                                    self._dom_correction(node, dom_interactive_nodes, window_name)
+                                elif not name:
+                                    dom_interactive_nodes.pop()
                                 self._append_word_nodes(word_elements, self.dom_bounding_box, window_name, dom_interactive_nodes, is_chromium=is_chromium)
                             else:
                                 bounding_box=self.iou_bounding_box(window_bounding_box,element_bounding_box)
@@ -994,12 +1001,16 @@ class Tree:
                     pass
 
             # Phase 3: Cached Children Retrieval
+            if self.element_budget.out_of_time():
+                # The callers go on with the children they have, which are in the cache: one slow
+                # call can bring hundreds of them and use up all the time.
+                return
             children = CachedControlHelper.get_cached_children(node, children_cache_req)
 
             # Recursively traverse the tree the right to left for normal apps and for DOM traverse from left to right
             for child in (children if is_dom else reversed(children)):
-                if self.element_budget.exhausted or self.element_budget.out_of_time():
-                    # Stop descending once the element budget or the time is spent — this is what
+                if self.element_budget.exhausted:
+                    # Stop descending once the element budget is spent — this is what
                     # bounds traversal time on huge flat lists/grids (thousands of rows),
                     # not just the size of the appended node lists.
                     break

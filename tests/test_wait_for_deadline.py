@@ -61,6 +61,7 @@ class FakeWindow:
     def __init__(self, name: str, call_seconds: float = SLOW, error: int | None = None) -> None:
         self.name = name
         self.call_seconds = call_seconds
+        self.child_seconds = 0.0  # for each child that one call brings
         self.error = error
         self.root = Element(self, ControlType.WindowControl, name)
         self.page: Accessible | None = None  # only for Firefox
@@ -100,6 +101,7 @@ class Element:
         return self.window.call(self)
 
     def GetCachedChildren(self) -> SimpleNamespace:
+        self.window.sleep(self.window.child_seconds * len(self.children))
         return SimpleNamespace(Length=len(self.children), GetElement=self.children.__getitem__)
 
     def GetCachedPropertyValue(self, property_id: int) -> int | None:
@@ -176,6 +178,18 @@ def _list(items: int, call_seconds: float = SLOW) -> FakeWindow:
         Element(window, ControlType.ButtonControl, f"Item {i}", ROLE_PUSHBUTTON)
         for i in range(items)
     ]
+    return window
+
+
+def _groups(groups: int) -> FakeWindow:
+    """A window with groups of ten buttons. Each group has to be asked for its buttons."""
+    window = _list(groups * 10)
+    items = window.root.children
+    window.root.children = [
+        Element(window, ControlType.GroupControl, f"Group {i}") for i in range(groups)
+    ]
+    for i, group in enumerate(window.root.children):
+        group.children = items[i * 10 : i * 10 + 10]
     return window
 
 
@@ -305,12 +319,12 @@ def ui(monkeypatch: pytest.MonkeyPatch) -> FakeUI:
 @pytest.mark.parametrize(
     ("make_window", "read_first", "read_last"),
     [
-        (lambda: _list(400), "Item 399", "Item 0"),
+        (lambda: _groups(40), "Item 399", "Item 0"),
         (lambda: _text_field(150), "word0", "word149"),
         (lambda: _text_field(10, blanks=400), "word0", "word10"),
         (lambda: _firefox(100), "Paragraph 0", "Paragraph 99"),
     ],
-    ids=["list", "text-field", "blank-text", "firefox-page"],
+    ids=["groups", "text-field", "blank-text", "firefox-page"],
 )
 def test_a_slow_capture_ends_when_the_time_is_up(
     ui: FakeUI, make_window: Callable[[], FakeWindow], read_first: str, read_last: str
@@ -346,6 +360,41 @@ def test_a_slow_browser_is_not_read_again_like_firefox(
     ui.wait_for([chrome], condition="text_exists", text="Item 0", timeout=3, use_dom=True)
 
     walk_like_firefox.assert_not_called()
+
+
+@pytest.mark.parametrize("is_page", [False, True], ids=["native", "page"])
+def test_what_one_slow_call_brought_still_counts(
+    ui: FakeUI, monkeypatch: pytest.MonkeyPatch, is_page: bool
+) -> None:
+    # A classic Win32 window answers many messages for each child, all in the one call that lists
+    # them. That call can't be stopped, so its result should not be thrown away.
+    correct_name = Mock()
+    monkeypatch.setattr(Tree, "_dom_correction", correct_name)
+    window = _list(250, call_seconds=0.01)
+    window.child_seconds = 0.05
+    notes = Element(window, ControlType.EditControl, "Notes", ROLE_TEXT)
+    notes.words = 100
+    window.root.children.append(notes)
+    if is_page:
+        page = Element(window, ControlType.DocumentControl, "Shop")
+        page.CachedAutomationId = "RootWebArea"
+        page.children, window.root.children = window.root.children, [page]
+        window.page = Accessible(window, ia2.ROLE_DOCUMENT)
+
+    seconds, answer = ui.wait_for(
+        [window], condition="text_exists", text="Item 3", timeout=3, use_dom=is_page
+    )
+
+    assert answer.endswith("text 'Item 3' appeared.")
+    # Only that call: nothing more is asked, not for the 251 children nor for the 100 words.
+    assert seconds == pytest.approx(251 * 0.05, abs=0.3)
+    assert correct_name.call_count == int(is_page)  # for the page itself, before that call
+
+    _, answer = ui.wait_for(
+        [window], condition="text_exists", text="Order 4711", timeout=3, use_dom=is_page
+    )
+
+    assert "absent in the part of the UI that the last capture could read" in answer
 
 
 def test_windows_that_hang_do_not_use_up_the_time_of_the_one_in_front(ui: FakeUI) -> None:
