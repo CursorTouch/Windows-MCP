@@ -107,6 +107,8 @@ class Tree:
         self.screen_size=desktop.get_screen_size()
         self.dom:Optional[Control]=None
         self.dom_bounding_box:BoundingBox=None
+        # The whole page. In a frame, dom_bounding_box is the part of the frame that it shows.
+        self.page_box:BoundingBox=None
         self.dom_is_ia2:bool=False
         self._dom_node:Optional[ScrollElementNode]=None
         self._has_uia_dom:bool=False
@@ -1004,12 +1006,14 @@ class Tree:
                             self.dom_bounding_box=BoundingBox(left=bounding_box.left,top=bounding_box.top,
                             right=bounding_box.right,bottom=bounding_box.bottom,width=bounding_box.width(),
                             height=bounding_box.height())
+                            self.page_box=self.dom_bounding_box
                         # Capture the plain ScrollElementNode immediately instead of keeping the
                         # live UIA Control on self.dom, so no COM reference outlives the walk.
                         dom_node=self._build_dom_node(child, self.dom_bounding_box)
-                        # The page's own scroll position counts. If the page doesn't scroll, the
-                        # largest frame that does stands in for it: a web app can run in one.
-                        if not is_dom or self._scroll_area(dom_node)>self._scroll_area(self._dom_node):
+                        # The page's own scroll position counts. If the page doesn't scroll, a frame
+                        # that covers most of it stands in for it: a web app can run in one.
+                        most=max(self._scroll_area(self._dom_node), self.page_box.width*self.page_box.height//2)
+                        if not is_dom or self._scroll_area(dom_node)>most:
                             self._dom_node=dom_node
                         self._has_uia_dom=True
                         # enter DOM subtree
@@ -1022,7 +1026,7 @@ class Tree:
                         if not child.CachedIsOffscreen:
                             if is_dom:
                                 bounding_box=child.CachedBoundingRectangle
-                                if bounding_box.width() > 0.8*self.dom_bounding_box.width:
+                                if bounding_box.width() > 0.8*self.page_box.width:
                                     # Because this window element covers the majority of the screen
                                     dom_interactive_nodes.clear()
                             else:

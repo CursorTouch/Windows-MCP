@@ -156,6 +156,37 @@ def test_small_dialog_after_a_frame_keeps_the_page(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.mark.parametrize(
+    ("frame", "dialog"),
+    [
+        (Rect(100, 300, 700, 360), Rect(100, 300, 700, 360)),
+        # The page shows 600 px of the frame, and the dialog takes half of the frame.
+        (Rect(680, 300, 1680, 360), Rect(680, 300, 1180, 360)),
+        # The frame is below the edge of the page, so the page shows nothing of it.
+        (Rect(100, 1200, 700, 1500), Rect(100, 1200, 300, 1300)),
+    ],
+    ids=["fills the frame", "frame cut off", "frame out of view"],
+)
+def test_dialog_in_a_small_frame_keeps_the_page(
+    monkeypatch: pytest.MonkeyPatch, frame: Rect, dialog: Rect
+) -> None:
+    chat = _element(WindowControl, "Chat", dialog)
+
+    names = _names(_capture(monkeypatch, [_button("Pay", 200), _frame([chat], frame)]))
+
+    assert names == ["Pay"]
+
+
+def test_dialog_in_a_full_page_frame_takes_the_page_off_the_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    consent = _element(WindowControl, "Consent", PAGE, children=[_button("Agree", 310)])
+
+    names = _names(_capture(monkeypatch, [_button("Pay", 200), _frame([consent], PAGE)]))
+
+    assert names == ["Agree"]
+
+
+@pytest.mark.parametrize(
     ("frame", "top"),
     [
         # Scrolled up in the frame, above the part of it that is visible.
@@ -200,10 +231,16 @@ def test_page_that_fits_takes_the_scroll_position_of_its_app(
     assert dom_node.metadata["vertical_scroll_percent"] == 25.0
 
 
-def test_page_that_fits_ignores_a_hidden_frame(monkeypatch: pytest.MonkeyPatch) -> None:
-    hidden = _frame([], Rect(0, 780, 0, 780), scroll_percent=0.0)
-
-    dom_node = _capture(monkeypatch, [hidden]).dom_node
+@pytest.mark.parametrize(
+    "frame",
+    [Rect(0, 780, 0, 780), Rect(0, 780, 1, 781), Rect(100, 300, 400, 550)],
+    ids=["hidden", "tracking pixel", "ad"],
+)
+def test_page_that_fits_ignores_a_small_frame_that_scrolls(
+    monkeypatch: pytest.MonkeyPatch, frame: Rect
+) -> None:
+    """Chromium calls a frame scrollable if its content is larger, and "scroll down" is no help."""
+    dom_node = _capture(monkeypatch, [_frame([], frame, scroll_percent=0.0), _frame([])]).dom_node
 
     assert dom_node.bounding_box == BoundingBox.from_bounding_rectangle(PAGE)
     assert dom_node.metadata["vertical_scrollable"] is False
