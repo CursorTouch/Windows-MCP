@@ -1966,6 +1966,43 @@ class Desktop:
         )
         return starting_control
 
+    def _read_window(self, hwnd: int, depth: int) -> Window | None:
+        """Read a window through UI Automation, or return None if it is not an app window."""
+        child = uia.ControlFromHandle(hwnd)
+
+        # Filter out Overlays (e.g. NVIDIA, Steam)
+        if self.is_overlay_window(child):
+            return None
+
+        if not isinstance(child, (uia.WindowControl, uia.PaneControl)):
+            return None
+
+        if child.GetPattern(uia.PatternId.WindowPattern) is None:
+            return None
+
+        status = self.get_window_status(child)
+
+        bounding_rect = child.BoundingRectangle
+        if bounding_rect.isempty() and status != Status.MINIMIZED:
+            return None
+
+        return Window(
+            name=child.Name,
+            depth=depth,
+            status=status,
+            bounding_box=BoundingBox(
+                left=bounding_rect.left,
+                top=bounding_rect.top,
+                right=bounding_rect.right,
+                bottom=bounding_rect.bottom,
+                width=bounding_rect.width(),
+                height=bounding_rect.height(),
+            ),
+            handle=child.NativeWindowHandle,
+            process_id=child.ProcessId,
+            is_browser=self.is_window_browser(child),
+        )
+
     def get_windows(
         self, controls_handles: list[int] | None = None
     ) -> tuple[list[Window], set[int]]:
@@ -1983,46 +2020,14 @@ class Desktop:
                     if process_name and process_name.casefold() in excluded_processes:
                         continue
                 try:
-                    child = uia.ControlFromHandle(hwnd)
-                except Exception:
+                    window = self._read_window(hwnd, depth)
+                except Exception as ex:
+                    # It may have closed since it was listed. The other windows still count.
+                    logger.debug("Skipping window %s that could not be read: %s", hwnd, ex)
                     continue
-
-                # Filter out Overlays (e.g. NVIDIA, Steam)
-                if self.is_overlay_window(child):
-                    continue
-
-                if isinstance(child, (uia.WindowControl, uia.PaneControl)):
-                    window_pattern = child.GetPattern(uia.PatternId.WindowPattern)
-                    if window_pattern is None:
-                        continue
-
-                    status = self.get_window_status(child)
-
-                    bounding_rect = child.BoundingRectangle
-                    if bounding_rect.isempty() and status != Status.MINIMIZED:
-                        continue
-
-                    windows.append(
-                        Window(
-                            **{
-                                "name": child.Name,
-                                "depth": depth,
-                                "status": status,
-                                "bounding_box": BoundingBox(
-                                    left=bounding_rect.left,
-                                    top=bounding_rect.top,
-                                    right=bounding_rect.right,
-                                    bottom=bounding_rect.bottom,
-                                    width=bounding_rect.width(),
-                                    height=bounding_rect.height(),
-                                ),
-                                "handle": child.NativeWindowHandle,
-                                "process_id": child.ProcessId,
-                                "is_browser": self.is_window_browser(child),
-                            }
-                        )
-                    )
-                    window_handles.add(child.NativeWindowHandle)
+                if window is not None:
+                    windows.append(window)
+                    window_handles.add(window.handle)
         except Exception as ex:
             logger.error(f"Error in get_windows: {ex}")
             windows = []
