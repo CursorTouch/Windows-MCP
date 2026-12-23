@@ -233,7 +233,7 @@ class TestRegistryLiteralPath:
     def test_list(self):
         cmd = self._command(registry.list_key)
         self._assert_literal(cmd)
-        assert f"Get-ChildItem -LiteralPath {ps_quote(self.PATH)}" in cmd
+        assert f"Get-Item -LiteralPath {ps_quote(self.PATH)}" in cmd
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="writes the Windows registry")
