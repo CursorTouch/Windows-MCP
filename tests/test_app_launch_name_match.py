@@ -147,6 +147,13 @@ def test_the_usual_names_of_a_program_open_it(launch, name: str, app: str) -> No
     assert launch(name, WINDOWS_APPS + OTHER_APPS)[0] == app
 
 
+def test_powershell_opens_version_7_where_it_is_installed(launch) -> None:
+    installed = ["Windows PowerShell", "PowerShell 7 (x64)"]
+
+    assert launch("PowerShell", installed)[0] == "PowerShell 7 (x64)"
+    assert launch("Windows PowerShell", installed)[0] == "Windows PowerShell"
+
+
 def test_vowel_signs_do_not_split_a_name_into_letters(launch) -> None:
     # Mail is not Calculator, although every consonant of it is in there.
     assert launch("मेल", ["कैलकुलेटर"])[0] is None
