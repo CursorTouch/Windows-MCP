@@ -5,6 +5,10 @@ Relative paths are resolved from the Desktop, and os.path.isabs() is false for
 named "~" on the Desktop and wrote the file there. As in PowerShell, only "~"
 alone or followed by a slash or a backslash is the home folder: names such as
 "~$report.docx" (an Office lock file) stay relative to the Desktop.
+
+A leading environment variable had the same problem: "%TEMP%\\build.ps1" was written
+to a folder named "%TEMP%" on the Desktop. A variable that holds no folder is an error,
+so that a file never ends up in such a folder unnoticed.
 """
 
 import asyncio
@@ -14,6 +18,7 @@ from unittest.mock import MagicMock
 import platformdirs
 import pytest
 
+from windows_mcp.powershell import service as powershell
 from windows_mcp.tools.filesystem import register
 
 
@@ -71,6 +76,20 @@ def test_read_and_list_of_tilde_paths_use_home(file_system, desktop, home):
     assert "[FILE] notes.txt" in file_system(mode="list", path="~")
 
 
+def test_modes_work_without_an_encoding(file_system, desktop):
+    # Then the tool passes None on. The log is what `>` leaves in Windows PowerShell.
+    (desktop / "log.txt").write_bytes(b"\xff\xfe" + "a – b\r\n".encode("utf-16-le"))
+
+    file_system(mode="write", path="log.txt", content="c\n", append=True)
+    assert file_system(mode="read", path="log.txt").endswith("\na – b\nc\n")
+
+    file_system(mode="write", path="log.txt", content="d\n")
+    assert (desktop / "log.txt").read_bytes() == b"\xff\xfe" + "d\r\n".encode("utf-16-le")
+
+    file_system(mode="write", path="new.txt", content="é")
+    assert (desktop / "new.txt").read_bytes() == b"\xc3\xa9"
+
+
 def test_copy_to_a_tilde_destination_lands_in_home(file_system, desktop, home):
     (desktop / "report.txt").write_text("quarterly", encoding="utf-8")
 
@@ -85,6 +104,95 @@ def test_names_starting_with_a_tilde_stay_relative_to_the_desktop(file_system, d
     (desktop / name).write_text("lock", encoding="utf-8")
 
     assert file_system(mode="read", path=name).endswith("\nlock")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "%USERPROFILE%\\Documents\\report.md",
+        "%userprofile%/Documents/report.md",
+        "$env:USERPROFILE\\Documents\\report.md",
+        "$Env:UserProfile/Documents/report.md",
+    ],
+)
+def test_write_to_a_variable_path_lands_in_the_folder_it_holds(file_system, desktop, home, path):
+    file_system(mode="write", path=path, content="quarterly")
+
+    assert (home / "Documents" / "report.md").read_text(encoding="utf-8") == "quarterly"
+    assert not list(desktop.iterdir())
+
+
+def test_copy_between_variable_paths(file_system, desktop, home, monkeypatch):
+    (home / "notes.txt").write_text("in home", encoding="utf-8")
+    monkeypatch.setenv("Backup(x86)", str(home / "backup"))
+
+    file_system(mode="copy", path="%USERPROFILE%/notes.txt", destination="%Backup(x86)%/notes.txt")
+
+    assert (home / "backup" / "notes.txt").read_text(encoding="utf-8") == "in home"
+    assert "[FILE] notes.txt" in file_system(mode="list", path="%Backup(x86)%")
+
+
+def test_a_variable_can_hold_only_the_drive(file_system, desktop, home, monkeypatch):
+    monkeypatch.setenv("SystemDrive", home.drive)
+    path = "%SystemDrive%" + str(home).removeprefix(home.drive) + "\\notes.txt"
+
+    file_system(mode="write", path=path, content="in home")
+
+    assert (home / "notes.txt").read_text(encoding="utf-8") == "in home"
+
+
+def test_a_variable_the_client_did_not_pass_on_is_looked_up(
+    file_system, desktop, home, monkeypatch
+):
+    # The PowerShell tool finds it in the registry, and both tools must mean the same folder.
+    monkeypatch.delenv("OneDrive", raising=False)
+    monkeypatch.setattr(powershell, "_read_reg_env", lambda *key: ({"OneDrive": str(home)}, "", ""))
+
+    file_system(mode="write", path="%onedrive%/notes.txt", content="in home")
+
+    assert (home / "notes.txt").read_text(encoding="utf-8") == "in home"
+
+
+@pytest.mark.parametrize(
+    "path", ["%NOT_SET%/a.txt", "%NOT_SET%", "$env:NOT_SET/a.txt", "%USERNAME%/a.txt"]
+)
+def test_a_variable_without_a_folder_is_an_error(file_system, desktop, home, path):
+    with pytest.raises(ValueError, match="^path starts with a variable"):
+        file_system(mode="write", path=path, content="lost")
+    (desktop / "report.txt").write_text("quarterly", encoding="utf-8")
+    with pytest.raises(ValueError, match="^destination starts with a variable"):
+        file_system(mode="copy", path="report.txt", destination=path)
+
+    assert [entry.name for entry in desktop.iterdir()] == ["report.txt"]
+
+
+def test_a_folder_named_like_a_variable_has_an_absolute_path(file_system, desktop, home):
+    file = desktop / "%NOT_SET%" / "a.txt"
+
+    file_system(mode="write", path=str(file), content="as named")
+
+    assert file.read_text(encoding="utf-8") == "as named"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "%NOT_SET%.txt",
+        "%USERPROFILE%.txt",
+        "a%USERPROFILE%.txt",
+        "a/%USERPROFILE%/b.txt",
+        "$env/a.txt",
+        "$USERPROFILE/a.txt",
+        "100%.txt",
+    ],
+)
+def test_other_names_with_percent_or_dollar_stay_relative_to_the_desktop(
+    file_system, desktop, home, name
+):
+    (desktop / name).parent.mkdir(parents=True, exist_ok=True)
+    (desktop / name).write_text("as named", encoding="utf-8")
+
+    assert file_system(mode="read", path=name).endswith("\nas named")
 
 
 def test_relative_paths_still_resolve_from_the_desktop(file_system, desktop, home):

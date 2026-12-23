@@ -331,11 +331,11 @@ def list_key(path: str, max_output: int = DEFAULT_LIST_MAX_OUTPUT) -> str:
         '$listed["$label ($kind)"] = $value }; '
         "$values = if ($listed.Count) { ([pscustomobject]$listed "
         "| Format-List | Out-String -Width ([int]::MaxValue)).Trim() } else { '' }; "
-        f"$subkeys = (Get-ChildItem -LiteralPath {q_path} -ErrorAction SilentlyContinue | "
-        f"Select-Object -ExpandProperty PSChildName) -join \"`n\"; "
-        f"if ($values) {{ Write-Output \"Values:`n$values\" }}; "
-        f"if ($subkeys) {{ Write-Output \"`nSub-Keys:`n$subkeys\" }}; "
-        f"if (-not $values -and -not $subkeys) {{ Write-Output 'No values or sub-keys found.' }}"
+        # Get-ChildItem would leave out sub-keys the user can't open and misread names with "/".
+        '$subkeys = $key.GetSubKeyNames() -join "`n"; '
+        'if ($values) { Write-Output "Values:`n$values" }; '
+        'if ($subkeys) { Write-Output "`nSub-Keys:`n$subkeys" }; '
+        "if (-not $values -and -not $subkeys) { Write-Output 'No values or sub-keys found.' }"
     )
     response, status = PowerShellExecutor.execute_command(command)
     if status != 0:

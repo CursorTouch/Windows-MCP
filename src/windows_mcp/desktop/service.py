@@ -28,15 +28,14 @@ from windows_mcp.tree.host_process import (
     is_host_window,
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
-from windows_mcp.desktop.control import get_controller
+from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from urllib.parse import urljoin
 from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
-from markdownify import markdownify
+from markdownify import MarkdownConverter
 from fuzzywuzzy import process
 from time import sleep, time, perf_counter
 from psutil import Process
@@ -49,6 +48,7 @@ import requests
 import logging
 import random
 import ctypes
+import codecs
 import csv
 import re
 import os
@@ -92,8 +92,24 @@ _KEY_ALIASES = {
     "quote": "'",
 }
 
-# Scrape converts only these to Markdown; any other body is returned as fetched.
+# Scrape converts only these to Markdown; any other text is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# A NUL among this many leading characters marks a body as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+
+def _is_binary(text: str) -> bool:
+    """Return whether a fetched body, decoded to *text*, is a binary file.
+
+    The body decides, not its Content-Type: text files are often served as
+    application/octet-stream, those on GitHub release pages for example. Images,
+    archives, Office files and programs have NUL bytes near the start. Text has none
+    once it is decoded with the right charset, UTF-16 included, except that some text
+    files, such as the RTF licenses in Windows, end with one. A PDF may have none, so its
+    signature counts.
+    """
+    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS].rstrip("\0")
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -226,6 +242,36 @@ def _escape_text_for_sendkeys(text: str) -> str:
         else:
             result.append(ch)
     return "".join(result)
+
+
+# A data: URL. The part before the comma names the type, as in "data:image/png;base64".
+_DATA_URL = re.compile(r"^\s*(data:[^,]{0,100}).*", re.IGNORECASE | re.DOTALL)
+
+# A link's data can be a short text to read, as in "data:text/plain,Hello". Up to this
+# many characters the URL is kept.
+_MAX_DATA_LINK = 200
+
+
+class _PageConverter(MarkdownConverter):
+    """Converts a web page to Markdown without the data of embedded files.
+
+    A page can hold an image, a video or a download as text, in a ``data:`` URL. The
+    charts of one Jupyter notebook come to hundreds of thousands of characters, which
+    no model can read.
+    """
+
+    def convert_soup(self, soup):
+        for attribute in ("src", "poster", "href"):
+            for element in soup.find_all(attrs={attribute: _DATA_URL}):
+                url = element[attribute]
+                if attribute != "href" or len(url) > _MAX_DATA_LINK:
+                    element[attribute] = _DATA_URL.sub(r"\1,...", url)
+        return super().convert_soup(soup)
+
+
+def markdownify(html: str) -> str:
+    """Convert a web page to Markdown, leaving out the data of embedded files."""
+    return _PageConverter().convert(html)
 
 
 class Desktop:
@@ -1681,19 +1727,47 @@ class Desktop:
         for loc in locs:
             get_controller().checkpoint_current()
             x, y, text = loc
-            note = self.type((x, y), text=text, clear=True)
+            try:
+                note = self.type((x, y), text=text, clear=True)
+            except ControlBlocked:
+                raise  # The person took over. The control guard reports that.
+            except (RuntimeError, OSError) as e:  # OSError: Windows refused the click
+                if len(locs) == 1:
+                    raise
+                raise type(e)(self._describe_partial_edit(locs, notes, e)) from e
             # Type's own warnings start a sentence; elsewhere the word is the field's text or name.
             notes.append(re.sub(r"(?:^|(?<=\. ))Warning:", f"Warning at ({x},{y}):", note))
         return notes
+
+    @staticmethod
+    def _describe_partial_edit(
+        locs: list[tuple[int, int, str]], notes: list[str], error: Exception
+    ) -> str:
+        """Say which fields MultiEdit had filled when Type failed at the next one.
+
+        Type's message is about its own field, so "Nothing was typed" would read as if no
+        field had changed.
+        """
+        points = [f"({x},{y})" for x, y, _ in locs]
+        filled = len(notes)
+        done = f": {', '.join(points[:filled])}" if filled else ""
+        lines = [f"Filled {filled} of {len(locs)} fields{done}."]
+        lines += [note for note in notes if "Warning at (" in note]
+        lines.append(f"Failed at {points[filled]}: {error}")
+        if points[filled + 1 :]:
+            lines.append(f"Not reached: {', '.join(points[filled + 1 :])}.")
+        return "\n".join(lines)
 
     def scrape(self, url: str) -> str:
         current_url = url
         try:
             for _ in range(5):
                 response = safe_get(current_url, timeout=10)
-                if not response.is_redirect:
+                if response.next is None:
                     break
-                current_url = urljoin(current_url, response.headers["Location"])
+                # Not the Location header itself: requests reads it as Latin-1, but servers
+                # send a non-ASCII address in it as UTF-8. The next request has it decoded.
+                current_url = response.next.url
             else:
                 raise ValueError("Too many redirects while fetching URL")
             response.raise_for_status()
@@ -1709,13 +1783,25 @@ class Desktop:
             # (RFC 2616) and ignores the in-document ``<meta charset>``, so
             # non-ASCII pages come back as mojibake. Sniff the body instead.
             response.encoding = response.apparent_encoding or "utf-8"
+        body = response.content
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) and not body.startswith(
+            codecs.BOM_UTF32_LE  # begins with the same two bytes
+        ):
+            # As in a browser, a byte order mark wins over the charset the server declares.
+            response.encoding = "utf-16"
         # markdownify reads any other body as one HTML text node: it collapses
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.
         media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        text = response.text
+        if media_type not in _HTML_MEDIA_TYPES and _is_binary(text):
+            raise ValueError(
+                "This URL is a binary file such as a PDF or an image, which Scrape cannot read. "
+                "Open it in a browser, or download it, for example with Invoke-WebRequest -OutFile."
+            )
         if media_type and media_type not in _HTML_MEDIA_TYPES:
-            return response.text
-        return markdownify(html=response.text)
+            return text
+        return markdownify(html=text)
 
     def is_overlay_window(self, element: uia.Control) -> bool:
         """Return True if the window is a decorative overlay rather than a real app window.
@@ -1918,6 +2004,43 @@ class Desktop:
         )
         return starting_control
 
+    def _read_window(self, hwnd: int, depth: int) -> Window | None:
+        """Read a window through UI Automation, or return None if it is not an app window."""
+        child = uia.ControlFromHandle(hwnd)
+
+        # Filter out Overlays (e.g. NVIDIA, Steam)
+        if self.is_overlay_window(child):
+            return None
+
+        if not isinstance(child, (uia.WindowControl, uia.PaneControl)):
+            return None
+
+        if child.GetPattern(uia.PatternId.WindowPattern) is None:
+            return None
+
+        status = self.get_window_status(child)
+
+        bounding_rect = child.BoundingRectangle
+        if bounding_rect.isempty() and status != Status.MINIMIZED:
+            return None
+
+        return Window(
+            name=child.Name,
+            depth=depth,
+            status=status,
+            bounding_box=BoundingBox(
+                left=bounding_rect.left,
+                top=bounding_rect.top,
+                right=bounding_rect.right,
+                bottom=bounding_rect.bottom,
+                width=bounding_rect.width(),
+                height=bounding_rect.height(),
+            ),
+            handle=child.NativeWindowHandle,
+            process_id=child.ProcessId,
+            is_browser=self.is_window_browser(child),
+        )
+
     def get_windows(
         self, controls_handles: list[int] | None = None
     ) -> tuple[list[Window], set[int]]:
@@ -1935,46 +2058,14 @@ class Desktop:
                     if process_name and process_name.casefold() in excluded_processes:
                         continue
                 try:
-                    child = uia.ControlFromHandle(hwnd)
-                except Exception:
+                    window = self._read_window(hwnd, depth)
+                except Exception as ex:
+                    # It may have closed since it was listed. The other windows still count.
+                    logger.debug("Skipping window %s that could not be read: %s", hwnd, ex)
                     continue
-
-                # Filter out Overlays (e.g. NVIDIA, Steam)
-                if self.is_overlay_window(child):
-                    continue
-
-                if isinstance(child, (uia.WindowControl, uia.PaneControl)):
-                    window_pattern = child.GetPattern(uia.PatternId.WindowPattern)
-                    if window_pattern is None:
-                        continue
-
-                    status = self.get_window_status(child)
-
-                    bounding_rect = child.BoundingRectangle
-                    if bounding_rect.isempty() and status != Status.MINIMIZED:
-                        continue
-
-                    windows.append(
-                        Window(
-                            **{
-                                "name": child.Name,
-                                "depth": depth,
-                                "status": status,
-                                "bounding_box": BoundingBox(
-                                    left=bounding_rect.left,
-                                    top=bounding_rect.top,
-                                    right=bounding_rect.right,
-                                    bottom=bounding_rect.bottom,
-                                    width=bounding_rect.width(),
-                                    height=bounding_rect.height(),
-                                ),
-                                "handle": child.NativeWindowHandle,
-                                "process_id": child.ProcessId,
-                                "is_browser": self.is_window_browser(child),
-                            }
-                        )
-                    )
-                    window_handles.add(child.NativeWindowHandle)
+                if window is not None:
+                    windows.append(window)
+                    window_handles.add(window.handle)
         except Exception as ex:
             logger.error(f"Error in get_windows: {ex}")
             windows = []
@@ -2444,6 +2535,12 @@ class Desktop:
         if tree_state.dom_node is not None:
             filtered_dom_node = self._filter_scroll_node_to_region(tree_state.dom_node, region)
 
+        filtered_texts = [
+            node
+            for node in tree_state.dom_informative_nodes
+            if self._clip_bounding_box_to_region(node.bounding_box, region) is not None
+        ]
+
         filtered_semantic_root = self._filter_semantic_node_to_region(
             tree_state.semantic_tree_root,
             region,
@@ -2466,7 +2563,7 @@ class Desktop:
             dom_node=filtered_dom_node,
             interactive_nodes=filtered_interactive_nodes,
             scrollable_nodes=filtered_scrollable_nodes,
-            dom_informative_nodes=tree_state.dom_informative_nodes if filtered_dom_node else [],
+            dom_informative_nodes=filtered_texts,
             capture_sec=tree_state.capture_sec,
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,

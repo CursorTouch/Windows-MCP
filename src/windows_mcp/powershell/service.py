@@ -5,6 +5,7 @@ import ctypes
 import ctypes.wintypes
 import logging
 import os
+import re
 import winreg
 import shutil
 import subprocess
@@ -241,6 +242,78 @@ def _resolve_shell(shell: str | None, env: dict[str, str]) -> str:
     return os.path.join(system_root, _WINDOWS_POWERSHELL)
 
 
+#: The longest command line Windows accepts: 32,767 characters with the final NUL.
+_MAX_COMMAND_LINE = 32_766
+
+#: Makes the output UTF-8.
+#: $OutputEncoding: controls how PS5.1 encodes output written to its stdout pipe.
+#: Without this set to UTF-8, PS5.1 uses the system codepage and native process
+#: stdout is silently lost when Python reads the pipe.
+#: [Console]::OutputEncoding: controls how PS decodes bytes from native exe stdout.
+_UTF8_OUTPUT = (
+    "$OutputEncoding = [System.Text.Encoding]::UTF8; "
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+)
+
+#: Matches a script that begins, after comments, with "using", "param" or an attribute such as
+#: "[CmdletBinding()]" for "param". PowerShell accepts no other statement in front of these.
+_SCRIPT_HEADER = re.compile(
+    r"(?:\s|#[^\n]*|<#.*?#>)*+(?:using\s|param\s*\(|\[.*?\bparam\s*\()",
+    re.IGNORECASE | re.DOTALL,
+)
+
+#: PowerShell script that runs a command which does not fit on a command line, or which has a
+#: ``_SCRIPT_HEADER``. It takes the command from environment variables: a file would have to be
+#: cleaned up, also after a timeout, and stdin has to stay empty for the programs that the
+#: command runs. The command ends and reports its errors as if it had been passed on the
+#: command line.
+_RUN_FROM_ENVIRONMENT = r"""
+. (& {
+    $command = ''
+    for ($i = 0; $part = [Environment]::GetEnvironmentVariable("WINDOWS_MCP_COMMAND_$i"); $i++) {
+        # Programs that the command runs must not inherit it.
+        [Environment]::SetEnvironmentVariable("WINDOWS_MCP_COMMAND_$i", [NullString]::Value)
+        $command += $part
+    }
+    # Parsed alone first, so that a syntax error is reported where it is in the command.
+    try { $script = [scriptblock]::Create($command) }
+    catch { throw $_.Exception.InnerException.ErrorRecord }
+    # A script with begin, process or end blocks of its own cannot go into another block.
+    if (!$script.Ast.EndBlock -or !$script.Ast.EndBlock.Unnamed) { return $script }
+    # "using" and "param" have to stay in front of the block. No line is added, so that errors
+    # give the line in the command.
+    $header = 0
+    foreach ($part in @($script.Ast.UsingStatements) + $script.Ast.ParamBlock) {
+        if ($part) { $header = [Math]::Max($header, $part.Extent.EndOffset) }
+    }
+    $separator = if ($script.Ast.ParamBlock) { ' ' } elseif ($header) { '; ' } else { '' }
+    # $MyInvocation would describe this script, and Write-Error quotes it.
+    $start = $command.Substring(0, $header) + $separator
+    $start += 'process { $MyInvocation = $null; '
+    # $? is always true after a script block, but in the end block, which also runs after a
+    # return, it is still that of the last statement. "exit 1" would drop output that waits
+    # to be formatted.
+    $end = "`n" + '} end { if (!$?) { $host.SetShouldExit(1) } }'
+    [scriptblock]::Create($start + $command.Substring($header) + $end)
+})
+"""
+
+
+def _encode_command(command: str) -> str:
+    """Encode *command* for PowerShell's ``-EncodedCommand``."""
+    return base64.b64encode(command.encode("utf-16le")).decode("ascii")
+
+
+def _command_variables(command: str) -> dict[str, str]:
+    """Split *command* into the environment variables ``_RUN_FROM_ENVIRONMENT`` reads.
+
+    A variable holds up to 32,767 UTF-16 code units, of which a character takes one or two.
+    """
+    size = 16_000
+    parts = [command[start : start + size] for start in range(0, len(command), size)]
+    return {f"WINDOWS_MCP_COMMAND_{i}": part for i, part in enumerate(parts)}
+
+
 class PowerShellExecutor:
     """Static utility class for executing PowerShell commands."""
 
@@ -271,16 +344,8 @@ class PowerShellExecutor:
             timeout ended the command.
         """
         try:
-            # $OutputEncoding: controls how PS5.1 encodes output written to its stdout pipe.
-            # Without this set to UTF-8, PS5.1 uses the system codepage and native process
-            # stdout is silently lost when Python reads the pipe.
-            # [Console]::OutputEncoding: controls how PS decodes bytes from native exe stdout.
-            utf8_command = (
-                "$OutputEncoding = [System.Text.Encoding]::UTF8; "
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-                f"{command}"
-            )
-            encoded = base64.b64encode(utf8_command.encode("utf-16le")).decode("ascii")
+            utf8_command = _UTF8_OUTPUT + command
+            encoded = _encode_command(utf8_command)
             env = _prepare_env()
             # NO_COLOR suppresses ANSI escape sequences in pwsh 7.2+ (and many other CLI tools).
             # PS5.1 has no ANSI output, so this is harmlessly ignored there.
@@ -289,12 +354,22 @@ class PowerShellExecutor:
 
             shell = _resolve_shell(shell, env)
 
-            args = [shell, "-NoProfile"]
+            # Nobody can answer a prompt here: stdin is empty and the console is hidden.
+            # -NonInteractive makes a command that asks for input say so at once. Without
+            # it a confirmation fails with "Object reference not set to an instance of an
+            # object", Read-Host returns "" and a password prompt waits for the timeout.
+            args = [shell, "-NoProfile", "-NonInteractive"]
             # Only older Windows PowerShell (5.1) uses -OutputFormat Text successfully here
             shell_name = os.path.basename(shell).lower().replace(".exe", "")
             if shell_name == "powershell":
                 args.extend(["-OutputFormat", "Text"])
             args.extend(["-EncodedCommand", encoded])
+            if _SCRIPT_HEADER.match(command):
+                args[-1] = _encode_command(_UTF8_OUTPUT + _RUN_FROM_ENVIRONMENT)
+                env.update(_command_variables(command))
+            elif len(subprocess.list2cmdline(args)) > _MAX_COMMAND_LINE:
+                args[-1] = _encode_command(_RUN_FROM_ENVIRONMENT)
+                env.update(_command_variables(utf8_command))
 
             started_at = perf_counter()
             result = run_with_graceful_timeout(

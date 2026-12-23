@@ -380,6 +380,7 @@ class ScrollElementNode:
 @dataclass
 class TextElementNode:
     text: str
+    bounding_box: BoundingBox | None = None
 
 
 ElementNode = TreeElementNode | ScrollElementNode | TextElementNode

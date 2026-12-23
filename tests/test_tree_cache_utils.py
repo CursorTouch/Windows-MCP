@@ -1,7 +1,9 @@
 from _ctypes import COMError
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from windows_mcp.tree.cache_utils import CachedControlHelper
+from windows_mcp.uia import ControlType, ListItemControl
 
 
 UIA_E_ELEMENTNOTAVAILABLE = -2147220991
@@ -50,3 +52,25 @@ def test_unexpected_cache_failure_still_uses_regular_children():
     node.GetChildren.return_value = expected
 
     assert CachedControlHelper.get_cached_children(node, _cache_request()) == expected
+
+
+def test_children_are_listed_without_a_call_for_each_of_them():
+    """A long list would take one call per row, and one row that is gone would hide all of them."""
+
+    class Row:
+        CachedControlType = ControlType.ListItemControl
+
+        @property
+        def CurrentControlType(self):
+            raise _stale_element_error()
+
+    rows = [Row(), Row(), Row()]
+    node = MagicMock()
+    node.Element.BuildUpdatedCache.return_value.GetCachedChildren.return_value = SimpleNamespace(
+        Length=len(rows), GetElement=rows.__getitem__
+    )
+
+    children = CachedControlHelper.get_cached_children(node, _cache_request())
+
+    assert [child.Element for child in children] == rows
+    assert all(isinstance(child, ListItemControl) for child in children)

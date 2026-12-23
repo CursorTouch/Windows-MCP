@@ -1,3 +1,5 @@
+import pytest
+
 from windows_mcp.desktop.views import Browser, Status, Size, DesktopState
 
 
@@ -10,6 +12,11 @@ class TestBrowser:
 
     def test_has_process_firefox(self):
         assert Browser.has_process("firefox.exe") is True
+
+    @pytest.mark.parametrize("name", ["brave.exe", "comet.exe", "opera.exe", "vivaldi.exe"])
+    def test_has_process_other_chromium_browsers(self, name):
+        # DOM mode skips a window that is not recognized, so the page came back empty.
+        assert Browser.has_process(name) is True
 
     def test_has_process_case_insensitive(self):
         assert Browser.has_process("Chrome.EXE") is True
