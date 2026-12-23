@@ -37,6 +37,7 @@ import secrets
 import subprocess
 import threading
 import click
+import psutil
 import os
 import sys
 
@@ -1125,6 +1126,9 @@ def _gen_tls(host: str, cert_path, key_path) -> None:
 _TASK_NAME = "windows-mcp-server"
 _START_SCRIPT_PATH = CONFIG_DIR / "start-server.cmd"
 
+#: Seconds to wait for the background server to exit after it was ended.
+_STOP_TIMEOUT = 5.0
+
 
 def _resolve_program() -> list[str]:
     """Return the argv prefix to invoke `windows-mcp serve` from Task Scheduler.
@@ -1165,6 +1169,46 @@ def _headless_task_argument(script_path: str) -> str:
     return f'--headless cmd.exe /c "{script_path}"'
 
 
+def _stop_background_server() -> bool:
+    """End the server that the scheduled task started.
+
+    ``schtasks /End`` only ends conhost.exe. The cmd.exe that runs the start script and the
+    server under it keep running, and the server keeps its port. This ends them, also when
+    the task has already ended. Programs that the server has opened for the user stay open.
+
+    Returns:
+        True if a server was running and has been stopped.
+    """
+    script = str(_START_SCRIPT_PATH).casefold()
+    processes: list[psutil.Process] = []
+    for process in psutil.process_iter():
+        try:
+            if process.name().casefold() != "cmd.exe":
+                continue
+            # The arguments of _headless_task_argument().
+            if [arg.casefold() for arg in process.cmdline()[1:]] != ["/c", script]:
+                continue
+            processes.append(process)
+            for server in process.children():
+                processes.append(server)
+                # The python.exe of a virtual environment runs the real one with its arguments.
+                arguments = server.cmdline()[1:]
+                processes += [p for p in server.children() if p.cmdline()[1:] == arguments]
+        except psutil.Error:
+            continue
+
+    for process in processes:
+        try:
+            process.kill()
+        except psutil.Error:
+            continue
+    _, alive = psutil.wait_procs(processes, timeout=_STOP_TIMEOUT)
+    if alive:
+        pids = ", ".join(str(process.pid) for process in alive)
+        click.echo(f"Could not stop the running server (PID {pids}).", err=True)
+    return bool(processes) and not alive
+
+
 def _register_task_powershell(task_name: str, script_path: str) -> subprocess.CompletedProcess:
     """Register an ONLOGON scheduled task via PowerShell at RunLevel Limited.
 
@@ -1175,12 +1219,16 @@ def _register_task_powershell(task_name: str, script_path: str) -> subprocess.Co
     server gets a hidden console. Executing the .cmd directly allocates a visible
     console (a Windows Terminal window on Windows 11) that stays open for the whole
     session, and closing it kills the server.
+
+    Without an ExecutionTimeLimit of zero, Task Scheduler ends the task after 72 hours, while
+    the server keeps running without it.
     """
     ps = (
         f"$action  = New-ScheduledTaskAction -Execute 'conhost.exe'"
         f" -Argument '{_headless_task_argument(script_path)}';"
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
-        f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;"
+        f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries"
+        f" -ExecutionTimeLimit ([TimeSpan]::Zero);"
         f"Register-ScheduledTask -TaskName '{task_name}' -Action $action"
         f" -Trigger $trigger -Settings $set -RunLevel Limited -Force"
     )
@@ -1205,6 +1253,11 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
         click.echo(f"Scheduled task '{_TASK_NAME}' is already installed.")
         click.echo("Use --force to reinstall.")
         return
+
+    # Deleting a task does not stop its program, and the old server would keep the port. Stop
+    # it before the start script changes, since cmd.exe reads a batch file while it runs.
+    _schtasks("/End", "/TN", _TASK_NAME)
+    _stop_background_server()
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1239,10 +1292,7 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
 @main.command()
 def uninstall() -> None:
     """Remove the windows-mcp scheduled task and stop the background server."""
-    stop_result = _schtasks("/End", "/TN", _TASK_NAME)
-    if stop_result.returncode == 0:
-        click.echo("Stopped the running server.")
-
+    _schtasks("/End", "/TN", _TASK_NAME)
     delete_result = _schtasks("/Delete", "/TN", _TASK_NAME, "/F")
     if delete_result.returncode == 0:
         click.echo(f"Removed scheduled task '{_TASK_NAME}'.")
@@ -1252,6 +1302,11 @@ def uninstall() -> None:
     if _START_SCRIPT_PATH.exists():
         _START_SCRIPT_PATH.unlink()
         click.echo(f"Removed {_START_SCRIPT_PATH}")
+
+    # Last, because this command may itself run in the server's PowerShell tool, and then it
+    # can't print anything more once the server is gone.
+    if _stop_background_server():
+        click.echo("Stopped the running server.")
 
     click.echo("windows-mcp will no longer start at login.")
 
