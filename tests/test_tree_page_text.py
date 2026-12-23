@@ -247,6 +247,7 @@ def test_other_text_of_controls_is_listed(monkeypatch: pytest.MonkeyPatch) -> No
         disabled,
         _text("Berth", 0, 80),
         _element(SpinnerControl, "Berth", 60, 80, text="5"),
+        _text(" of 12", 70, 80),
         _button("12", 0, 120, name="Unread messages"),
         _element(ImageControl, "Harbour", 0, 160),
         _element(ToolBarControl, "Chat actions", 0, 200, text="Chat actions"),  # an empty one
@@ -256,8 +257,10 @@ def test_other_text_of_controls_is_listed(monkeypatch: pytest.MonkeyPatch) -> No
         ("Word", "M"),
         ("Treeitem", "README.md"),
         ("Word", "Delete"),
-        ("Word", "Berth 5"),
+        ("Word", "Berth"),
+        ("Word", "5"),  # a click on it goes to the field
         ("Spinner", "Berth"),
+        ("Word", "of 12"),
         ("Word", "12"),
         ("Button", "Unread messages"),
     ]

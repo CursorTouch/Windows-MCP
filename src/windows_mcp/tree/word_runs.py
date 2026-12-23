@@ -204,6 +204,7 @@ class TextPiece:
     text: str
     rect: Rect
     in_name: bool  # the listed control around it has the same text in its name
+    in_control: bool  # a field or a button says it, not the page around that control
     parent: SemanticNode | None
     index: int
 
@@ -241,7 +242,8 @@ class PageText:
             if text.strip():
                 index = len(parent.children) if parent else 0
                 in_name = is_in_name(text, listed_name)
-                self._pieces.append(TextPiece(text, rect, in_name, parent, index))
+                in_control = not isinstance(element, TextControl)
+                self._pieces.append(TextPiece(text, rect, in_name, in_control, parent, index))
 
     def _visible_lines(self, element: Control) -> list[tuple[str, Rect]]:
         pattern = element.GetPattern(PatternId.TextPattern)  # text and fields have their own
@@ -263,7 +265,8 @@ class PageText:
     def lines(self) -> list[TextPiece]:
         """Return the text by line, from the top. Pieces next to each other are one line.
 
-        A line that only says what the names of listed controls say is left out.
+        The text of a field or a button stays apart, so that a click on it lands there. A line
+        that only says what the names of listed controls say is left out.
         """
         lines: list[TextPiece] = []
         end = 0
@@ -272,7 +275,8 @@ class PageText:
             # Boxes are rounded outwards, so those of neighbors overlap a little
             touches = -2 <= piece.rect.left - end <= 0
             end = piece.rect.right
-            if line and _same_line(line.rect, piece.rect) and _adjacent(line.rect, piece.rect):
+            apart = line is None or line.in_control or piece.in_control
+            if not apart and _same_line(line.rect, piece.rect) and _adjacent(line.rect, piece.rect):
                 line.text += piece.text if touches else f" {piece.text}"
                 line.rect = _cover(line.rect, piece.rect)
                 line.in_name = line.in_name and piece.in_name
