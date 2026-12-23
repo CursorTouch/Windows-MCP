@@ -1175,12 +1175,15 @@ def _register_task_powershell(task_name: str, script_path: str) -> subprocess.Co
     server gets a hidden console. Executing the .cmd directly allocates a visible
     console (a Windows Terminal window on Windows 11) that stays open for the whole
     session, and closing it kills the server.
+
+    Without an ExecutionTimeLimit of zero, Task Scheduler stops the server after 72 hours.
     """
     ps = (
         f"$action  = New-ScheduledTaskAction -Execute 'conhost.exe'"
         f" -Argument '{_headless_task_argument(script_path)}';"
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
-        f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;"
+        f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries"
+        f" -ExecutionTimeLimit ([TimeSpan]::Zero);"
         f"Register-ScheduledTask -TaskName '{task_name}' -Action $action"
         f" -Trigger $trigger -Settings $set -RunLevel Limited -Force"
     )
@@ -1205,6 +1208,10 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
         click.echo(f"Scheduled task '{_TASK_NAME}' is already installed.")
         click.echo("Use --force to reinstall.")
         return
+
+    # Deleting a task does not stop its program, and the old server would keep the port. Stop
+    # it before the start script changes, since cmd.exe reads a batch file while it runs.
+    _schtasks("/End", "/TN", _TASK_NAME)
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
