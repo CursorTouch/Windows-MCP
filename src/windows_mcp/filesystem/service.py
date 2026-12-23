@@ -70,23 +70,27 @@ def _is_binary(head: str) -> bool:
 
 # Codecs that continue a file after its BOM: appended text must not repeat the
 # BOM, and must keep the byte order the file already uses.
-_BOM_APPEND_ENCODINGS = (
-    (codecs.BOM_UTF8, 'utf-8'),
-    (codecs.BOM_UTF16_LE, 'utf-16-le'),
-    (codecs.BOM_UTF16_BE, 'utf-16-be'),
+_BOM_WRITE_ENCODINGS = (
+    (codecs.BOM_UTF8, 'utf-8', 'UTF-8 with BOM'),
+    (codecs.BOM_UTF16_LE, 'utf-16-le', 'UTF-16'),
+    (codecs.BOM_UTF16_BE, 'utf-16-be', 'UTF-16'),
 )
 
 
-def _append_encoding(file_path: Path, encoding: str) -> str:
-    """Return the encoding to append to *file_path* with: its BOM's, when appending as UTF-8."""
-    if codecs.lookup(encoding).name != 'utf-8' or not file_path.is_file():
-        return encoding
+def _write_encoding(file_path: Path, encoding: str) -> tuple[str, str]:
+    """Return the encoding to write *file_path* with, and what to call it if it comes from a BOM.
+
+    That is the encoding the BOM of the existing file names, when writing as UTF-8.
+    """
+    # open() takes "locale" as well, which codecs.lookup() doesn't know.
+    if encoding == 'locale' or codecs.lookup(encoding).name != 'utf-8' or not file_path.is_file():
+        return encoding, ''
     with open(file_path, 'rb') as f:
         head = f.read(3)
-    for bom, bom_encoding in _BOM_APPEND_ENCODINGS:
+    for bom, bom_encoding, name in _BOM_WRITE_ENCODINGS:
         if head.startswith(bom):
-            return bom_encoding
-    return encoding
+            return bom_encoding, name
+    return encoding, ''
 
 
 def _uses_lf(file_path: Path) -> bool:
@@ -97,11 +101,14 @@ def _uses_lf(file_path: Path) -> bool:
     if file_path.suffix.lower() in ('.bat', '.cmd'):
         return False
     try:
-        with open(file_path, 'rb') as f:
+        # UTF-16 has to be decoded: 上 (U+4E0A) contains the byte of a line feed. In the other
+        # encodings, a line ending is the same byte as in UTF-8.
+        encoding = _bom_encoding(file_path, 'utf-8')
+        with open(file_path, encoding=encoding, errors='replace', newline='') as f:
             head = f.read(65536)
     except OSError:
         return False
-    return b'\n' in head and b'\r' not in head
+    return '\n' in head and '\r' not in head
 
 
 def _rmtree(path: Path) -> None:
@@ -194,10 +201,12 @@ def write_file(path: str, content: str, append: bool = False, encoding: str = 'u
 
     try:
         mode = 'a' if append else 'w'
-        if append:
-            # Appending UTF-8 to a UTF-16 file (what Windows PowerShell's `>` writes)
-            # would corrupt it, so continue in the encoding its BOM names.
-            encoding = _append_encoding(file_path, encoding)
+        # Keep to the encoding that the BOM of an existing file names. UTF-8 in a UTF-16 file
+        # (what Windows PowerShell's `>` writes) would corrupt it, and Windows PowerShell
+        # reads a script that has lost its BOM as ANSI.
+        encoding, bom_name = _write_encoding(file_path, encoding)
+        if bom_name and not append:
+            content = '\ufeff' + content.removeprefix('\ufeff')
         # Mode 'w' empties the file on open, before an unknown encoding or a character
         # it cannot represent raises, so find out first with the encoder open() uses.
         io.TextIOWrapper(io.BytesIO(), encoding=encoding).write(content)
@@ -212,7 +221,8 @@ def write_file(path: str, content: str, append: bool = False, encoding: str = 'u
 
         action = 'Appended to' if append else 'Written to'
         size = file_path.stat().st_size
-        return f'{action} {file_path} ({size:,} bytes)'
+        kept = f', still {bom_name}' if bom_name and not append else ''
+        return f'{action} {file_path} ({size:,} bytes{kept})'
     except PermissionError:
         msg = f'Error: Permission denied: {file_path}'
         if not is_elevated():

@@ -256,6 +256,41 @@ class TestWriteFile:
         ],
         ids=["utf-8-sig", "utf-16-le", "utf-16-be"],
     )
+    def test_write_keeps_bom_encoding(self, tmp_path, bom, codec):
+        # Windows PowerShell 5.1 reads a script without a BOM as ANSI, so é and – are garbled
+        # and can even end a string.
+        f = tmp_path / "script.ps1"
+        f.write_bytes(bom + "Write-Output 'é'\r\n".encode(codec))
+        text = read_file(str(f)).split("\n", 1)[1]
+        result = write_file(str(f), text.replace("é", "é – 上"))
+        assert f.read_bytes() == bom + "Write-Output 'é – 上'\r\n".encode(codec)
+        assert result.endswith("still UTF-8 with BOM)" if codec == "utf-8" else "still UTF-16)")
+
+    def test_write_in_a_given_encoding_drops_the_bom(self, tmp_path):
+        f = tmp_path / "out.txt"
+        f.write_bytes(codecs.BOM_UTF16_LE + "é".encode("utf-16-le"))
+        result = write_file(str(f), "é", encoding="cp1252")
+        assert f.read_bytes() == b"\xe9"
+        assert result.endswith("(1 bytes)")
+
+    @pytest.mark.parametrize("old, newline", [("上海", "\r\n"), ("不\n", "\n")])
+    def test_utf16_characters_are_not_line_endings(self, tmp_path, old, newline):
+        # 上 (U+4E0A) contains the byte of a line feed, and 不 (U+4E0D) that of a carriage return.
+        f = tmp_path / "out.txt"
+        f.write_bytes(codecs.BOM_UTF16_LE + old.encode("utf-16-le"))
+        write_file(str(f), "first\nsecond\n")
+        written = f"first{newline}second{newline}".encode("utf-16-le")
+        assert f.read_bytes() == codecs.BOM_UTF16_LE + written
+
+    @pytest.mark.parametrize(
+        "bom, codec",
+        [
+            (codecs.BOM_UTF8, "utf-8"),
+            (codecs.BOM_UTF16_LE, "utf-16-le"),
+            (codecs.BOM_UTF16_BE, "utf-16-be"),
+        ],
+        ids=["utf-8-sig", "utf-16-le", "utf-16-be"],
+    )
     def test_append_keeps_bom_encoding(self, tmp_path, bom, codec):
         # Windows PowerShell 5.1's `>` and Out-File write UTF-16 LE; appending
         # UTF-8 bytes to such a file turned the new text into CJK mojibake.
