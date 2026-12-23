@@ -89,6 +89,21 @@ def _append_encoding(file_path: Path, encoding: str) -> str:
     return encoding
 
 
+def _uses_lf(file_path: Path) -> bool:
+    """Return whether *file_path* is a file with LF line endings, as on Linux and in many Git repos.
+
+    Batch files don't count: cmd.exe can miss labels in one with LF line endings.
+    """
+    if file_path.suffix.lower() in ('.bat', '.cmd'):
+        return False
+    try:
+        with open(file_path, 'rb') as f:
+            head = f.read(65536)
+    except OSError:
+        return False
+    return b'\n' in head and b'\r' not in head
+
+
 def _rmtree(path: Path) -> None:
     """Remove a directory tree, including read-only entries, as `rd /s` does.
 
@@ -189,8 +204,10 @@ def write_file(path: str, content: str, append: bool = False, encoding: str = 'u
 
         if create_parents:
             file_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(file_path, mode, encoding=encoding) as f:
-            # Text mode turns '\n' into '\r\n', so CRLF content would be saved as '\r\r\n'.
+        newline = '\n' if _uses_lf(file_path) else None
+        with open(file_path, mode, encoding=encoding, newline=newline) as f:
+            # open() writes the line endings, so only '\n' may go in: CRLF content would be
+            # saved as '\r\r\n', or as CRLF in an LF file.
             f.write(content.replace('\r\n', '\n'))
 
         action = 'Appended to' if append else 'Written to'
