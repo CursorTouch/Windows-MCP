@@ -97,7 +97,7 @@ def test_forced_install_stops_the_running_server_first(
 
 
 def test_task_has_no_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Task Scheduler stops a task after 72 hours unless the limit is turned off."""
+    """Task Scheduler ends a task after 72 hours unless the limit is turned off."""
     commands: list[str] = []
     monkeypatch.setattr(
         cli, "_run_console_tool", lambda args: commands.append(args[-1]) or Mock(returncode=0)
