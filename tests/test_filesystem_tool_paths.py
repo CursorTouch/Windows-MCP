@@ -76,6 +76,20 @@ def test_read_and_list_of_tilde_paths_use_home(file_system, desktop, home):
     assert "[FILE] notes.txt" in file_system(mode="list", path="~")
 
 
+def test_modes_work_without_an_encoding(file_system, desktop):
+    # Then the tool passes None on. The log is what `>` leaves in Windows PowerShell.
+    (desktop / "log.txt").write_bytes(b"\xff\xfe" + "a – b\r\n".encode("utf-16-le"))
+
+    file_system(mode="write", path="log.txt", content="c\n", append=True)
+    assert file_system(mode="read", path="log.txt").endswith("\na – b\nc\n")
+
+    file_system(mode="write", path="log.txt", content="d\n")
+    assert (desktop / "log.txt").read_bytes() == b"\xff\xfe" + "d\r\n".encode("utf-16-le")
+
+    file_system(mode="write", path="new.txt", content="é")
+    assert (desktop / "new.txt").read_bytes() == b"\xc3\xa9"
+
+
 def test_copy_to_a_tilde_destination_lands_in_home(file_system, desktop, home):
     (desktop / "report.txt").write_text("quarterly", encoding="utf-8")
 

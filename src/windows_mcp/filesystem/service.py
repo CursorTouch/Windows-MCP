@@ -31,6 +31,9 @@ logger.setLevel(logging.INFO)
 # write UTF-16 LE, and Notepad and `Out-File -Encoding utf8` write UTF-8 with a BOM.
 _BOM_ENCODINGS = (
     (codecs.BOM_UTF8, 'utf-8-sig'),
+    # Before UTF-16, because its little-endian BOM begins with the one of UTF-16.
+    (codecs.BOM_UTF32_LE, 'utf-32'),
+    (codecs.BOM_UTF32_BE, 'utf-32'),
     (codecs.BOM_UTF16_LE, 'utf-16'),
     (codecs.BOM_UTF16_BE, 'utf-16'),
 )
@@ -41,7 +44,7 @@ def _bom_encoding(file_path: Path, encoding: str) -> str:
     if codecs.lookup(encoding).name != 'utf-8':
         return encoding
     with open(file_path, 'rb') as f:
-        head = f.read(3)
+        head = f.read(4)
     for bom, bom_encoding in _BOM_ENCODINGS:
         if head.startswith(bom):
             return bom_encoding
@@ -68,10 +71,12 @@ def _is_binary(head: str) -> bool:
     return head.startswith('%PDF-') or '\0' in (text or head)
 
 
-# Codecs that continue a file after its BOM: appended text must not repeat the
-# BOM, and must keep the byte order the file already uses.
+# Codecs that continue a file after its BOM, in the byte order the file already uses.
+# They don't write a BOM themselves, so appended text doesn't repeat it.
 _BOM_WRITE_ENCODINGS = (
     (codecs.BOM_UTF8, 'utf-8', 'UTF-8 with BOM'),
+    (codecs.BOM_UTF32_LE, 'utf-32-le', 'UTF-32'),
+    (codecs.BOM_UTF32_BE, 'utf-32-be', 'UTF-32'),
     (codecs.BOM_UTF16_LE, 'utf-16-le', 'UTF-16'),
     (codecs.BOM_UTF16_BE, 'utf-16-be', 'UTF-16'),
 )
@@ -86,7 +91,7 @@ def _write_encoding(file_path: Path, encoding: str) -> tuple[str, str]:
     if encoding == 'locale' or codecs.lookup(encoding).name != 'utf-8' or not file_path.is_file():
         return encoding, ''
     with open(file_path, 'rb') as f:
-        head = f.read(3)
+        head = f.read(4)
     for bom, bom_encoding, name in _BOM_WRITE_ENCODINGS:
         if head.startswith(bom):
             return bom_encoding, name
@@ -126,7 +131,7 @@ def _rmtree(path: Path) -> None:
     shutil.rmtree(str(path), onexc=clear_readonly)
 
 
-def read_file(path: str, offset: int | None = None, limit: int | None = None, encoding: str = 'utf-8') -> str:
+def read_file(path: str, offset: int | None = None, limit: int | None = None, encoding: str | None = None) -> str:
     """Read the contents of a text file."""
     file_path = Path(path).resolve()
 
@@ -142,7 +147,7 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
         return f'Error: File too large ({file_path.stat().st_size:,} bytes). Maximum is {MAX_READ_SIZE:,} bytes. Use offset/limit parameters or the PowerShell tool for large files.'
 
     try:
-        encoding = _bom_encoding(file_path, encoding)
+        encoding = _bom_encoding(file_path, encoding or 'utf-8')
         with open(file_path, 'r', encoding=encoding, errors='replace') as f:
             if _is_binary(f.read(_BINARY_CHECK_CHARS)):
                 return (
@@ -195,8 +200,12 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
         return f'Error reading file: {e}'
 
 
-def write_file(path: str, content: str, append: bool = False, encoding: str = 'utf-8', create_parents: bool = True) -> str:
-    """Write or append text content to a file."""
+def write_file(path: str, content: str, append: bool = False, encoding: str | None = None, create_parents: bool = True) -> str:
+    """Write or append text content to a file.
+
+    Without an *encoding*, a file with a BOM keeps the encoding the BOM names, and any other
+    file is written as UTF-8. An *encoding* converts the file, except when appending as UTF-8.
+    """
     file_path = Path(path).resolve()
 
     try:
@@ -204,7 +213,9 @@ def write_file(path: str, content: str, append: bool = False, encoding: str = 'u
         # Keep to the encoding that the BOM of an existing file names. UTF-8 in a UTF-16 file
         # (what Windows PowerShell's `>` writes) would corrupt it, and Windows PowerShell
         # reads a script that has lost its BOM as ANSI.
-        encoding, bom_name = _write_encoding(file_path, encoding)
+        bom_name = ''
+        if append or not encoding:
+            encoding, bom_name = _write_encoding(file_path, encoding or 'utf-8')
         if bom_name and not append:
             content = '\ufeff' + content.removeprefix('\ufeff')
         # Mode 'w' empties the file on open, before an unknown encoding or a character
