@@ -590,6 +590,7 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
         entries: list[str] = []
         count = 0
         hidden: dict[Path, bool] = {}
+        left_out = False
 
         if recursive:
             iterator = _walk(dir_path, pattern or '*')
@@ -600,6 +601,7 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
             if pattern and not recursive and not fnmatch.fnmatch(entry.name, pattern):
                 continue
             if not show_hidden and _is_hidden_below(dir_path, entry, hidden):
+                left_out = True
                 continue
 
             count += 1
@@ -618,6 +620,11 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
 
         if not entries:
             filter_msg = f' matching "{pattern}"' if pattern else ''
+            if left_out:
+                return (
+                    f'Directory {dir_path} has no visible entries{filter_msg}, only hidden ones. '
+                    'Set show_hidden=True to list them.'
+                )
             return f'Directory {dir_path} is empty{filter_msg}.'
 
         header = f'Directory: {dir_path}'
@@ -645,6 +652,9 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
     try:
         results: list[str] = []
         count = 0
+        # Only a pattern such as src/*.py or **/*.py looks into subfolders by itself.
+        parts = Path(pattern).parts
+        top_only = not recursive and len(parts) == 1 and parts[0] != '**'
 
         if recursive:
             iterator = _walk(search_root, pattern)
@@ -670,9 +680,11 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
             results.append(dir_entry.to_string(relative_path=rel))
 
         if not results:
-            return f'No matches found for "{pattern}" in {search_root}'
+            hint = '. Subfolders were not searched. Set recursive=True to include them.' if top_only else ''
+            return f'No matches found for "{pattern}" in {search_root}{hint}'
 
-        return f'Search: "{pattern}" in {search_root} ({min(count, MAX_RESULTS)} matches)\n' + '\n'.join(results)
+        scope = ', subfolders not searched' if top_only else ''
+        return f'Search: "{pattern}" in {search_root} ({min(count, MAX_RESULTS)} matches{scope})\n' + '\n'.join(results)
     except PermissionError:
         msg = f'Error: Permission denied: {search_root}'
         if not is_elevated():
