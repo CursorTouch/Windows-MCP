@@ -282,7 +282,7 @@ Windows-MCP does not implement comprehensive audit logging by default. For compl
   - **Personal Information**:
     - **No User Identifiers** beyond a randomly generated UUID stored locally.
 - **Privacy Considerations:**
-  - **Error Messages**: Error messages stay on your machine, since they can quote tool arguments, file paths, or window titles. Only the error type is sent.
+  - **Error Messages**: Tool error messages stay on your machine and only the error type is sent. An uncaught crash may still send a traceback through exception autocapture.
   - Telemetry is **enabled by default** to help maintainers understand usage patterns and prioritize features, but can be disabled at any time by setting the `ANONYMIZED_TELEMETRY` environment variable to `false`.
   - Windows-MCP processes all commands locally on your machine.
   - Screenshots and state captures remain strictly on your local system.
