@@ -518,6 +518,13 @@ class TestGetFileInfo:
         assert "Type: Directory" in result
         assert "1 files" in result
 
+    def test_dir_info_gives_no_size(self, tmp_path):
+        """The size Windows gives a folder isn't that of the files in it."""
+        (tmp_path / "big.bin").write_bytes(b"x" * 100_000)
+        result = get_file_info(str(tmp_path))
+        assert "Size: not calculated for a folder" in result
+        assert "bytes" not in result
+
     def test_not_found(self, tmp_path):
         result = get_file_info(str(tmp_path / "nope"))
         assert "Error: Path not found" in result

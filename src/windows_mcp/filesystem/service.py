@@ -667,7 +667,8 @@ def get_file_info(path: str) -> str:
         file = File(
             path=str(target),
             type=file_type,
-            size=stat.st_size,
+            # Windows gives a folder a size too, but only that of its list of names.
+            size=None if file_type == 'Directory' else stat.st_size,
             created=datetime.fromtimestamp(stat.st_ctime),
             modified=datetime.fromtimestamp(stat.st_mtime),
             accessed=datetime.fromtimestamp(stat.st_atime),
