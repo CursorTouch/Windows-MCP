@@ -191,7 +191,8 @@ class CachedControlHelper:
                 length = element_array.Length
                 for i in range(length):
                     child_elem = element_array.GetElement(i)
-                    child_control = Control.CreateControlFromElement(child_elem)
+                    # Without the cache this would be one call into the application per child.
+                    child_control = Control.CreateControlFromElement(child_elem, useCache=True)
                     if child_control:
                         child_control._is_cached = True
                         children.append(child_control)
