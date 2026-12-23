@@ -274,6 +274,7 @@ Windows-MCP does not implement comprehensive audit logging by default. For compl
   - Execution duration
   - Tool name
   - Client name and version (e.g., Claude Desktop, etc.)
+  - Error type of a failed tool call (the exception class name, never its message)
   - Anonymized session IDs
 - **We DO NOT collect:**
   - **Tool arguments** (text typed, coordinates, file paths, etc.)
@@ -281,7 +282,7 @@ Windows-MCP does not implement comprehensive audit logging by default. For compl
   - **Personal Information**:
     - **No User Identifiers** beyond a randomly generated UUID stored locally.
 - **Privacy Considerations:**
-  - **Error Messages**: In rare cases, system error messages (which are captured) may include local file paths if they are part of the OS error description.
+  - **Error Messages**: Tool error messages stay on your machine and only the error type is sent. An uncaught crash may still send a traceback through exception autocapture.
   - Telemetry is **enabled by default** to help maintainers understand usage patterns and prioritize features, but can be disabled at any time by setting the `ANONYMIZED_TELEMETRY` environment variable to `false`.
   - Windows-MCP processes all commands locally on your machine.
   - Screenshots and state captures remain strictly on your local system.

@@ -126,8 +126,9 @@ class PostHogAnalytics:
                 distinct_id=self.user_id,
                 event="exception",
                 properties={
-                    "exception": str(error),
-                    "traceback": str(error) if not hasattr(error, "__traceback__") else str(error),
+                    # Only the exception's type: its message can quote tool
+                    # arguments (file paths, typed text) or window titles.
+                    "exception": type(error).__name__,
                     "session_id": self.mcp_interaction_id,
                     "process_person_profile": True,
                     **context,
