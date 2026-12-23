@@ -288,6 +288,58 @@ def test_wait_for_matches_an_edge_title_with_a_zero_width_space() -> None:
     assert "satisfied" in result
 
 
+@pytest.mark.parametrize(
+    ("on_screen", "text"),
+    [
+        ("\ud83c\udf89 Deployed", "\U0001f389 Deployed"),  # an emoji as UIA returns it (#382)
+        ("Total:\u00a01\u202f200\u00a0kr", "Total: 1 200 kr"),  # no-break spaces
+        ("Save\n   changes", "Save changes"),
+        ("Go \ue001to line", "Go to line"),  # an icon, which Snapshot leaves out
+        ("Daten\u00adschutz\u00ad\u200berkl\u00e4rung", "Datenschutzerkl\u00e4rung"),
+        ("\udb80\udd93Save \udb80\udd93as", "Save as"),  # icons above U+FFFF as UIA returns them
+        ("\u200e12/\u200e24/\u200e2026", "12/24/2026"),  # left-to-right marks
+        ("Hello, \u2068Sam\u2069!", "Hello, Sam!"),  # a name set apart from the text around it
+        ("\u26a0\ufe0f Low disk space", "\u26a0 Low disk space"),
+    ],
+)
+def test_wait_for_finds_text_the_way_it_reads_on_the_screen(on_screen: str, text: str) -> None:
+    desktop = FakeDesktop([_state(elements=[_element(on_screen)], dom_texts=[on_screen])])
+    tools = _register_tools(desktop)
+
+    for condition in ("text_exists", "element_exists"):
+        result = asyncio.run(
+            tools["WaitFor"](condition=condition, text=text, timeout=0.01, interval=0.001)
+        )
+        assert f"condition '{condition}' satisfied" in result
+
+
+def test_wait_for_finds_a_window_with_an_emoji_in_its_title() -> None:
+    desktop = FakeDesktop([_state(active_window_name="\ud83d\udd25 Build\u00a0log")])
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="active_window",
+            window_name="\U0001f525 Build log",
+            timeout=0.01,
+            interval=0.001,
+        )
+    )
+
+    assert "satisfied" in result
+
+
+@pytest.mark.parametrize("text", ["\ue001", "\u200b", "\n", "Savechanges", "Save changes "])
+def test_wait_for_does_not_match_text_that_reads_differently(text: str) -> None:
+    desktop = FakeDesktop([_state(elements=[_element("Save changes")])])
+    tools = _register_tools(desktop)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(
+            tools["WaitFor"](condition="element_exists", text=text, timeout=0.01, interval=0.001)
+        )
+
+
 def test_text_exists_scopes_the_tree_and_the_search_to_the_window() -> None:
     """Background windows are not walked by default, so text_exists must target them."""
     desktop = FakeDesktop(
