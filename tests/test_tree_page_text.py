@@ -1,0 +1,394 @@
+"""The text of a page in an Electron app is taken from the elements of the page.
+
+An Electron app is not a browser for the tree walk, so its page used to be read like a text field,
+word by word. A long page blocked the program for many seconds that way, and a line ended at its
+first emoji. All of the text was then listed, also what is already listed as the name of a button,
+a link or a list item (#495).
+
+The windows below go through the real Tree.get_state(). Their UI Automation elements are mocks in
+the structure that Chromium gives a page: every piece of text is a TextControl without children,
+and the text of a plain button is not in the tree. A letter is 10 pixels wide.
+"""
+
+from _ctypes import COMError
+from types import SimpleNamespace
+from unittest import mock
+from unittest.mock import MagicMock
+
+import pytest
+import win32gui
+
+from windows_mcp.tree import service as tree_service
+from windows_mcp.tree.budget import TreeElementBudget
+from windows_mcp.tree.views import BoundingBox, TreeState
+from windows_mcp.uia import (
+    ButtonControl,
+    Control,
+    DocumentControl,
+    EditControl,
+    GroupControl,
+    HyperlinkControl,
+    ImageControl,
+    ListItemControl,
+    PatternId,
+    PropertyId,
+    Rect,
+    SpinnerControl,
+    TextControl,
+    ToolBarControl,
+    TreeItemControl,
+    WindowControl,
+)
+
+HANDLE = 0x3011E
+SCREEN = BoundingBox(left=0, top=0, right=1920, bottom=1080, width=1920, height=1080)
+WINDOW_REQUEST, PAGE_REQUEST = SimpleNamespace(), SimpleNamespace()
+ROLES = {
+    ButtonControl: 43,
+    DocumentControl: 15,
+    EditControl: 42,
+    HyperlinkControl: 30,
+    ListItemControl: 34,
+    SpinnerControl: 52,
+    TreeItemControl: 36,
+}
+ROLE_NAMES = {
+    15: "Document",
+    30: "Link",
+    34: "ListItem",
+    36: "OutlineItem",
+    42: "Text",
+    43: "PushButton",
+    52: "SpinButton",
+}
+UIA_E_ELEMENTNOTAVAILABLE = -2147220991
+UIA_E_TIMEOUT = -2146233083
+
+
+def _range(text: str, *rects: Rect) -> SimpleNamespace:
+    """A text range, for example a line."""
+    return SimpleNamespace(
+        GetText=lambda max_length: text, GetBoundingRectangles=lambda: list(rects)
+    )
+
+
+def _element(
+    control_type: type[Control],
+    name: str = "",
+    left: int = 0,
+    top: int = 0,
+    children: list[MagicMock] | None = None,
+    text: str = "\ufffc",  # what a page says at an image, or at a control without text
+) -> MagicMock:
+    element = MagicMock(spec=control_type)
+    element.CachedIsOffscreen = False
+    element.CachedIsControlElement = True
+    element.CachedIsEnabled = True
+    element.CachedIsKeyboardFocusable = control_type in ROLES
+    element.CachedHasKeyboardFocus = False
+    element.CachedIsPassword = False
+    element.CachedControlTypeName = control_type.__name__
+    element.CachedLocalizedControlType = control_type.__name__.removesuffix("Control").lower()
+    element.CachedName = element.Name = name
+    element.CachedAutomationId = ""
+    element.CachedBoundingRectangle = Rect(left, top, left + 10 * len(name or text), top + 20)
+    element.CachedAcceleratorKey = ""
+    element.CachedHelpText = ""
+    element.GetCachedPattern.return_value = None  # nothing here scrolls
+    element.GetPattern.return_value = None
+    cached = {PropertyId.LegacyIAccessibleRoleProperty: ROLES.get(control_type)}
+    element.GetCachedPropertyValue.side_effect = cached.get
+    element.children = children or []
+    element.range = _range(text, Rect(left, top, left + 10 * len(text), top + 20))
+    return element
+
+
+def _text(text: str, left: int, top: int, *lines: SimpleNamespace | Exception) -> MagicMock:
+    """A piece of text, on one line unless ``lines`` are given."""
+    element = _element(TextControl, text, left, top, text=text)
+    element.CachedIsControlElement = False  # as in a link or a heading
+    return _with_lines(element, *(lines or [element.range]))
+
+
+def _with_lines(element: MagicMock, *lines: SimpleNamespace | Exception) -> MagicMock:
+    """Give an element a TextPattern of its own."""
+    pattern = MagicMock()
+    pattern.GetSelection.return_value = []
+    pattern.GetVisibleRanges.return_value = list(lines)
+    if isinstance(lines[0], Exception):
+        pattern.GetVisibleRanges.side_effect = lines[0]
+    element.GetPattern.side_effect = {PatternId.TextPattern: pattern}.get
+    return element
+
+
+def _button(text: str, left: int, top: int, name: str | None = None) -> MagicMock:
+    return _element(ButtonControl, name or text, left, top, text=text)
+
+
+def _electron_window(*page: MagicMock) -> SimpleNamespace:
+    document = _element(DocumentControl, "Crew", children=list(page))
+    document.CachedAutomationId = "RootWebArea"
+    document.CachedBoundingRectangle = Rect(0, 0, 1280, 800)
+    pattern = SimpleNamespace(RangeFromChild=lambda element: element.range, GetSelection=lambda: [])
+    document.GetPattern.side_effect = {PatternId.TextPattern: pattern}.get
+    document.GetAllWordBoundingBoxes.return_value = [("words", [Rect(0, 0, 50, 20)])]
+    window = _element(WindowControl, "Crew", children=[document])
+    window.ClassName = "Chrome_WidgetWin_1"
+    window.BoundingRectangle = Rect(0, 0, 1280, 800)
+    return SimpleNamespace(root=window, document=document, requests={})
+
+
+def _capture(
+    monkeypatch: pytest.MonkeyPatch, window: SimpleNamespace, limit: int = 500
+) -> TreeState:
+    monkeypatch.delenv("WINDOWS_MCP_EXCLUDE_PROCESSES", raising=False)
+    monkeypatch.setenv("WINDOWS_MCP_MAX_TREE_ELEMENTS", str(limit))
+    tree = object.__new__(tree_service.Tree)
+    tree.desktop = SimpleNamespace(
+        get_screen_box=lambda: SCREEN,
+        is_window_browser=lambda node: False,
+    )
+    tree.element_budget = TreeElementBudget(limit)
+
+    def cached_children(node: MagicMock, request: SimpleNamespace) -> list[MagicMock]:
+        window.requests[id(node)] = request
+        return node.children
+
+    helper = tree_service.CachedControlHelper
+    cache_requests = SimpleNamespace(
+        create_tree_traversal_cache=lambda: WINDOW_REQUEST,
+        create_page_traversal_cache=lambda: PAGE_REQUEST,
+    )
+    with (
+        mock.patch.object(tree_service, "ControlFromHandle", lambda handle: window.root),
+        mock.patch.object(win32gui, "IsWindow", lambda handle: True),
+        mock.patch.object(tree_service, "CacheRequestFactory", cache_requests),
+        mock.patch.object(helper, "build_cached_control", lambda node, request: node),
+        mock.patch.object(helper, "get_cached_children", cached_children),
+        mock.patch.object(tree_service, "AccessibleRoleNames", ROLE_NAMES),
+    ):
+        return tree.get_state(HANDLE, [])
+
+
+def _listed(tree_state: TreeState) -> list[tuple[str, str]]:
+    """Type and name of what the tree lists in the window, without the page itself."""
+    [window] = tree_state.semantic_tree_root.children
+    return [(node.control_type, node.name) for node in window.children if node.name != "Crew"]
+
+
+def test_page_is_read_by_line_and_not_word_by_word(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lines are where they are on the page, with its spaces and punctuation."""
+    link = _element(HyperlinkControl, "ticket 7", 40, 40, [_text("ticket 7", 40, 40)])
+    sentence = [_text("See ", 0, 40), link, _text(", then run ", 120, 40), _text("fix()", 230, 40)]
+    window = _electron_window(
+        _text("Night shift 🌙 at pier 2", 0, 0),
+        _element(GroupControl, children=sentence),
+        _button("Close", 0, 80),
+        _text("Mia", 0, 120),
+        _text("10:41", 31, 120),  # in the next column, without a space in the source
+        _text("on deck", 600, 120),
+    )
+
+    tree_state = _capture(monkeypatch, window)
+
+    assert _listed(tree_state) == [
+        ("Word", "Night shift 🌙 at pier 2"),
+        ("Word", "See ticket 7, then run fix()"),
+        ("Hyperlink", "ticket 7"),
+        ("Button", "Close"),
+        ("Word", "Mia 10:41"),
+        ("Word", "on deck"),
+    ]
+    boxes = {node.name: node.bounding_box for node in tree_state.interactive_nodes}
+    assert boxes["See ticket 7, then run fix()"].xyxy_to_string() == "(0,40,280,60)"
+    window.document.GetAllWordBoundingBoxes.assert_not_called()
+
+
+def test_text_comes_with_the_children_of_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A piece of text has no children itself, so the walk doesn't ask for them."""
+    group = _element(GroupControl, children=[_text("On deck", 0, 0)])
+    window = _electron_window(group)
+
+    _capture(monkeypatch, window)
+
+    assert window.requests == {
+        id(window.root): WINDOW_REQUEST,
+        id(window.document): PAGE_REQUEST,
+        id(group): PAGE_REQUEST,
+    }
+
+
+def test_names_of_listed_controls_are_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    message = [
+        _text("Mia", 0, 0),
+        _text("10:24", 40, 0),
+        _element(GroupControl, children=[_text("The pump is\nready", 0, 20)]),
+    ]
+    capitals = _text("LOG", 0, 80)  # text-transform: uppercase
+    window = _electron_window(
+        _element(ListItemControl, "Mia 10:24The pump is ready", children=message),
+        _element(HyperlinkControl, "Log", 0, 80, [capitals]),
+        _button("Send", 0, 120),
+    )
+
+    assert _listed(_capture(monkeypatch, window)) == [
+        ("Listitem", "Mia 10:24The pump is ready"),
+        ("Hyperlink", "Log"),
+        ("Button", "Send"),
+    ]
+
+
+def test_other_text_of_controls_is_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    disabled = _button("Delete", 0, 40)
+    disabled.CachedIsEnabled = False
+    file = [_text("\ue04d", 0, 0), _text("README.md", 20, 0), _text("M", 400, 0)]
+    window = _electron_window(
+        _element(TreeItemControl, "README.md", children=file),  # the "M" says that it is modified
+        disabled,
+        _text("Berth", 0, 80),
+        _element(SpinnerControl, "Berth", 60, 80, text="5"),
+        _button("12", 0, 120, name="Unread messages"),
+        _element(ImageControl, "Harbour", 0, 160),
+        _element(ToolBarControl, "Chat actions", 0, 200, text="Chat actions"),  # an empty one
+    )
+
+    assert _listed(_capture(monkeypatch, window)) == [
+        ("Word", "M"),
+        ("Treeitem", "README.md"),
+        ("Word", "Delete"),
+        ("Word", "Berth 5"),
+        ("Spinner", "Berth"),
+        ("Word", "12"),
+        ("Button", "Unread messages"),
+    ]
+
+
+def test_wrapped_text_has_a_node_for_each_visible_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = _text(
+        "Tugs wait at the buoy until noon",
+        0,
+        0,
+        _range("Tugs wait at the ", Rect(100, 0, 300, 20)),
+        _range("buoy ", Rect(0, 20, 60, 40), Rect(60, 90, 61, 92)),  # the second is the line break
+        _range("until noon"),  # scrolled out of view
+    )
+
+    tree_state = _capture(monkeypatch, _electron_window(_text("Tip: ", 50, 0), text))
+
+    words = [node for node in tree_state.interactive_nodes if node.control_type == "Word"]
+    assert {node.name: node.center.to_string() for node in words} == {
+        "Tip: Tugs wait at the": "(175,10)",
+        "buoy": "(30,30)",
+    }
+
+
+def test_highlighted_code_is_read_by_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The line break and the indentation are in the text before the next colored part."""
+    second_line = [Rect(0, 20, 40, 40), Rect(40, 20, 160, 40)]
+    between = _text(
+        "\n    size = ship[",
+        0,
+        20,
+        # From the end of the first line to the end of the second one, which has its own range
+        _range("\n    size = ship[", Rect(150, 0, 151, 20), *second_line),
+        _range("    size = ship[", *second_line),
+    )
+    window = _electron_window(
+        _text("def fits(ship):", 0, 0),
+        between,
+        _text('"length"', 158, 20),  # boxes are rounded outwards, so neighbors can overlap
+        _text("]", 236, 20),
+    )
+
+    tree_state = _capture(monkeypatch, window)
+
+    words = [node for node in tree_state.interactive_nodes if node.control_type == "Word"]
+    assert [(node.name, node.bounding_box.xyxy_to_string()) for node in words] == [
+        ("def fits(ship):", "(0,0,150,20)"),
+        ('size = ship["length"]', "(0,20,246,40)"),
+    ]
+
+
+def test_text_in_two_directions_keeps_its_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    arabic = "الإصدار 3.9 متاح"
+    line = _range("متاح 3.9 الإصدار", Rect(0, 0, 50, 20), Rect(50, 0, 80, 20), Rect(80, 0, 160, 20))
+
+    tree_state = _capture(monkeypatch, _electron_window(_text(arabic, 0, 0, line)))
+
+    [word] = [node for node in tree_state.interactive_nodes if node.control_type == "Word"]
+    assert (word.name, word.bounding_box.xyxy_to_string()) == (arabic, "(0,0,160,20)")
+
+
+def test_text_in_fields_is_read_by_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rich editor has elements for its text, like the page. A plain field has none."""
+    editor = _element(EditControl, "Message", 0, 0, [_text("On my way, Mia", 0, 0)])
+    note = _with_lines(
+        _element(EditControl, "Note", 0, 40),
+        _range("Berth 5, ", Rect(0, 40, 90, 60)),
+        _range("not 6", Rect(0, 60, 50, 80)),
+    )
+    password = _element(EditControl, "Password", 0, 100, text="••••")
+    password.CachedIsPassword = True
+
+    assert _listed(_capture(monkeypatch, _electron_window(editor, note, password))) == [
+        ("Word", "On my way, Mia"),
+        ("Edit", "Message"),
+        ("Word", "Berth 5,"),
+        ("Word", "not 6"),
+        ("Edit", "Note"),
+        ("Edit", "Password"),
+    ]
+    for field in (editor, note, password):
+        field.GetAllWordBoundingBoxes.assert_not_called()
+
+
+def test_controls_come_first_at_the_element_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    berths = [
+        element
+        for i in range(4)
+        for element in (_text(f"Berth {i}", 0, 40 * i), _button(f"Free {i}", 600, 40 * i))
+    ]
+
+    # The page, its four buttons, and as much text as still fits
+    tree_state = _capture(monkeypatch, _electron_window(*berths), limit=7)
+
+    assert _listed(tree_state) == [
+        ("Word", "Berth 0"),
+        ("Button", "Free 0"),
+        ("Word", "Berth 1"),
+        ("Button", "Free 1"),
+        ("Button", "Free 2"),
+        ("Button", "Free 3"),
+    ]
+    assert tree_state.truncated is True
+
+
+def test_text_that_is_gone_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    gone = COMError(UIA_E_ELEMENTNOTAVAILABLE, "", (None, None, None, 0, None))
+    window = _electron_window(_text("One", 0, 0), _text("Two", 0, 40, gone), _text("Three", 0, 80))
+
+    assert _listed(_capture(monkeypatch, window)) == [("Word", "One"), ("Word", "Three")]
+
+
+def test_window_that_stops_answering_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The walk ends there. Every other piece of text would wait for the timeout as well."""
+    timeout = COMError(UIA_E_TIMEOUT, "", (None, None, None, 0, None))
+    first = _text("One", 0, 0)
+
+    tree_state = _capture(monkeypatch, _electron_window(first, _text("Two", 0, 40, timeout)))
+
+    assert tree_state.failed_handles == [HANDLE]
+    first.GetPattern.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["merging is off", "not a Chromium window"])
+def test_other_windows_are_read_word_by_word(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    window = _electron_window(_text("On deck", 0, 0))
+    if case == "merging is off":
+        monkeypatch.setenv("WINDOWS_MCP_MERGE_WORD_NODES", "0")
+    else:
+        monkeypatch.delenv("WINDOWS_MCP_MERGE_WORD_NODES", raising=False)
+        window.root.ClassName = "Notepad"
+
+    assert _listed(_capture(monkeypatch, window)) == [("Word", "words")]
+    assert all(request is WINDOW_REQUEST for request in window.requests.values())

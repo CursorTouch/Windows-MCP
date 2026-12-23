@@ -16,6 +16,7 @@ from windows_mcp.tree.views import BoundingBox
 from windows_mcp.tree.word_runs import (
     is_chromium_window,
     is_chromium_window_class,
+    is_in_name,
     merge_word_nodes_enabled,
     merge_word_runs,
 )
@@ -57,6 +58,26 @@ def test_out_of_order_word_starts_new_run():
 
 def test_empty_input():
     assert merge_word_runs([]) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "expected"),
+    [
+        ("Save", "Save", True),
+        ("OUTLINE", "Outline Section", True),  # text-transform: uppercase
+        ("The pump  is\nready ", "Mia 10:24The pump is ready", True),
+        ("10:24", "Mia 10:24The pump is ready", True),  # a list item's name has no spaces between
+        ("设置", "打开设置面板", True),
+        ("M", "README.md", False),
+        ("3", "Berth 13", False),
+        ("on", "The station is on fire", True),  # not the one in "station"
+        ("on", "The station is closed", False),
+        ("Print", "Close", False),
+        ("Print", "", False),
+    ],
+)
+def test_text_in_the_name_of_its_control(text, name, expected):
+    assert is_in_name(text, name) is expected
 
 
 @pytest.mark.parametrize(

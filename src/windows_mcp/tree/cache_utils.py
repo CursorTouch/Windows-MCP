@@ -9,6 +9,11 @@ from _ctypes import COMError
 
 from windows_mcp.uia import (
     CacheRequest,
+    ControlType,
+    CreateAndCondition,
+    CreateNotCondition,
+    CreateOrCondition,
+    CreatePropertyCondition,
     PropertyId,
     PatternId,
     TreeScope,
@@ -124,6 +129,29 @@ class CacheRequestFactory:
         cache_request.AddProperty(PropertyId.RangeValueMinimumProperty)
         cache_request.AddProperty(PropertyId.RangeValueMaximumProperty)
         
+        return cache_request
+
+    @staticmethod
+    def create_page_traversal_cache() -> CacheRequest:
+        """
+        Creates the cache request for walking a Chromium page together with its text.
+
+        In Chromium each piece of text is an element of its own. The ones in a link, a heading
+        or a list item are not in the control view, so the request asks for them too, if they
+        are visible. It leaves out the text controls around them, such as headings: the walk has
+        no use for these, and each would cost a call for its children.
+
+        Returns:
+            CacheRequest configured for the elements of a page
+        """
+        cache_request = CacheRequestFactory.create_tree_traversal_cache()
+        text = CreatePropertyCondition(PropertyId.ControlTypeProperty, ControlType.TextControl)
+        piece = CreatePropertyCondition(PropertyId.IsTextPatternAvailableProperty, True)
+        visible = CreatePropertyCondition(PropertyId.IsOffscreenProperty, False)
+        cache_request.TreeFilter = CreateOrCondition(
+            CreateAndCondition(cache_request.TreeFilter, CreateNotCondition(text)),
+            CreateAndCondition(text, CreateAndCondition(piece, visible)),
+        )
         return cache_request
 
 class CachedControlHelper:
