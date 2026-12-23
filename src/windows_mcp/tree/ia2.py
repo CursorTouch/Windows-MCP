@@ -379,7 +379,7 @@ class _Walker:
 
         if role_int in INFORMATIVE_MSAA_ROLES:
             if name:
-                self.informative.append(TextElementNode(text=name))
+                self._add_text(name, location)
             return
 
         if role_int in INTERACTIVE_MSAA_ROLES or (state & STATE_SYSTEM_LINKED):
@@ -408,7 +408,11 @@ class _Walker:
 
         # ROLE_GRAPHIC with a non-empty alt text — surface as informative text.
         if role_int == ROLE_GRAPHIC and name:
-            self.informative.append(TextElementNode(text=name))
+            self._add_text(name, location)
+
+    def _add_text(self, text: str, location: tuple[int, int, int, int]) -> None:
+        box = _bounding_box_from_location(location, None)
+        self.informative.append(TextElementNode(text=text, bounding_box=box))
 
 
 # ---------------------------------------------------------------------------

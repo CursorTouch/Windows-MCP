@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 import win32gui
 
+from windows_mcp.desktop.service import Desktop
 from windows_mcp.tree import service as tree_service
 from windows_mcp.tree.budget import TreeElementBudget
 from windows_mcp.tree.views import BoundingBox
@@ -142,3 +143,26 @@ def test_use_dom_lists_the_page_alone(monkeypatch):
         '        ├── [#0] (200,310) link "More info"  [action: click]',
         '        └── text "Example text."',
     ]
+
+
+def test_display_and_region_keep_the_page_text_in_them(monkeypatch):
+    """Text had no box, so the filter behind display= and region= took all of it off the tree."""
+    window = _browser_window("Example - Google Chrome", "RootWebArea")
+    tree_state = _capture(window, use_dom=False, monkeypatch=monkeypatch)
+    desktop = object.__new__(Desktop)
+
+    whole = desktop._filter_tree_state_to_region(tree_state, SCREEN)
+
+    assert whole.semantic_tree_to_string() == tree_state.semantic_tree_to_string()
+    assert [node.text for node in whole.dom_informative_nodes] == ["Example text."]
+
+    # Below the text, which ends at y=270. The link is at y=300 to 320.
+    below = BoundingBox(left=0, top=280, right=1920, bottom=1080, width=1920, height=800)
+    part = desktop._filter_tree_state_to_region(tree_state, below)
+
+    assert part.semantic_tree_to_string().splitlines() == [
+        "desktop",
+        '    └── window "Example - Google Chrome"',
+        '        └── [#0] (200,310) link "More info"  [action: click]',
+    ]
+    assert part.dom_informative_nodes == []
