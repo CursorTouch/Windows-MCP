@@ -32,7 +32,6 @@ from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from urllib.parse import urljoin
 from locale import getpreferredencoding
 from typing import Literal
 from markdownify import MarkdownConverter
@@ -1753,9 +1752,11 @@ class Desktop:
         try:
             for _ in range(5):
                 response = safe_get(current_url, timeout=10)
-                if not response.is_redirect:
+                if response.next is None:
                     break
-                current_url = urljoin(current_url, response.headers["Location"])
+                # Not the Location header itself: requests reads it as Latin-1, but servers
+                # send a non-ASCII address in it as UTF-8. The next request has it decoded.
+                current_url = response.next.url
             else:
                 raise ValueError("Too many redirects while fetching URL")
             response.raise_for_status()
