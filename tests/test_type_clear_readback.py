@@ -649,6 +649,29 @@ def test_multi_edit_says_which_fields_it_filled_before_a_dialog_opened(
     )
 
 
+def test_multi_edit_says_which_fields_it_filled_when_windows_refuses_a_click(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, form: dict[tuple[int, int], FakeField]
+) -> None:
+    # SetCursorPos fails like this while a UAC prompt or an elevated window is in front.
+    click = service.uia.Click
+
+    def click_until_refused(x: int, y: int, **kwargs: object) -> None:
+        if (x, y) == (100, 200):
+            raise PermissionError(5, "SetCursorPos failed")
+        click(x, y, **kwargs)
+
+    monkeypatch.setattr(service.uia, "Click", click_until_refused)
+
+    with pytest.raises(PermissionError) as error:
+        desktop.multi_edit([(100, 100, "Ann"), (100, 200, "12345"), (100, 300, "Boston")])
+
+    assert str(error.value) == (
+        "Filled 1 of 3 fields: (100,100).\n"
+        "Failed at (100,200): [Errno 5] SetCursorPos failed\n"
+        "Not reached: (100,300)."
+    )
+
+
 def test_multi_edit_keeps_the_warnings_of_filled_fields_when_a_later_one_fails(
     desktop: Desktop, form: dict[tuple[int, int], FakeField]
 ) -> None:

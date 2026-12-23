@@ -1721,17 +1721,17 @@ class Desktop:
                 note = self.type((x, y), text=text, clear=True)
             except ControlBlocked:
                 raise  # The person took over. The control guard reports that.
-            except RuntimeError as e:
+            except (RuntimeError, OSError) as e:  # OSError: Windows refused the click
                 if len(locs) == 1:
                     raise
-                raise RuntimeError(self._describe_partial_edit(locs, notes, e)) from e
+                raise type(e)(self._describe_partial_edit(locs, notes, e)) from e
             # Type's own warnings start a sentence; elsewhere the word is the field's text or name.
             notes.append(re.sub(r"(?:^|(?<=\. ))Warning:", f"Warning at ({x},{y}):", note))
         return notes
 
     @staticmethod
     def _describe_partial_edit(
-        locs: list[tuple[int, int, str]], notes: list[str], error: RuntimeError
+        locs: list[tuple[int, int, str]], notes: list[str], error: Exception
     ) -> str:
         """Say which fields MultiEdit had filled when Type failed at the next one.
 
