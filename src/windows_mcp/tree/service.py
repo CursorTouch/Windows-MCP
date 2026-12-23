@@ -558,6 +558,13 @@ class Tree:
                 dom_interactive_nodes.pop()
 
 
+    @staticmethod
+    def _scroll_area(dom_node: Optional[ScrollElementNode]) -> int:
+        """Return the size of the area that a document scrolls, 0 if it doesn't scroll."""
+        if dom_node is None or not dom_node.metadata['vertical_scrollable']:
+            return 0
+        return dom_node.bounding_box.width*dom_node.bounding_box.height
+
     def tree_traversal(self, node: Control, window_bounding_box:Rect, window_name:str, is_browser:bool,
                     interactive_nodes:Optional[list[TreeElementNode]]=None, scrollable_nodes:Optional[list[ScrollElementNode]]=None,
                     dom_interactive_nodes:Optional[list[TreeElementNode]]=None, dom_informative_nodes:Optional[list[TextElementNode]]=None,
@@ -988,15 +995,28 @@ class Tree:
                     # Check if the child is a DOM element
                     if is_browser and child.CachedAutomationId=="RootWebArea":
                         bounding_box=child.CachedBoundingRectangle
-                        self.dom_bounding_box=BoundingBox(left=bounding_box.left,top=bounding_box.top,
-                        right=bounding_box.right,bottom=bounding_box.bottom,width=bounding_box.width(),
-                        height=bounding_box.height())
+                        if is_dom:
+                            # The document of a frame in the page has this id too. Clip what is in
+                            # it to the part of the frame that the page shows.
+                            outer_box=self.dom_bounding_box
+                            self.dom_bounding_box=self.iou_bounding_box(outer_box, bounding_box)
+                        else:
+                            self.dom_bounding_box=BoundingBox(left=bounding_box.left,top=bounding_box.top,
+                            right=bounding_box.right,bottom=bounding_box.bottom,width=bounding_box.width(),
+                            height=bounding_box.height())
                         # Capture the plain ScrollElementNode immediately instead of keeping the
                         # live UIA Control on self.dom, so no COM reference outlives the walk.
-                        self._dom_node=self._build_dom_node(child, self.dom_bounding_box)
+                        dom_node=self._build_dom_node(child, self.dom_bounding_box)
+                        # The page's own scroll position counts. If the page doesn't scroll, the
+                        # largest frame that does stands in for it: a web app can run in one.
+                        if not is_dom or self._scroll_area(dom_node)>self._scroll_area(self._dom_node):
+                            self._dom_node=dom_node
                         self._has_uia_dom=True
                         # enter DOM subtree
                         self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=True, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=None, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium)
+                        if is_dom:
+                            # The page goes on after the frame
+                            self.dom_bounding_box=outer_box
                     # Check if the child is a dialog
                     elif isinstance(child,WindowControl):
                         if not child.CachedIsOffscreen:
