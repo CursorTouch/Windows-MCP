@@ -1310,19 +1310,27 @@ def uninstall() -> None:
     server = _find_background_server()
     _schtasks("/End", "/TN", _TASK_NAME)
     delete_result = _schtasks("/Delete", "/TN", _TASK_NAME, "/F")
+    # Before the script is removed, since cmd.exe can have it open.
+    stopped = _stop_processes(server)
+    script_existed = _START_SCRIPT_PATH.exists()
+    script_error = None
+    try:
+        _START_SCRIPT_PATH.unlink(missing_ok=True)
+    except OSError as error:
+        script_error = error
+
+    # Print last, because this command may itself run in the server's PowerShell tool, and then
+    # it can't print anything more once the server is gone.
+    if stopped:
+        click.echo("Stopped the running server.")
     if delete_result.returncode == 0:
         click.echo(f"Removed scheduled task '{_TASK_NAME}'.")
     else:
         click.echo("No scheduled task found.")
-
-    if _START_SCRIPT_PATH.exists():
-        _START_SCRIPT_PATH.unlink()
+    if script_error:
+        click.echo(f"Could not remove {_START_SCRIPT_PATH}: {script_error.strerror}", err=True)
+    elif script_existed:
         click.echo(f"Removed {_START_SCRIPT_PATH}")
-
-    # Last, because this command may itself run in the server's PowerShell tool, and then it
-    # can't print anything more once the server is gone.
-    if _stop_processes(server):
-        click.echo("Stopped the running server.")
 
     click.echo("windows-mcp will no longer start at login.")
 

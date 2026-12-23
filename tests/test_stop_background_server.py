@@ -33,6 +33,8 @@ app = subprocess.Popen(
     creationflags=subprocess.CREATE_NO_WINDOW,
 )
 port_file = pathlib.Path(sys.argv[1])
+# cmd.exe has the script open at times, and Windows can't delete it then.
+script = open(port_file.with_name("start-server.cmd"))
 port_file.with_suffix(".tmp").write_text(f"{listener.getsockname()[1]} {app.pid}")
 port_file.with_suffix(".tmp").rename(port_file)
 time.sleep(60)
@@ -134,6 +136,7 @@ def test_uninstall_stops_the_server(server):
     assert "Stopped the running server." in result.output
     assert not _is_listening(server.port)
     assert server.app.is_running(), "a program that the server opened was closed"
+    assert not cli._START_SCRIPT_PATH.exists()
     # Once the task is deleted, "schtasks /End" can't end its conhost.exe any more.
     assert server.task.poll() is not None
     # Run through the server's own PowerShell tool, the command loses its output with it.
@@ -179,3 +182,4 @@ def test_server_that_cannot_be_stopped_is_reported(server, monkeypatch):
 
     assert "Stopped the running server." not in result.output
     assert "Could not stop the running server" in result.output
+    assert "Could not remove" in result.output
