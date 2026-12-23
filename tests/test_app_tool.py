@@ -1,5 +1,7 @@
 import asyncio
 import json
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,6 +67,7 @@ def test_launch_executable_preserves_argv_and_uses_no_shell(
         return SimpleNamespace(pid=1234)
 
     monkeypatch.setattr(app.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(app, "_prepare_env", lambda: {"NAME": "value"})
     mcp = _mcp()
 
     result = json.loads(
@@ -94,6 +97,7 @@ def test_launch_executable_preserves_argv_and_uses_no_shell(
                 "-dash",
             ],
             "cwd": str(cwd.resolve()),
+            "env": {"NAME": "value"},
             "shell": False,
             "stdin": app.subprocess.DEVNULL,
             "stdout": app.subprocess.DEVNULL,
@@ -131,6 +135,63 @@ def test_launch_executable_accepts_json_string_args(
     )
 
     assert result["args"] == ["--flag", "hello"]
+
+
+def test_launch_executable_drops_the_python_home_of_the_server(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # uv can set it for the server (#350), and any other Python ends at once with it.
+    monkeypatch.setenv("PYTHONHOME", str(tmp_path / "server"))
+    done = tmp_path / "done.txt"
+    processes: list[subprocess.Popen] = []
+
+    def popen(*args: object, **kwargs: object) -> subprocess.Popen:
+        processes.append(real_popen(*args, **kwargs))
+        return processes[-1]
+
+    real_popen = subprocess.Popen
+    monkeypatch.setattr(app.subprocess, "Popen", popen)
+
+    asyncio.run(
+        _mcp().tools["App"](
+            mode="launch_executable",
+            executable=sys.executable,
+            args=["-c", "import sys; open(sys.argv[1], 'w').close()", str(done)],
+        )
+    )
+
+    assert processes[0].wait(timeout=60) == 0
+    assert done.exists()
+
+
+@pytest.mark.parametrize("folder", ["%WinMcpApps%", "$env:WinMcpApps"])
+def test_launch_executable_expands_a_leading_variable(
+    folder: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exe = tmp_path / "app.exe"
+    exe.write_text("", encoding="utf-8")
+    monkeypatch.setenv("WinMcpApps", str(tmp_path))
+    monkeypatch.setattr(
+        app.subprocess,
+        "Popen",
+        lambda *args, **kwargs: SimpleNamespace(pid=1),
+    )
+
+    result = json.loads(
+        asyncio.run(
+            _mcp().tools["App"](
+                mode="launch_executable",
+                executable=folder + "\\app.exe",
+                cwd=folder,
+            )
+        )
+    )
+
+    assert result["executable"] == str(exe.resolve())
+    assert result["cwd"] == str(tmp_path.resolve())
 
 
 @pytest.mark.parametrize(
