@@ -48,6 +48,7 @@ import requests
 import logging
 import random
 import ctypes
+import codecs
 import csv
 import re
 import os
@@ -91,8 +92,24 @@ _KEY_ALIASES = {
     "quote": "'",
 }
 
-# Scrape converts only these to Markdown; any other body is returned as fetched.
+# Scrape converts only these to Markdown; any other text is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# A NUL among this many leading characters marks a body as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+
+def _is_binary(text: str) -> bool:
+    """Return whether a fetched body, decoded to *text*, is a binary file.
+
+    The body decides, not its Content-Type: text files are often served as
+    application/octet-stream, those on GitHub release pages for example. Images,
+    archives, Office files and programs have NUL bytes near the start. Text has none
+    once it is decoded with the right charset, UTF-16 included, except that some text
+    files, such as the RTF licenses in Windows, end with one. A PDF may have none, so its
+    signature counts.
+    """
+    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS].rstrip("\0")
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -1728,13 +1745,25 @@ class Desktop:
             # (RFC 2616) and ignores the in-document ``<meta charset>``, so
             # non-ASCII pages come back as mojibake. Sniff the body instead.
             response.encoding = response.apparent_encoding or "utf-8"
+        body = response.content
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) and not body.startswith(
+            codecs.BOM_UTF32_LE  # begins with the same two bytes
+        ):
+            # As in a browser, a byte order mark wins over the charset the server declares.
+            response.encoding = "utf-16"
         # markdownify reads any other body as one HTML text node: it collapses
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.
         media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        text = response.text
+        if media_type not in _HTML_MEDIA_TYPES and _is_binary(text):
+            raise ValueError(
+                "This URL is a binary file such as a PDF or an image, which Scrape cannot read. "
+                "Open it in a browser, or download it, for example with Invoke-WebRequest -OutFile."
+            )
         if media_type and media_type not in _HTML_MEDIA_TYPES:
-            return response.text
-        return markdownify(html=response.text)
+            return text
+        return markdownify(html=text)
 
     def is_overlay_window(self, element: uia.Control) -> bool:
         """Return True if the window is a decorative overlay rather than a real app window.
