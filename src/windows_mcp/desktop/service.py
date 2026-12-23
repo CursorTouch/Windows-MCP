@@ -293,6 +293,8 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        walk_tree: bool = True,  # False lists the windows without reading what is in them
+        tree_deadline: float | None = None,  # a time.monotonic() value
         tree_window_name: str | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
@@ -379,7 +381,7 @@ class Desktop:
         logger.debug(f"Active window: {active_window or 'No Active Window Found'}")
         logger.debug(f"Windows: {windows}")
 
-        if use_ui_tree:
+        if use_ui_tree and walk_tree:
             other_windows_handles = set(controls_handles) - windows_handles
             if active_window_handle is not None:
                 other_windows_handles.discard(active_window_handle)
@@ -426,6 +428,7 @@ class Desktop:
             tree_state = self.tree.get_state(
                 tree_active_window_handle,
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
+                deadline=tree_deadline,
                 use_dom=use_dom,
             )
             if tree_state.failed_handles:
@@ -2506,6 +2509,8 @@ class Desktop:
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,
             element_limit=tree_state.element_limit,
+            timed_out=tree_state.timed_out,
+            timed_out_window=tree_state.timed_out_window,
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
         )

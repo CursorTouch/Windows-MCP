@@ -11,6 +11,7 @@ from windows_mcp.desktop.views import DesktopState, Status, Window
 from windows_mcp.tools import _snapshot_helpers as helpers
 from windows_mcp.tools.input import _matches_wait_condition
 from windows_mcp.tree import host_process
+from windows_mcp.tree.budget import TreeElementBudget
 from windows_mcp.tree.service import Tree
 from windows_mcp.tree.views import BoundingBox, TreeState
 
@@ -201,7 +202,7 @@ def test_tree_walk_never_enters_a_host_window(launch_chain, monkeypatch):
     desktop.is_window_browser.return_value = False
     tree = MagicMock()
     tree.desktop = desktop
-    tree.element_budget = SimpleNamespace(exhausted=False)
+    tree.element_budget = TreeElementBudget()
     monkeypatch.delenv("WINDOWS_MCP_EXCLUDE_PROCESSES", raising=False)
 
     uia_attempts = []

@@ -7,12 +7,15 @@ produce a response too large for the calling client to handle. TreeElementBudget
 gives Tree.get_state a cheap, dependency-free way to stop early once a
 configurable element count is reached, while still returning a partial —
 clearly marked as truncated — result instead of hanging or failing outright.
+WaitFor also gives it a deadline, because a capture can take longer than its timeout.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import os
+from time import monotonic
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +55,31 @@ def resolve_max_tree_elements(env: "os._Environ[str] | dict[str, str] | None" = 
     return parsed
 
 
-class TreeElementBudget:
-    """Tracks how many output-affecting elements a tree traversal has captured."""
+# A capture may read the tree for this long, however close its deadline is. The timeout of WaitFor
+# can be shorter than one capture takes, and WaitFor looks once more when its time is up.
+MIN_TREE_SECONDS = 2.0
 
-    def __init__(self, limit: int = DEFAULT_MAX_TREE_ELEMENTS) -> None:
+
+class TreeElementBudget:
+    """Tracks how many output-affecting elements a tree traversal has captured.
+
+    Args:
+        limit: The number of elements after which the traversal stops.
+        deadline: The ``time.monotonic()`` value at which it stops, but not before
+            ``MIN_TREE_SECONDS`` from now. None means no time limit.
+    """
+
+    def __init__(
+        self, limit: int = DEFAULT_MAX_TREE_ELEMENTS, deadline: float | None = None
+    ) -> None:
         self.limit = max(1, limit)
         self.count = 0
         self.truncated = False
+        if deadline is not None:
+            deadline = max(deadline, monotonic() + MIN_TREE_SECONDS)
+        self.deadline = deadline
+        self.timed_out = False
+        self.timed_out_window = ""
 
     @property
     def exhausted(self) -> bool:
@@ -67,6 +88,20 @@ class TreeElementBudget:
     @property
     def remaining(self) -> int:
         return max(0, self.limit - self.count)
+
+    @property
+    def seconds_left(self) -> float:
+        return math.inf if self.deadline is None else self.deadline - monotonic()
+
+    def out_of_time(self) -> bool:
+        """Return whether the traversal has to stop because its deadline has passed.
+
+        Ask only when there is more to read: if the time is up, this also sets
+        ``timed_out``, which marks the capture as incomplete.
+        """
+        if self.seconds_left <= 0:
+            self.timed_out = True
+        return self.timed_out
 
     def try_consume(self, amount: int = 1) -> bool:
         """Register `amount` newly captured elements.

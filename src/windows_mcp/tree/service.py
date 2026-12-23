@@ -155,7 +155,7 @@ class Tree:
             logger.debug(f"Failed to get DOM scroll pattern: {e}")
             return None
 
-    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False)->TreeState:
+    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,deadline:float|None=None)->TreeState:
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
@@ -167,7 +167,7 @@ class Tree:
         self.screen_box = self.desktop.get_screen_box()
         # Fresh budget per capture — huge lists/grids (e.g. thousands of rows) must not
         # stall UI Automation or blow up the serialized response.
-        self.element_budget = TreeElementBudget(resolve_max_tree_elements())
+        self.element_budget = TreeElementBudget(resolve_max_tree_elements(), deadline)
         start_time = perf_counter()
         profile_enabled = _snapshot_profile_enabled()
 
@@ -264,6 +264,8 @@ class Tree:
             semantic_tree_root=desktop_root,
             truncated=self.element_budget.truncated,
             element_limit=self.element_budget.limit,
+            timed_out=self.element_budget.timed_out,
+            timed_out_window=self.element_budget.timed_out_window,
             failed_handles=list(dict.fromkeys(failed_handles)),
         )
 
@@ -291,13 +293,17 @@ class Tree:
         A window that still exists and fails with an error other than a timeout is
         retried up to ``THREAD_MAX_RETRIES`` times. The wait before a retry starts at
         0.5 seconds and doubles each time.
+
+        A capture with a deadline ends when the time is up, and a window is not retried
+        when the wait would last longer than that. Each window is looked up right before
+        its walk, so one that hangs can't use up the time of the windows in front of it.
         """
         interactive_nodes, scrollable_nodes, dom_informative_nodes = [], [], []
         failed_handles = []
         window_sem_nodes: list[SemanticNode] = []
 
         excluded_processes = _excluded_process_names()
-        task_inputs = []
+        retry_counts = {handle: 0 for handle in windows_handles}
         for handle in windows_handles:
             if is_host_window(handle):
                 logger.debug("[Tree] Skipping UIA traversal for host window %s", handle)
@@ -312,6 +318,9 @@ class Tree:
                         process_name,
                     )
                     continue
+            if self.element_budget.out_of_time():
+                logger.debug("[Tree] Out of time — skipping remaining windows")
+                break
             is_browser = False
             try:
                 temp_node = ControlFromHandle(handle)
@@ -330,17 +339,15 @@ class Tree:
                     # Closed since the window list was taken: nothing to walk, and not a failure.
                     logger.debug(f"Window handle {handle} has closed; skipping it for this capture")
                     continue
-            task_inputs.append((handle, is_browser))
-
-        retry_counts = {handle: 0 for handle in windows_handles}
-        for handle, is_browser in task_inputs:
             if self.element_budget.exhausted:
+                # The other windows are still looked up, to report those that don't answer.
                 logger.debug(
-                    "[Tree] Element budget exhausted (%d/%d) — skipping remaining windows",
+                    "[Tree] Element budget exhausted (%d/%d) — skipping window %s",
                     self.element_budget.count,
                     self.element_budget.limit,
+                    handle,
                 )
-                break
+                continue
             for attempt in range(THREAD_MAX_RETRIES + 1):
                 try:
                     result = self.get_nodes(handle, is_browser, use_dom=use_dom)
@@ -378,12 +385,12 @@ class Tree:
                         f"Error in processing window '{window_name}' (handle {handle}), "
                         f"retry attempt {retry_counts[handle]}/{THREAD_MAX_RETRIES}\nError: {e}"
                     )
-                    if attempt < THREAD_MAX_RETRIES:
-                        wait_time = 0.5 * (2 ** attempt)
+                    wait_time = 0.5 * (2 ** attempt)
+                    if attempt < THREAD_MAX_RETRIES and wait_time < self.element_budget.seconds_left:
                         logger.debug(f"Retrying window {handle} in {wait_time}s...")
                         sleep(wait_time)
                     else:
-                        logger.error(f"Task failed completely for handle {handle} after {THREAD_MAX_RETRIES} retries")
+                        logger.error(f"Task failed completely for handle {handle} after {attempt} retries")
                         failed_handles.append(handle)
                         break
 
@@ -805,7 +812,7 @@ class Tree:
                                     value = node.GetCachedPropertyValue(PropertyId.LegacyIAccessibleValueProperty)
                                     metadata['value']=value.strip() if value else '(empty)'
                                     if not is_password and not is_dom:
-                                        words=node.GetAllWordBoundingBoxes()
+                                        words=node.GetAllWordBoundingBoxes(self.element_budget.out_of_time)
                                         for word,boxes in words:
                                             for box in boxes:
                                                 word_elements.append((word,box))
@@ -991,8 +998,8 @@ class Tree:
 
             # Recursively traverse the tree the right to left for normal apps and for DOM traverse from left to right
             for child in (children if is_dom else reversed(children)):
-                if self.element_budget.exhausted:
-                    # Stop descending once the element budget is spent — this is what
+                if self.element_budget.exhausted or self.element_budget.out_of_time():
+                    # Stop descending once the element budget or the time is spent — this is what
                     # bounds traversal time on huge flat lists/grids (thousands of rows),
                     # not just the size of the appended node lists.
                     break
@@ -1126,8 +1133,9 @@ class Tree:
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no
-            # DOM, walk the IAccessible tree (MSAA / IA2) instead.
-            if is_browser and use_dom and not getattr(self, '_has_uia_dom', False) and getattr(self, 'dom', None) is None:
+            # DOM, walk the IAccessible tree (MSAA / IA2) instead. A walk that ran out of
+            # time may just not have reached the DOM.
+            if is_browser and use_dom and not self.element_budget.timed_out and not getattr(self, '_has_uia_dom', False) and getattr(self, 'dom', None) is None:
                 try:
                     window_box = BoundingBox(
                         left=window_bounding_box.left,
@@ -1142,12 +1150,13 @@ class Tree:
                         hwnd=handle,
                         window_name=window_name,
                         window_bounding_box=window_box,
+                        out_of_time=self.element_budget.out_of_time,
                     )
                     ia2_ms = (perf_counter() - ia2_t0) * 1000
                     if ia2_result:
-                        # traverse_window() already walked the whole IAccessible tree before
-                        # returning, so this can't bound traversal time — but it still caps
-                        # how much of the result gets appended/serialized.
+                        # traverse_window() already walked the IAccessible tree, up to the
+                        # deadline if there is one, so this can't bound traversal time — but
+                        # it still caps how much of the result gets appended/serialized.
                         remaining = self.element_budget.remaining
                         capped_interactive = ia2_result.interactive_nodes[:remaining]
                         remaining_after_interactive = max(0, remaining - len(capped_interactive))
@@ -1175,6 +1184,9 @@ class Tree:
                         )
                 except Exception as e:
                     logger.warning("IA2 fallback failed for '%s' (handle %#x): %s", window_name, handle, e)
+
+            if self.element_budget.timed_out:
+                self.element_budget.timed_out_window = window_name
 
             logger.debug(f'Window name:{window_name}')
             logger.debug(f'Interactive nodes:{len(interactive_nodes)}')

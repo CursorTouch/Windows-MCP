@@ -17,6 +17,7 @@ text and interactive elements in the same shape used by the UIA path:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Optional
 
 from _ctypes import COMError
@@ -319,9 +320,15 @@ class _Walker:
        ``traverse_window`` as the DOM bounding box.
     """
 
-    def __init__(self, window_name: str, dom_clip: Optional[BoundingBox]):
+    def __init__(
+        self,
+        window_name: str,
+        dom_clip: Optional[BoundingBox],
+        out_of_time: Optional[Callable[[], bool]] = None,
+    ):
         self.window_name = window_name
         self.dom_clip = dom_clip
+        self.out_of_time = out_of_time
         self.informative: list[TextElementNode] = []
         self.interactive: list[TreeElementNode] = []
         self.seen = 0
@@ -354,6 +361,8 @@ class _Walker:
             self._record(iacc, role, state, location)
 
         for child in _iter_children(iacc, iface):
+            if self.out_of_time is not None and self.out_of_time():
+                break
             try:
                 self.walk(child, iface, depth + 1)
             except COMError as e:
@@ -456,6 +465,7 @@ def traverse_window(
     hwnd: int,
     window_name: str,
     window_bounding_box: Optional[BoundingBox] = None,
+    out_of_time: Optional[Callable[[], bool]] = None,
 ) -> IA2TraversalResult:
     """Walk the IAccessible tree of ``hwnd`` and return DOM-shaped node lists.
 
@@ -469,6 +479,7 @@ def traverse_window(
         window_bounding_box: Outer window rectangle. Used to clip element
             rectangles to the visible area, matching what the UIA path does
             via :py:meth:`Tree.iou_bounding_box`. ``None`` disables clipping.
+        out_of_time: Asked before each element. The walk ends when it returns True.
 
     Returns:
         :class:`IA2TraversalResult` containing the (possibly empty)
@@ -486,7 +497,9 @@ def traverse_window(
         logger.warning("IA2 acquisition failed for hwnd %#x: %s", hwnd, e)
         return IA2TraversalResult(window_bounding_box, [], [])
 
-    walker = _Walker(window_name=window_name, dom_clip=window_bounding_box)
+    walker = _Walker(
+        window_name=window_name, dom_clip=window_bounding_box, out_of_time=out_of_time
+    )
     try:
         walker.walk(root, iface)
     except COMError as e:
