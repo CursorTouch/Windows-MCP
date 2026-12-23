@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import unicodedata
+from collections.abc import Iterable
 
 import pywintypes
 from win32com.shell import shell
@@ -15,6 +17,7 @@ __all__ = [
     "is_elevated",
     "as_bool",
     "as_int_list",
+    "find_app_name",
 ]
 
 
@@ -121,6 +124,98 @@ def resolve_known_folder_guid_path(path_text: str) -> str:
         return path_text
 
     return base if not rest else os.path.join(base, rest)
+
+
+# Program file names that callers use, and the Start menu names they stand for.
+_PROGRAM_FILES = {
+    "calc": "calculator",
+    "cmd": "command prompt",
+    "mspaint": "paint",
+    "powerpnt": "powerpoint",
+    "taskmgr": "task manager",
+    "winword": "word",
+}
+_COMPANIES = ("adobe", "google", "microsoft")
+
+
+def _app_words(name: str) -> list[str]:
+    # Case and accents don't count: "komut istemi" is "Komut İstemi".
+    plain = unicodedata.normalize("NFD", name.casefold()).replace("ı", "i")
+    plain = re.sub(r"[\u0300-\u036f]", "", plain)
+    # "+" and "#" belong to the word: Notepad++ is not Notepad. So do Hindi or Thai vowel signs.
+    return "".join(
+        char if char.isalnum() or char in "+#" or unicodedata.category(char)[0] == "M" else " "
+        for char in plain
+    ).split()
+
+
+def _has_words(words: list[str], wanted: list[str]) -> bool:
+    # Chinese and Japanese put no spaces between words, so look inside a word there.
+    if all(w in words or (not w.isascii() and any(w in word for word in words)) for w in wanted):
+        return True
+    # "Power Point" is "PowerPoint", and "7zip" is "7-Zip File Manager".
+    joined = "".join(wanted)
+    ends = range(1, len(words) + 1)
+    return any("".join(words[start:end]) == joined for end in ends for start in range(end))
+
+
+def find_app_name(name: str, app_names: Iterable[str]) -> str | None:
+    """Find the Start menu entry that *name* means, or None when there is none.
+
+    Every word of one name has to be in the other: "Photoshop" is "Adobe Photoshop
+    2026" and "Discord Canary" is "Discord". A similarity score is not enough, because
+    the best score still belongs to some other program when the one asked for is
+    not installed.
+
+    Args:
+        name: The name the caller asked for.
+        app_names: The names in the Start menu, in lower case.
+
+    Returns:
+        The matching entry of *app_names*, or None.
+    """
+    wanted = ["microsoft" if word == "ms" else word for word in _app_words(name)]
+    if not wanted:
+        return None
+    apps = {app: _app_words(app) for app in app_names}
+
+    program = _PROGRAM_FILES.get(" ".join(wanted).removesuffix(" exe"))
+    if program in apps:
+        return program
+
+    found = [app for app, words in apps.items() if _has_words(words, wanted)]
+    if not found:
+        # "Chrome browser" and "chrome.exe" are "Google Chrome", but "Windows App" is a program.
+        rest = [word for word in wanted if word not in ("app", "browser", "exe")]
+        if not set(rest) <= {*_COMPANIES, "windows"}:
+            wanted = rest
+            found = [app for app, words in apps.items() if _has_words(words, wanted)]
+    if not found and wanted[0] == "microsoft" and len(wanted) > 1:
+        # The Office apps are listed without "Microsoft", e.g. "Outlook (classic)".
+        wanted = wanted[1:]
+        found = [app for app, words in apps.items() if words[: len(wanted)] == wanted]
+    if found:
+        # The name itself first, then "Google Chrome" before "Chrome Remote Desktop", then
+        # "Visual Studio 2026" before "Microsoft Visual Studio Installer".
+        return min(
+            found,
+            key=lambda app: (
+                apps[app] != wanted,
+                apps[app][0] not in _COMPANIES or apps[app][1:] != wanted,
+                apps[app][: len(wanted)] != wanted,
+            ),
+        )
+
+    for app, words in apps.items():
+        # "VS Code" and "VSCode" for "Visual Studio Code"
+        if len(words) > 1 and "".join(wanted) == "".join(w[0] for w in words[:-1]) + words[-1]:
+            return app
+
+    return max(
+        (app for app, words in apps.items() if words and set(words) <= set(wanted)),
+        key=len,
+        default=None,
+    )
 
 
 _PRIVATE_USE_RE = re.compile(

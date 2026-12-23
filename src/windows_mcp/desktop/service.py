@@ -1,5 +1,6 @@
 from windows_mcp.desktop.utils import (
     as_bool,
+    find_app_name,
     normalize_window_title,
     resolve_known_folder_guid_path,
 )
@@ -827,10 +828,13 @@ class Desktop:
 
     def launch_app(self, name: str) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
-        matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
-        if matched_app is None:
-            return (f"{name.title()} not found in start menu.", 1, 0)
-        app_name, _ = matched_app
+        app_name = find_app_name(name, apps_map)
+        if app_name is None:
+            message = f"{name.title()} not found in start menu."
+            similar = process.extractBests(name, list(apps_map), score_cutoff=70, limit=3)
+            if similar:
+                message += f" Similar names: {', '.join(app for app, _ in similar)}."
+            return (message, 1, 0)
         appid = apps_map.get(app_name)
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
