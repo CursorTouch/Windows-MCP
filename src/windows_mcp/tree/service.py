@@ -881,14 +881,15 @@ class Tree:
                                 except Exception:
                                     pass
 
-                                try:
-                                    selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
-                                    selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
-                                    selected_names = [item.Name for item in selected_items if item.Name] if may_call else []
-                                    if selected_names:
-                                        metadata['selection'] = selected_names
-                                except Exception:
-                                    pass
+                                if may_call:
+                                    try:
+                                        selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
+                                        selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
+                                        selected_names = [item.Name for item in selected_items if item.Name]
+                                        if selected_names:
+                                            metadata['selection'] = selected_names
+                                    except Exception:
+                                        pass
 
                             if isinstance(node, SliderControl):
                                 try:
