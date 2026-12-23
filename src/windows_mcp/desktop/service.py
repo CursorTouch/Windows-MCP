@@ -28,7 +28,7 @@ from windows_mcp.tree.host_process import (
     is_host_window,
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
-from windows_mcp.desktop.control import get_controller
+from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
@@ -1717,10 +1717,36 @@ class Desktop:
         for loc in locs:
             get_controller().checkpoint_current()
             x, y, text = loc
-            note = self.type((x, y), text=text, clear=True)
+            try:
+                note = self.type((x, y), text=text, clear=True)
+            except ControlBlocked:
+                raise  # The person took over. The control guard reports that.
+            except (RuntimeError, OSError) as e:  # OSError: Windows refused the click
+                if len(locs) == 1:
+                    raise
+                raise type(e)(self._describe_partial_edit(locs, notes, e)) from e
             # Type's own warnings start a sentence; elsewhere the word is the field's text or name.
             notes.append(re.sub(r"(?:^|(?<=\. ))Warning:", f"Warning at ({x},{y}):", note))
         return notes
+
+    @staticmethod
+    def _describe_partial_edit(
+        locs: list[tuple[int, int, str]], notes: list[str], error: Exception
+    ) -> str:
+        """Say which fields MultiEdit had filled when Type failed at the next one.
+
+        Type's message is about its own field, so "Nothing was typed" would read as if no
+        field had changed.
+        """
+        points = [f"({x},{y})" for x, y, _ in locs]
+        filled = len(notes)
+        done = f": {', '.join(points[:filled])}" if filled else ""
+        lines = [f"Filled {filled} of {len(locs)} fields{done}."]
+        lines += [note for note in notes if "Warning at (" in note]
+        lines.append(f"Failed at {points[filled]}: {error}")
+        if points[filled + 1 :]:
+            lines.append(f"Not reached: {', '.join(points[filled + 1 :])}.")
+        return "\n".join(lines)
 
     def scrape(self, url: str) -> str:
         current_url = url
