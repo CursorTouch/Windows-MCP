@@ -70,7 +70,7 @@ def register(mcp, *, get_desktop, get_analytics):
         overwrite: bool | str = False,
         offset: int | None = None,
         limit: int | None = None,
-        encoding: str = 'utf-8',
+        encoding: str | None = None,
         show_hidden: bool | str = False,
         ctx: Context = None,
     ) -> str:
