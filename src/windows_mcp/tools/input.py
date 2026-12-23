@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
+    normalize_text,
     normalize_window_title,
     remove_private_use_chars,
     repair_surrogates,
@@ -87,7 +88,11 @@ def _text_matches(value: object | None, expected: str | None) -> bool:
         return True
     if value is None:
         return False
-    return expected.casefold() in str(value).casefold()
+    wanted = normalize_text(expected)
+    if not wanted.strip():
+        # Only whitespace or characters that normalize_text drops, such as one icon.
+        return expected in str(value)
+    return wanted in normalize_text(str(value))
 
 
 def _metadata_text_matches(metadata: dict[str, object], expected: str | None) -> bool:

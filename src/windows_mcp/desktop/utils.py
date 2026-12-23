@@ -12,6 +12,7 @@ from win32com.shell import shell
 __all__ = [
     "resolve_known_folder_guid_path",
     "remove_private_use_chars",
+    "normalize_text",
     "normalize_window_title",
     "repair_surrogates",
     "is_elevated",
@@ -232,7 +233,27 @@ def remove_private_use_chars(text: str) -> str:
     return _PRIVATE_USE_RE.sub('', text)
 
 
-_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+# Soft hyphens, zero-width characters, text direction marks and emoji variation selectors.
+_INVISIBLE_RE = re.compile(
+    r"[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufe0e\ufe0f\ufeff]"
+)
+# Any whitespace that is not a single plain space already.
+_WHITESPACE_RE = re.compile(r"\s{2,}|[^\S ]")
+
+
+def normalize_text(text: str | None) -> str:
+    """Case-fold text from the screen for comparison with text a caller typed.
+
+    A caller searches for what Snapshot showed or what a person reads. UIA's own
+    string can differ from that: an emoji may be a raw surrogate pair, a web page
+    puts no-break spaces between words, and icon fonts and invisible characters
+    can sit anywhere in a name.
+    """
+    if not text:
+        return ""
+    # Repair first: the icons above U+FFFF arrive as surrogate pairs too.
+    text = remove_private_use_chars(repair_surrogates(text))
+    return _WHITESPACE_RE.sub(" ", _INVISIBLE_RE.sub("", text)).casefold()
 
 
 def normalize_window_title(text: str | None) -> str:
@@ -241,9 +262,7 @@ def normalize_window_title(text: str | None) -> str:
     Microsoft Edge puts U+200B between "Microsoft" and "Edge" in its window
     title, so a plain substring test for "Microsoft Edge" never matches.
     """
-    if not text:
-        return ""
-    return _ZERO_WIDTH_RE.sub("", remove_private_use_chars(text)).casefold()
+    return normalize_text(text)
 
 
 _SURROGATE_RE = re.compile(r'[\ud800-\udfff]')
