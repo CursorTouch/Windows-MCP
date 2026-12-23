@@ -10,6 +10,7 @@ import codecs
 import fnmatch
 import io
 import logging
+import re
 import secrets
 import shutil
 import stat
@@ -50,16 +51,21 @@ def _bom_encoding(file_path: Path, encoding: str) -> str:
 # A NUL among this many leading characters marks a file as binary, as it does for Git.
 _BINARY_CHECK_CHARS = 8000
 
+# A log can have a block of NULs in it when the PC lost power while it was written. Binary
+# files have single NULs and short runs as well.
+_NUL_BLOCK = re.compile('\0{16,}')
+
 
 def _is_binary(head: str) -> bool:
     """Return whether a file is binary, given the decoded characters it starts with.
 
     Images, archives, Office files and programs have NUL bytes near the start. Text has
     none once it is decoded with the right encoding, UTF-16 included, except that some
-    text files, such as the RTF licenses in Windows, end with one. A PDF may have none,
-    so its signature counts.
+    text files, such as the RTF licenses in Windows, end with one, and that a damaged log
+    can have a block of them. A PDF may have none, so its signature counts.
     """
-    return head.startswith('%PDF-') or '\0' in (head.rstrip('\0') or head)
+    text = _NUL_BLOCK.sub('', head).rstrip('\0')
+    return head.startswith('%PDF-') or '\0' in (text or head)
 
 
 # Codecs that continue a file after its BOM: appended text must not repeat the
@@ -121,7 +127,7 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
                     f'Error: Not a text file: {file_path}. It looks binary, such as an image, a '
                     'PDF or an Office document, so read mode cannot show it. Use the PowerShell '
                     'tool instead or, if it is UTF-16 text without a byte order mark, pass '
-                    'encoding="utf-16-le".'
+                    'encoding="utf-16-le" (or "utf-16-be" if that gives wrong characters).'
                 )
             f.seek(0)
             if offset is not None or limit is not None:

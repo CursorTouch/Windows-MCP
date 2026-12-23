@@ -87,6 +87,15 @@ class TestReadFile:
         f.write_bytes(b"{\\rtf1\\ansi MICROSOFT SOFTWARE LICENSE TERMS\\par}\r\n\x00")
         assert "MICROSOFT SOFTWARE LICENSE TERMS" in read_file(str(f), **lines)
 
+    @pytest.mark.parametrize("nuls", [16, 4096, 20_000])
+    @pytest.mark.parametrize("lines", [{}, {"offset": 1, "limit": 5}], ids=["whole", "range"])
+    def test_read_log_with_a_block_of_nuls(self, tmp_path, nuls, lines):
+        # Windows can leave one when the PC loses power while the log is written.
+        f = tmp_path / "app.log"
+        f.write_bytes(b"10:01 saved\r\n" + b"\x00" * nuls + b"\r\n10:07 started\r\n")
+        result = read_file(str(f), **lines)
+        assert "10:01 saved" in result and "10:07 started" in result
+
     @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32", "cp1252"])
     def test_read_starts_at_the_first_character(self, tmp_path, encoding):
         # Longer than the part that is checked, so the read has to rewind.
@@ -96,11 +105,13 @@ class TestReadFile:
         asked = "utf-8" if encoding in ("utf-8-sig", "utf-16") else encoding
         assert read_file(str(f), encoding=asked) == f"File: {f}\n{text}"
 
-    def test_read_utf16_without_bom(self, tmp_path):
+    @pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+    def test_read_utf16_without_bom(self, tmp_path, encoding):
         f = tmp_path / "utf16.txt"
-        f.write_bytes("héllo\r\n".encode("utf-16-le"))
-        assert 'pass encoding="utf-16-le"' in read_file(str(f))
-        assert read_file(str(f), encoding="utf-16-le").endswith("\nhéllo\n")
+        f.write_bytes("héllo\r\n".encode(encoding))
+        error = read_file(str(f))
+        assert "UTF-16 text without a byte order mark" in error and f'"{encoding}"' in error
+        assert read_file(str(f), encoding=encoding).endswith("\nhéllo\n")
 
     def test_read_text_in_another_encoding(self, tmp_path):
         # Not UTF-8, but still text: the readable part is returned as before.
