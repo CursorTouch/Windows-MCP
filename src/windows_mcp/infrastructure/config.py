@@ -88,6 +88,13 @@ def _list_of_strings(raw: object, key: str) -> list[str]:
     return raw
 
 
+def _table(data: dict, key: str) -> dict:
+    raw = data.get(key, {})
+    if not isinstance(raw, dict):
+        raise ValueError(f"[{key}] must be a TOML table, not {type(raw).__name__}")
+    return raw
+
+
 def _strict_bool(raw: object, key: str) -> bool:
     if isinstance(raw, bool):
         return raw
@@ -146,10 +153,10 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
     # Accept a UTF-8 BOM, which Windows PowerShell 5.1 writes (Set-Content -Encoding UTF8).
     data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
 
-    server = data.get("server", {})
-    security = data.get("security", {})
-    tools = data.get("tools", {})
-    control = data.get("control", {})
+    server = _table(data, "server")
+    security = _table(data, "security")
+    tools = _table(data, "tools")
+    control = _table(data, "control")
 
     _VALID_TRANSPORTS = {"stdio", "sse", "streamable-http"}
     if "transport" in server:
