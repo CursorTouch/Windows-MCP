@@ -99,6 +99,45 @@ def test_decode_clixml_drops_the_colors_of_powershell_7_errors():
     )
 
 
+def test_decode_clixml_preserves_literal_marker_in_plain_stderr_and_leading_whitespace():
+    text = '#< CLIXML\r\n  native saw #< CLIXML\r\n<Objs><S S="Error">  boom</S></Objs>'
+    assert decode_clixml(text) == "  native saw #< CLIXML\r\n  boom"
+
+    preceded = '  before\r\n#< CLIXML\r\n<Objs><S S="Error">boom</S></Objs>after #< CLIXML\r\n'
+    assert decode_clixml(preceded) == "  before\r\nboomafter #< CLIXML\r\n"
+
+    native_before = 'see #< CLIXML here\r\n#< CLIXML\r\n<Objs><S S="Error">boom</S></Objs>'
+    assert decode_clixml(native_before) == "see #< CLIXML here\r\nboom"
+
+
+def test_decode_clixml_strips_markers_across_consecutive_documents():
+    adjacent = (
+        '#< CLIXML\r\n<Objs><S S="Error">outer_x000D__x000A_</S></Objs>'
+        '#< CLIXML\r\n<Objs><S S="Error">inner_x000D__x000A_</S></Objs>'
+    )
+    assert decode_clixml(adjacent) == "outer\r\ninner\r\n"
+
+    separated = (
+        '#< CLIXML\r\n<Objs><S S="Error">outer_x000D__x000A_</S></Objs>\r\n'
+        '#< CLIXML\r\n<Objs><S S="Error">inner_x000D__x000A_</S></Objs>'
+    )
+    assert decode_clixml(separated) == "outer\r\n\r\ninner\r\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('#< CLIXML\n<Objs><S S="Error">boom</S></Objs>', "boom"),
+        ('#< CLIXML\n<Objs><S S="Error">literal #&lt; CLIXML</S></Objs>', "literal #< CLIXML"),
+        ('#< CLIXML<Objs><S S="Error">compact</S></Objs>', "compact"),
+        ('#< CLIXML\r\n\r\n<Objs><S S="Error">after blank</S></Objs>', "\r\nafter blank"),
+    ],
+    ids=["lf-marker", "lf-marker-with-escaped-literal", "compact-marker", "blank-line-preserved"],
+)
+def test_decode_clixml_strips_single_marker_line(raw, expected):
+    assert decode_clixml(raw) == expected
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="runs PowerShell")
 @pytest.mark.parametrize("shell", [None, "powershell"], ids=["default-shell", "windows-powershell"])
 def test_warnings_and_an_error_are_returned_as_separate_lines(shell):
