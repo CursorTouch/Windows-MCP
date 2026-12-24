@@ -47,6 +47,10 @@ class App:
         self.readable = True
         # Whether a question about the field waits until the app gets to its next key.
         self.answers_late = False
+        # What an empty field says. A rich text field can keep a line break.
+        self.empty = ""
+        # Whether other people or the page itself change the text all the time.
+        self.live = False
 
     def send_keys(self, key: str, interval: float = 0.01, waitTime: float = 0.5) -> None:
         self.keys.append(key)
@@ -54,14 +58,18 @@ class App:
         self._queue.append((self._free_at, key))
         self.sleep(waitTime)
 
+    def SetValue(self, value: str, waitTime: float = 0.5) -> None:
+        assert value == ""
+        self.send_keys("SetValue", waitTime=waitTime)
+
     def sleep(self, seconds: float) -> None:
         self.now += seconds
         while self._queue and self._queue[0][0] <= self.now:
             key = self._queue.pop(0)[1]
             if key == "{Ctrl}v":
-                self.text += self.clipboard
-            elif key == "{Back}":
-                self.text = ""
+                self.text = self.text.removesuffix(self.empty) + self.clipboard
+            elif key in ("{Back}", "SetValue"):
+                self.text = self.empty
             elif not key.startswith("{"):
                 self.text += key
 
@@ -81,7 +89,7 @@ class App:
 
     @property
     def Value(self) -> str:
-        return self.text
+        return f"{self.text} ({self.now:.2f} s)" if self.live else self.text
 
 
 @pytest.fixture
@@ -117,14 +125,15 @@ def type_text(app: App) -> Callable[..., str]:
 
 EDIT: dict[str, object] = {}
 DOCUMENT = {"ControlType": ControlType.DocumentControl}
+LIVE = {**DOCUMENT, "live": True}
 UNREADABLE = {"readable": False}
 PASSWORD = {"password": True}
 
 
 @pytest.mark.parametrize(
     ("field", "busy"),
-    [(EDIT, 0.3), (EDIT, 1.4), (DOCUMENT, 0.3), (UNREADABLE, 0.3), (PASSWORD, 0.3)],
-    ids=["edit", "edit-1.4s", "document", "unreadable", "password"],
+    [(EDIT, 0.3), (EDIT, 2.9), (DOCUMENT, 0.3), (LIVE, 0.3), (UNREADABLE, 0.3), (PASSWORD, 0.3)],
+    ids=["edit", "edit-2.9s", "document", "live", "unreadable", "password"],
 )
 def test_a_busy_app_does_not_paste_the_old_clipboard(
     app: App, type_text: Callable[..., str], field: dict[str, object], busy: float
@@ -170,8 +179,51 @@ def test_type_gives_up_on_text_that_never_arrives(app: App) -> None:
     with pytest.raises(RuntimeError, match="did not arrive.*Enter was not pressed"):
         Desktop.__new__(Desktop).type((1, 2), TEXT, press_enter=True)
 
-    assert app.now < 1.75
+    assert app.now < 4.25
     assert app.clipboard == OLD
+
+
+def test_type_does_not_wait_long_for_a_field_that_shortens_the_text(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(App, "Value", property(lambda app: app.text[:10]))
+    app.ControlType = ControlType.DocumentControl
+
+    Desktop.__new__(Desktop).type((1, 2), TEXT)
+
+    assert app.now < 0.75
+
+
+@pytest.mark.parametrize("empty", ["", "\n"], ids=["text", "rich text"])
+@pytest.mark.parametrize("busy", [0.0, 0.2, 0.9])
+def test_a_busy_app_keeps_the_text_after_a_clear(
+    app: App, type_text: Callable[..., str], busy: float, empty: str
+) -> None:
+    app.text, app.empty = "old value", empty
+    app.per_key = busy
+
+    type_text(clear=True)
+
+    assert app.text == TEXT
+    assert app.clipboard == OLD
+    assert "SetValue" not in app.keys  # it could come after the text
+
+
+def test_a_value_that_is_set_is_waited_for(app: App, type_text: Callable[..., str]) -> None:
+    """The keys clear only one line of a rich text field, so its value is set as well."""
+    app.text, app.empty = "one\ntwo", "one\n"
+    app.per_key = 0.4
+    set_value = app.SetValue
+
+    def clear_all(value: str, waitTime: float) -> None:
+        app.empty = ""
+        set_value(value, waitTime)
+
+    app.SetValue = clear_all
+
+    type_text(clear=True)
+
+    assert app.text == TEXT
 
 
 def test_a_late_clear_is_not_taken_for_the_paste(
@@ -200,6 +252,21 @@ def test_the_same_text_in_the_field_is_not_taken_for_the_paste(
     type_text()
 
     assert app.text == TEXT + TEXT
+    assert app.clipboard == OLD
+
+
+def test_text_is_pasted_once_the_clipboard_is_free(
+    app: App, monkeypatch: pytest.MonkeyPatch, type_text: Callable[..., str]
+) -> None:
+    snapshot = service.uia.GetClipboardSnapshot
+    monkeypatch.setattr(
+        service.uia, "GetClipboardSnapshot", lambda: snapshot() if app.now > 0.6 else None
+    )
+
+    type_text()
+
+    assert app.keys == ["{Ctrl}v"]
+    assert app.text == TEXT
     assert app.clipboard == OLD
 
 

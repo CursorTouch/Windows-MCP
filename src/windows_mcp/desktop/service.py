@@ -37,7 +37,7 @@ from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from itertools import pairwise
@@ -1363,7 +1363,7 @@ class Desktop:
             # while reducing key-loss; each character is a cancellation point.
             for ch in text:
                 owner.checkpoint_current()
-                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0)
+                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=self._KEY_SECONDS, waitTime=0)
                 owner.record_step_current()
             if text:
                 sleep(0.05)
@@ -1523,25 +1523,33 @@ class Desktop:
         else:
             keys = ("{Home}", "{Shift}{End}", "{Back}")
             how = "Home, Shift+End, Backspace"
+        before = self._read_value(control)
         for key in keys:
             owner.checkpoint_current()
             uia.SendKeys(key, waitTime=0.05)
             owner.record_step_current()
         if control is None:
             return f"Cleared with {how} (focused element unknown)."
-        remaining = self._read_value(control)
-        if remaining:
+        # A busy app gets to the keys later. Until then the field still holds its text, and
+        # setting the value as well would delete what is typed next.
+        remaining = self._wait_for_value(
+            control, lambda value: value != before, self._BUSY_SECONDS if before else 0
+        )
+        # An empty rich text field can still have a line break
+        if remaining and remaining.strip("\r\n"):
             try:
                 pattern = control.GetPattern(uia.PatternId.ValuePattern)
                 if pattern is not None and not pattern.IsReadOnly:
                     owner.checkpoint_current()
                     pattern.SetValue("", waitTime=0.05)
                     owner.record_step_current()
-                    remaining = self._read_value(control)
+                    remaining = self._wait_for_value(
+                        control, lambda value: not (value or "").strip("\r\n"), self._BUSY_SECONDS
+                    )
                     how += ", then UIA ValuePattern"
             except Exception:
                 pass
-        if remaining:
+        if remaining and remaining.strip("\r\n"):
             return f"Warning: {self._describe(control)} still held text after clearing ({how})."
         return f"Cleared {self._describe(control)} with {how}."
 
@@ -1603,16 +1611,9 @@ class Desktop:
                 f"Could not read the text back: the focused element is {self._describe(control)}.",
                 True,
             )
-        wanted = self._letters_and_digits(text)
         deadline = perf_counter() + self._LATE_TEXT_SECONDS
         while not has_control_chars:
-            # Text with no letter or digit (only symbols) has nothing left to compare, so
-            # it is compared as typed, ignoring case.
-            landed = (
-                wanted in self._letters_and_digits(value)
-                if wanted
-                else text.casefold() in value.casefold()
-            )
+            landed = self._holds(value, text)
             # In a cleared field, only the start of the text means the rest is on its way.
             partial = clear and value != text and text.startswith(value)
             if (landed and not partial) or perf_counter() >= deadline:
@@ -1644,8 +1645,39 @@ class Desktop:
         """Lower-cased letters and digits of *text*, dropping spaces and punctuation."""
         return "".join(char for char in text.casefold() if char.isalnum())
 
+    def _holds(self, value: str, text: str) -> bool:
+        """Whether the typed text is in the value of a field."""
+        if text in value:
+            return True
+        wanted = self._letters_and_digits(text)
+        # Text with no letter or digit (only symbols) has nothing left to compare, so it is
+        # compared as typed, ignoring case.
+        return (
+            wanted in self._letters_and_digits(value)
+            if wanted
+            else text.casefold() in value.casefold()
+        )
+
     # How long the app gets to paste if its field doesn't show when that is done.
     _PASTE_SECONDS = 0.5
+    # How long a busy app gets to show in its field that it got to the keys.
+    _BUSY_SECONDS = 3.0
+    # The pause after each character that is typed key by key.
+    _KEY_SECONDS = 0.04
+
+    def _wait_for_value(
+        self, control: "uia.Control | None", done: Callable[[str | None], bool], seconds: float
+    ) -> str | None:
+        """Read a field until done accepts its text, for at most seconds. Return the last text."""
+        deadline = perf_counter() + seconds
+        while True:
+            # Checked before the read: most apps answer that only when they are free, and
+            # they get to the keys before it.
+            late = perf_counter() >= deadline
+            value = self._read_value(control)
+            if late or done(value):
+                return value
+            sleep(0.05)
 
     def _paste_text(
         self, text: str, control: "uia.Control | None" = None, clear: bool = False
@@ -1665,22 +1697,29 @@ class Desktop:
         that nothing was typed, because another program was using the clipboard.
         """
         owner = get_controller()
-        owner.checkpoint_current()
         field = self._focused_control() if control is None else control
         before = self._read_value(field)
-        try:
-            prior = uia.GetClipboardSnapshot()
-        except Exception:
-            prior = None
-        if prior is None or not uia.SetClipboardText(text):
-            return None
+        # Another program can use the clipboard for a moment. Typing a long text key by key
+        # takes much longer than that.
+        deadline = perf_counter() + min(self._KEY_SECONDS * len(text), self._BUSY_SECONDS)
+        while True:
+            owner.checkpoint_current()
+            try:
+                prior = uia.GetClipboardSnapshot()
+            except Exception:
+                prior = None
+            if prior is not None and uia.SetClipboardText(text):
+                break
+            if perf_counter() >= deadline:
+                return None
+            sleep(0.05)
         # Tiny pause so the OS clipboard write settles before Ctrl+V reads.
         sleep(0.05)
         try:
             owner.checkpoint_current()
             uia.SendKeys("{Ctrl}v", waitTime=0.05)
             owner.record_step_current()
-            self._wait_for_paste(field, before)
+            self._wait_for_paste(field, before, text)
             return self._read_back(control, text, clear, has_control_chars=False)
         finally:
             # Do not overwrite a clipboard value changed by the user.
@@ -1690,20 +1729,25 @@ class Desktop:
             except Exception:
                 pass
 
-    def _wait_for_paste(self, field: "uia.Control | None", before: str | None) -> None:
-        """Wait until the field holds other text than before, or for _PASTE_SECONDS.
+    def _wait_for_paste(self, field: "uia.Control | None", before: str | None, text: str) -> None:
+        """Wait until the field shows the pasted text.
 
-        before is None if the field can't be read.
+        _PASTE_SECONDS are enough for a field that can't be read, and after a change without the
+        text: a field can shorten it, or belong to a document that changes by itself.
         """
-        deadline = perf_counter() + self._PASTE_SECONDS
-        while True:
-            # Checked before the read: most apps answer that only when they are free, and
-            # they get to Ctrl+V after it.
-            late = perf_counter() >= deadline
-            value = self._read_value(field)
-            if late or (before is not None and value not in (None, before)):
-                return
-            sleep(0.05)
+        changed_at = None
+
+        def done(value: str | None) -> bool:
+            nonlocal changed_at
+            if value in (None, before):
+                return False
+            if changed_at is None:
+                changed_at = perf_counter()
+            late = perf_counter() >= changed_at + self._PASTE_SECONDS
+            return late or self._holds(value, text)
+
+        shows_it = before is not None and text not in before
+        self._wait_for_value(field, done, self._BUSY_SECONDS if shows_it else self._PASTE_SECONDS)
 
     def scroll(
         self,
