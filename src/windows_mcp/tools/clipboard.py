@@ -1,6 +1,7 @@
 """Clipboard tool — copy/paste clipboard operations."""
 
 import re
+import struct
 import time
 from typing import Literal
 
@@ -13,6 +14,9 @@ from fastmcp.exceptions import ToolError
 # briefly; OpenClipboard then fails with ERROR_ACCESS_DENIED (5).
 OPEN_ATTEMPTS = 5
 OPEN_BASE_DELAY = 0.05
+
+# How many copied files are listed.
+FILES_SHOWN = 100
 
 
 def _open_clipboard(win32clipboard, *, attempts: int = OPEN_ATTEMPTS) -> None:
@@ -36,10 +40,30 @@ def _open_clipboard(win32clipboard, *, attempts: int = OPEN_ATTEMPTS) -> None:
             time.sleep(OPEN_BASE_DELAY * (2**attempt))
 
 
+def _describe_other_data(win32clipboard) -> str:
+    """Say what the open clipboard holds if it has no text."""
+    if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_HDROP):
+        paths = win32clipboard.GetClipboardData(win32clipboard.CF_HDROP)
+        lines = [f"Clipboard has no text. Copied files and folders: {len(paths)}"]
+        lines += paths[:FILES_SHOWN]
+        if len(paths) > FILES_SHOWN:
+            lines.append(f"... and {len(paths) - FILES_SHOWN} more")
+        return "\n".join(lines)
+    if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_DIB):
+        # A BITMAPINFOHEADER: its own size, the width and the height, which is negative
+        # for an image that is stored from the top down.
+        header = win32clipboard.GetClipboardData(win32clipboard.CF_DIB)
+        _, width, height = struct.unpack_from("<Iii", header)
+        return f"Clipboard has no text, but an image of {width}x{abs(height)} pixels."
+    if win32clipboard.EnumClipboardFormats(0):
+        return "Clipboard has no text, but data of another kind."
+    return "Clipboard is empty."
+
+
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="Clipboard",
-        description='Read or write the Windows clipboard text. Keywords: copy, paste, cut, clipboard. mode="get" reads it, mode="set" overwrites it for every application sharing the clipboard.',
+        description='Read or write the Windows clipboard text. Keywords: copy, paste, cut, clipboard. mode="get" reads it, or the paths of copied files if there is no text; mode="set" overwrites it for every application sharing the clipboard.',
         annotations=ToolAnnotations(
             title="Clipboard",
             readOnlyHint=False,
@@ -63,8 +87,7 @@ def register(mcp, *, get_desktop, get_analytics):
                     if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
                         data = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
                         return f"Clipboard content:\n{data}"
-                    else:
-                        return "Clipboard is empty or contains non-text data."
+                    return _describe_other_data(win32clipboard)
                 finally:
                     win32clipboard.CloseClipboard()
             elif mode == "set":

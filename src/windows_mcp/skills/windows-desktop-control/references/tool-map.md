@@ -17,7 +17,7 @@ One line per tool: what it is for, and what it is not for.
 | `MultiEdit` | Fill several inputs in one call. |
 | `WaitFor` | Block until a UI condition holds. |
 | `Wait` | Plain delay. |
-| `Clipboard` | Read or write clipboard text. |
+| `Clipboard` | Read or write clipboard text, list copied files. |
 | `Notification` | Toast to the user. Use sparingly. |
 | `PowerShell` | Anything a command does better than a GUI: files, processes, services, network, installs. |
 | `FileSystem` | read, write, copy, move, delete, list, search, info. |
