@@ -4,6 +4,7 @@ Natural names like "comma" must work, and bad input must fail before any key is
 pressed.
 """
 
+import ctypes
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,6 +17,13 @@ def _desktop(monkeypatch):
     owner = MagicMock()
     monkeypatch.setattr(service, "get_controller", lambda: owner)
     return Desktop.__new__(Desktop), owner
+
+
+def _use_layout(monkeypatch, keys):
+    """Fake the active keyboard layout: what VkKeyScanW returns for each character."""
+    monkeypatch.setattr(
+        ctypes.windll.user32, "VkKeyScanW", lambda char: keys.get(chr(char.value), -1)
+    )
 
 
 def test_shortcut_rejects_before_any_input(monkeypatch):
@@ -45,8 +53,38 @@ def test_shortcut_rejects_before_any_input(monkeypatch):
         ("alt+(", [0x12, 0x10, 0x39]),
     ],
 )
-def test_shortcut_to_vks(shortcut, expected):
+def test_shortcut_to_vks(monkeypatch, shortcut, expected):
+    _use_layout(monkeypatch, {"a": 0x41, "(": 0x139, ")": 0x130})
     assert service._shortcut_to_vks(shortcut) == expected
+
+
+@pytest.mark.parametrize(
+    ("shortcut", "expected"),
+    [
+        ("ctrl+shift+)", [0x11, 0x10, 0x30]),
+        ("alt+(", [0x12, 0x10, 0x39]),
+        ("ctrl+shift+!", [0x11, 0x10, 0x31]),
+        ("ctrl+?", [0x11, 0x10, 0xBF]),
+        ('ctrl+"', [0x11, 0x10, 0xDE]),
+        ("ctrl+|", [0x11, 0x10, 0xDC]),
+    ],
+)
+def test_shifted_symbols_use_the_us_key_without_latin_letters(monkeypatch, shortcut, expected):
+    # Thai has "(" and ")" on Shift+Z and Shift+X, and no "!".
+    _use_layout(monkeypatch, {"(": 0x15A, ")": 0x158, "?": 0x14D, '"': 0x157})
+    assert service._shortcut_to_vks(shortcut) == expected
+
+
+def test_shifted_symbols_keep_their_key_in_a_latin_layout(monkeypatch):
+    # German has "?" on Shift+\u00df and ")" on Shift+9.
+    _use_layout(monkeypatch, {"a": 0x41, "?": 0x1DB, ")": 0x139})
+    assert service._shortcut_to_vks("ctrl+?") == [0x11, 0x10, 0xDB]
+    assert service._shortcut_to_vks("ctrl+shift+)") == [0x11, 0x10, 0x39]
+
+
+def test_character_outside_the_us_keyboard_is_looked_up_in_the_layout(monkeypatch):
+    _use_layout(monkeypatch, {"\u0e01": 0x44})
+    assert service._shortcut_to_vks("ctrl+\u0e01") == [0x11, 0x44]
 
 
 def test_shortcut_presses_modifiers_then_key_and_releases_in_reverse(monkeypatch):
