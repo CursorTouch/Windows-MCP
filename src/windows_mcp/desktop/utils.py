@@ -20,6 +20,7 @@ __all__ = [
     "as_int_list",
     "find_app_name",
     "find_window_title",
+    "is_program_file",
 ]
 
 
@@ -234,8 +235,37 @@ def _title_parts(title: str) -> list[list[str]]:
     return [_app_words(part) for part in _TITLE_SEPARATOR_RE.split(steady)]
 
 
+def _plain_words(name: str) -> list[str]:
+    # "Chrome browser" and "chrome.exe" are "Google Chrome", and "calc" is "Calculator".
+    words = ["microsoft" if word == "ms" else word for word in _app_words(name)]
+    plain = " ".join(word for word in words if word not in ("app", "browser", "exe", "window"))
+    return _PROGRAM_FILES.get(plain, plain).split()
+
+
+def _program_words(name: str) -> list[str]:
+    # The titles of Word end with "Word", not "Microsoft Word", and "WhatsApp Desktop" and
+    # "Excel 2021" are only "WhatsApp" and "Excel" there.
+    words = _plain_words(name)
+    program = words[1:] if words[:1] in (["microsoft"], ["windows"]) else words
+    while len(program) > 1 and (program[-1] == "desktop" or program[-1].isdigit()):
+        program = program[:-1]
+    return program
+
+
+def is_program_file(file_name: str, name: str) -> bool:
+    """Tell whether *file_name* is the file of the program *name*, e.g. "obs64.exe" of OBS."""
+    program = _program_words(re.sub(r"\d*\.exe$", "", file_name.casefold()))
+    wanted = _program_words(name)
+    if len(wanted) > 1 and wanted[0] in _COMPANIES:
+        wanted = wanted[1:]
+    return bool(program) and "".join(program) == "".join(wanted)
+
+
 def find_window_title(
-    name: str, titles: Iterable[str], browser_titles: Container[str] = ()
+    name: str,
+    titles: Iterable[str],
+    browser_titles: Container[str] = (),
+    program_only: bool = False,
 ) -> str | None:
     """Find the window title that *name* means, or None when there is none.
 
@@ -248,6 +278,8 @@ def find_window_title(
         name: The program or the window title that the caller asked for.
         titles: The titles of the open windows, front first. The front one wins a tie.
         browser_titles: Those of *titles* that belong to a browser.
+        program_only: Leave out windows that only have *name* somewhere in the title, such
+            as a web page about the program.
 
     Returns:
         The matching entry of *titles*, or None.
@@ -261,18 +293,12 @@ def find_window_title(
     words = {title: _app_words(plain_title) for title, plain_title in plain_titles.items()}
     parts = {title: _title_parts(plain_title) for title, plain_title in plain_titles.items()}
     wanted = ["microsoft" if word == "ms" else word for word in _app_words(text)]
-    # "Chrome browser" and "chrome.exe" are "Google Chrome", and "calc" is "Calculator".
-    plain = [word for word in wanted if word not in ("app", "browser", "exe", "window")]
-    plain = _PROGRAM_FILES.get(" ".join(plain), " ".join(plain)).split()
+    plain = _plain_words(text)
     for query in filter(None, (wanted, plain)):
         for title in words:
             if words[title][-len(query) :] == query:
                 return title
-    # The titles of Word end with "Word", not "Microsoft Word", and "WhatsApp Desktop" and
-    # "Excel 2021" are only "WhatsApp" and "Excel" there.
-    program = plain[1:] if plain[:1] in (["microsoft"], ["windows"]) else plain
-    while len(program) > 1 and (program[-1] == "desktop" or program[-1].isdigit()):
-        program = program[:-1]
+    program = _program_words(text)
     for title in words:
         if program and parts[title][-1] == program:
             return title
@@ -287,6 +313,8 @@ def find_window_title(
             *first, last = words[title][start:]
             if "".join(wanted) == "".join(word[0] for word in first) + last:
                 return title
+    if program_only:
+        return None
     for query in filter(None, (wanted, plain)):
         for title in words:
             if _has_words(words[title], query):
