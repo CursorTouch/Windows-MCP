@@ -197,13 +197,15 @@ def find_app_name(name: str, app_names: Iterable[str]) -> str | None:
         found = [app for app, words in apps.items() if words[: len(wanted)] == wanted]
     if found:
         # The name itself first, then "Google Chrome" before "Chrome Remote Desktop", then
-        # "Visual Studio 2026" before "Microsoft Visual Studio Installer".
+        # "Visual Studio 2026" before "Microsoft Visual Studio Installer", then "Windows
+        # PowerShell" before "Developer PowerShell for VS 2022".
         return min(
             found,
             key=lambda app: (
                 apps[app] != wanted,
                 apps[app][0] not in _COMPANIES or apps[app][1:] != wanted,
                 apps[app][: len(wanted)] != wanted,
+                apps[app][0] != "windows" or apps[app][1:] != wanted,
             ),
         )
 

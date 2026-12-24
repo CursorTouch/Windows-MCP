@@ -41,6 +41,7 @@ OTHER_APPS = [
     "Adobe Digital Editions",
     "Adobe Photoshop 2026",
     "Chrome Remote Desktop",
+    "Developer PowerShell for VS 2022",
     "Discord",
     "Git Bash",
     "Git CMD",
@@ -52,6 +53,7 @@ OTHER_APPS = [
     "Visual Studio 2026",
     "Visual Studio Code",
     "VLC media player",
+    "Windows PowerShell",
     "Word",
     "Görev Yöneticisi",
     "Hızlı Yardım",
@@ -126,6 +128,7 @@ def test_a_program_that_is_not_installed_does_not_open_another_one(launch, name:
         ("Windows Calculator", "Calculator"),
         ("7-Zip", "7-Zip File Manager"),
         ("Visual Studio", "Visual Studio 2026"),
+        ("PowerShell", "Windows PowerShell"),
         ("VS Code", "Visual Studio Code"),
         ("VSCode", "Visual Studio Code"),
         ("Power Point", "PowerPoint"),
@@ -142,6 +145,13 @@ def test_a_program_that_is_not_installed_does_not_open_another_one(launch, name:
 )
 def test_the_usual_names_of_a_program_open_it(launch, name: str, app: str) -> None:
     assert launch(name, WINDOWS_APPS + OTHER_APPS)[0] == app
+
+
+def test_powershell_opens_version_7_where_it_is_installed(launch) -> None:
+    installed = ["Windows PowerShell", "PowerShell 7 (x64)"]
+
+    assert launch("PowerShell", installed)[0] == "PowerShell 7 (x64)"
+    assert launch("Windows PowerShell", installed)[0] == "Windows PowerShell"
 
 
 def test_vowel_signs_do_not_split_a_name_into_letters(launch) -> None:
