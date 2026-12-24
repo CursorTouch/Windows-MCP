@@ -150,17 +150,25 @@ _EXTENDED_VKS = frozenset(
 )
 
 
+# The symbols that need Shift on a US keyboard, and the character on the same key without it.
+_US_SHIFTED = dict(zip('~!@#$%^&*()_{}|:"<>?', "`1234567890-[]\\;',./"))
+
+
 def _char_shortcut_vks(char: str) -> tuple[int, list[int]]:
     """Resolve a single character to its VK plus any modifiers it needs.
 
     CharacterCodes covers the unshifted US layout. Characters that need Shift
     (``(`` is Shift+9) go through VkKeyScanW, whose high byte reports the
-    modifiers the layout requires.
+    modifiers the layout requires. A layout without Latin letters (Thai, Russian,
+    Greek) has these symbols on other keys or not at all, so the US key is used there.
     """
     vk = uia.CharacterCodes.get(char)
     if vk is not None:
         return vk, []
-    res = ctypes.windll.user32.VkKeyScanW(ctypes.c_short(ord(char)))
+    key_scan = ctypes.windll.user32.VkKeyScanW
+    if char in _US_SHIFTED and key_scan(ctypes.c_short(ord("a"))) == -1:
+        return uia.CharacterCodes[_US_SHIFTED[char]], [uia.Keys.VK_SHIFT]
+    res = key_scan(ctypes.c_short(ord(char)))
     if res == -1:
         raise ValueError(f"Character {char!r} cannot be typed as a shortcut key")
     modifiers = []
