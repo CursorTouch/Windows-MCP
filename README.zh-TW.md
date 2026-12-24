@@ -939,6 +939,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — 建立者
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — 維護者
+- [@CJstate](https://github.com/CJstate) — 維護者
+- [@thirawat27](https://github.com/thirawat27) — 維護者
 
 ## 👥 貢獻者
 

@@ -1040,6 +1040,8 @@ Stay updated and join our community:
 
 - [@Jeomon](https://github.com/Jeomon) — creator
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — maintainer
+- [@CJstate](https://github.com/CJstate) — maintainer
+- [@thirawat27](https://github.com/thirawat27) — maintainer
 
 ## 👥 Contributors
 

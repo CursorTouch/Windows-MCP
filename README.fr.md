@@ -1028,6 +1028,8 @@ Restez informé et rejoignez notre communauté :
 
 - [@Jeomon](https://github.com/Jeomon) — créateur
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — mainteneur
+- [@CJstate](https://github.com/CJstate) — mainteneur
+- [@thirawat27](https://github.com/thirawat27) — mainteneur
 
 ## 👥 Contributeurs
 

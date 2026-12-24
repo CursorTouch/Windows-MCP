@@ -1013,6 +1013,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — 제작자
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — 메인테이너
+- [@CJstate](https://github.com/CJstate) — 메인테이너
+- [@thirawat27](https://github.com/thirawat27) — 메인테이너
 
 ## 👥 기여자
 

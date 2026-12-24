@@ -1027,6 +1027,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — создатель
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — сопровождающий
+- [@CJstate](https://github.com/CJstate) — сопровождающий
+- [@thirawat27](https://github.com/thirawat27) — сопровождающий
 
 ## 👥 Участники
 

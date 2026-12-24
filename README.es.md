@@ -1027,6 +1027,8 @@ Mantente al día y únete a nuestra comunidad:
 
 - [@Jeomon](https://github.com/Jeomon) — creador
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — mantenedor
+- [@CJstate](https://github.com/CJstate) — mantenedor
+- [@thirawat27](https://github.com/thirawat27) — mantenedor
 
 ## 👥 Colaboradores
 
