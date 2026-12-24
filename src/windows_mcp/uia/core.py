@@ -1583,7 +1583,7 @@ def SendKeys(
         "LCTRL",
         "RCTRL",
         "LCONTROL",
-        "LCONTROL",
+        "RCONTROL",
         "ALT",
         "LALT",
         "RALT",
