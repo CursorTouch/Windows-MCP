@@ -1,0 +1,24 @@
+{
+  "name": "windows-mcp",
+  "description": "Agent skills and MCP packaging for Windows-MCP desktop automation",
+  "owner": {
+    "name": "CursorTouch",
+    "url": "https://github.com/CursorTouch"
+  },
+  "plugins": [
+    {
+      "name": "windows-mcp",
+      "displayName": "Windows-MCP",
+      "source": "./plugins/windows-mcp",
+      "description": "Skills and MCP config for automating Windows desktops with the Windows-MCP server (Screenshot, Snapshot, Click, Type, and related tools).",
+      "category": "development",
+      "keywords": [
+        "windows",
+        "mcp",
+        "desktop",
+        "automation",
+        "ui-automation"
+      ]
+    }
+  ]
+}

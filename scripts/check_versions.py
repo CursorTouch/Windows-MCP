@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Verify that every shipped version string agrees.
 
-The project declares its version in four places, each consumed by a
+The project declares its version in these places, each consumed by a
 different distribution channel:
 
     pyproject.toml              the PyPI package
     uv.lock                     the locked workspace member
     manifest.json               the Claude Desktop extension
     server.json packages[]      the MCP registry's PyPI package entry
+    plugins/windows-mcp/*/plugin.json
+                                the Claude Code and Codex plugin
 
 These drift silently. At the v0.8.5 release `manifest.json` and
 `server.json`'s package entry were both still on 0.8.1, two releases
@@ -80,6 +82,13 @@ def collect_versions(root: Path = REPO_ROOT) -> dict[str, str]:
             raise ValueError(f"server.json packages[{index}] is missing a version field")
         versions[f"server.json:packages[{index}].version"] = package["version"]
 
+    for plugin in (".claude-plugin", ".codex-plugin"):
+        label = f"plugins/windows-mcp/{plugin}/plugin.json"
+        data = json.loads((root / label).read_text(encoding="utf-8"))
+        if "version" not in data:
+            raise ValueError(f"{label} is missing a top-level version field")
+        versions[f"{label}:version"] = data["version"]
+
     return versions
 
 
@@ -126,7 +135,7 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)
         print(
-            "\nAll four files must be bumped together. server.json's top-level "
+            "\nAll these files must be bumped together. server.json's top-level "
             '"version" is intentionally not checked -- it tracks the registry '
             "entry, not the PyPI package.",
             file=sys.stderr,
