@@ -156,6 +156,16 @@ def _covered_windows_note(covered_windows: dict[int, str]) -> str:
     )
 
 
+def _background_browsers_note(background_browsers: dict[int, str]) -> str:
+    listed = ", ".join(_format_failed_window(h, background_browsers) for h in background_browsers)
+    return (
+        f"... [not read: {listed} — a browser that is not in front, because reading it would "
+        "slow it down until it is restarted. To get its elements, set use_dom=True (web page "
+        'only), bring it to the front with the App tool (mode="switch"), or set a region= '
+        "in which it is in front.]"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Semantic tree — full parent-child hierarchy (Option B)
 # ---------------------------------------------------------------------------
@@ -262,11 +272,14 @@ class TreeState:
     failed_handles: list[int] = field(default_factory=list)
     failed_windows: dict[int, str] = field(default_factory=dict)
     covered_windows: dict[int, str] = field(default_factory=dict)
+    background_browsers: dict[int, str] = field(default_factory=dict)
 
     def _capture_notes(self) -> list[str]:
         notes: list[str] = []
         if self.covered_windows:
             notes.append(_covered_windows_note(self.covered_windows))
+        if self.background_browsers:
+            notes.append(_background_browsers_note(self.background_browsers))
         if self.truncated:
             notes.append(_truncation_note(self.element_limit))
         if self.failed_handles:
