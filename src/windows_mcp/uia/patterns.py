@@ -2272,6 +2272,7 @@ PatternConstructors = {
     PatternId.ScrollPattern: ScrollPattern,
     PatternId.SelectionItemPattern: SelectionItemPattern,
     PatternId.SelectionPattern: SelectionPattern,
+    PatternId.SelectionPattern2: SelectionPattern2,
     PatternId.SpreadsheetItemPattern: SpreadsheetItemPattern,
     PatternId.SpreadsheetPattern: SpreadsheetPattern,
     PatternId.StylesPattern: StylesPattern,
