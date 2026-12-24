@@ -31,7 +31,13 @@ def _challenge_headers(resource_metadata_url: str | None, path: str) -> dict[str
     if not resource_metadata_url:
         return {"WWW-Authenticate": "Bearer"}
     # RFC 9728 §3.3 requires the advertised resource to match the requested URI.
-    if path.endswith("/") and resource_metadata_url.endswith(path[:-1]):
+    trimmed = path[:-1]
+    if (
+        trimmed
+        and path.endswith("/")
+        and not resource_metadata_url.endswith("/")
+        and resource_metadata_url.endswith(trimmed)
+    ):
         resource_metadata_url += "/"
     return {"WWW-Authenticate": f'Bearer resource_metadata="{resource_metadata_url}"'}
 
