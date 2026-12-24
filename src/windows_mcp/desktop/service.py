@@ -39,6 +39,7 @@ from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
@@ -58,6 +59,7 @@ import requests
 import logging
 import random
 import ctypes
+import ctypes.wintypes
 import codecs
 import re
 import os
@@ -427,6 +429,7 @@ class Desktop:
                 other_windows_handles.discard(active_window_handle)
             tree_active_window_handle = active_window_handle
             covered_windows: dict[int, str] = {}
+            background_browsers: dict[int, str] = {}
             if screenshot_region:
                 active_window_in_region = (
                     self._filter_window_to_region(active_window, screenshot_region) is not None
@@ -443,8 +446,34 @@ class Desktop:
                         continue
                     if self._is_window_covered(clipped_window, window_boxes):
                         covered_windows[window.handle] = window.name
+                    elif window.is_browser and not use_dom:
+                        background_browsers[window.handle] = window.name
                     else:
                         other_windows_handles.add(window.handle)
+                # A focused window that isn't listed as an app, such as a dialog, is still read.
+                if (
+                    active_window_in_region
+                    and active_window.is_browser
+                    and active_window_handle in windows_handles
+                    and not use_dom
+                ):
+                    background_browsers[active_window_handle] = active_window.name
+                    tree_active_window_handle = None
+                if background_browsers:
+                    # Reading a browser keeps it slower until it is restarted (#660), so read
+                    # only one that is in front in an area the call asks for.
+                    app_windows = [w for w in listed_windows if w.handle in windows_handles]
+                    for area in self._capture_areas(
+                        capture_rect, None if region_rect else display_indices, displays
+                    ):
+                        front = self._front_window(app_windows, area, covered_windows)
+                        if front is None or front.handle not in background_browsers:
+                            continue
+                        del background_browsers[front.handle]
+                        if front.handle == active_window_handle:
+                            tree_active_window_handle = front.handle
+                        else:
+                            other_windows_handles.add(front.handle)
             if tree_window_name is not None:
                 # Walk the windows the caller asked about rather than the focused one.
                 # WaitFor uses this so a condition can match a background window, which
@@ -465,6 +494,7 @@ class Desktop:
                 )
                 for window in matching_windows:
                     covered_windows.pop(window.handle, None)
+                    background_browsers.pop(window.handle, None)
                 if matching_windows:
                     primary = matching_windows[0]
                     tree_active_window_handle = primary.handle
@@ -482,6 +512,7 @@ class Desktop:
                 max_tree_elements=max_tree_elements,
             )
             tree_state.covered_windows = covered_windows
+            tree_state.background_browsers = background_browsers
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
                 failed_set = set(tree_state.failed_handles)
@@ -2616,6 +2647,79 @@ class Desktop:
             return False
         return True
 
+    @classmethod
+    def _capture_areas(
+        cls,
+        capture_rect: uia.Rect,
+        display_indices: list[int] | None,
+        displays: list[uia.DisplayInfo],
+    ) -> list[BoundingBox]:
+        """Return the part of the captured rectangle on each display.
+
+        ``display_indices`` leaves out a display that only lies between two selected ones.
+        """
+        capture_box = cls._rect_to_bounding_box(capture_rect)
+        areas = [
+            cls._clip_bounding_box_to_region(cls._rect_to_bounding_box(display.rect), capture_box)
+            for display in displays
+            if display_indices is None or display.index in display_indices
+        ]
+        return [area for area in areas if area is not None] or [capture_box]
+
+    def _front_window(
+        self, windows: list[Window], area: BoundingBox, covered_windows: dict[int, str]
+    ) -> Window | None:
+        """Return the topmost of ``windows`` in ``area``, except for the covered ones.
+
+        Only ``windows`` can hide each other here, not the taskbar or a host window.
+        """
+        window_boxes = {window.handle: window.bounding_box for window in windows}
+        for window in sorted(windows, key=lambda window: window.depth):
+            if window.handle in covered_windows:
+                continue
+            frame = self._visible_frame(window)
+            visible = None if frame is None else self._clip_bounding_box_to_region(frame, area)
+            if visible is None:
+                continue
+            if not self._is_window_covered(replace(window, bounding_box=visible), window_boxes):
+                return window
+        return None
+
+    @staticmethod
+    def _visible_frame(window: Window) -> BoundingBox | None:
+        """Return where the window is drawn, or None if it isn't.
+
+        The bounding box also has the invisible borders to resize the window. Those of a
+        maximized window reach into the next display.
+        """
+        try:
+            if Desktop._is_cloaked(window.handle):
+                return None
+            if win32gui.GetWindowLong(window.handle, win32con.GWL_EXSTYLE) & (
+                win32con.WS_EX_TRANSPARENT
+            ):
+                return None  # An overlay that clicks go through.
+            DWMWA_EXTENDED_FRAME_BOUNDS = 9
+            rect = ctypes.wintypes.RECT()
+            result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                ctypes.c_void_p(window.handle),
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                ctypes.byref(rect),
+                ctypes.sizeof(rect),
+            )
+            if result == 0 and rect.right > rect.left and rect.bottom > rect.top:
+                return BoundingBox(
+                    left=rect.left,
+                    top=rect.top,
+                    right=rect.right,
+                    bottom=rect.bottom,
+                    width=rect.right - rect.left,
+                    height=rect.bottom - rect.top,
+                )
+        except Exception:
+            logger.debug("Could not read where window %s is drawn", window.handle, exc_info=True)
+        return window.bounding_box
+
     def _filter_windows_to_region(self, windows: list[Window], region: BoundingBox) -> list[Window]:
         filtered_windows: list[Window] = []
         for window in windows:
@@ -2750,4 +2854,5 @@ class Desktop:
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
             covered_windows=dict(tree_state.covered_windows),
+            background_browsers=dict(tree_state.background_browsers),
         )
