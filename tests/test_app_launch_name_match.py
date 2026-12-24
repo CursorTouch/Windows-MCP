@@ -3,7 +3,7 @@
 The name went to a fuzzy match that takes the best score from 70 up, and some other
 program nearly always reaches that: "Microsoft Excel" opened Microsoft Solitaire
 Collection on a PC without Office. Nothing is launched here: the Start menu and
-PowerShell are stand-ins.
+the shell are stand-ins.
 """
 
 import sys
@@ -11,8 +11,8 @@ import sys
 import pytest
 
 if sys.platform == "win32":
+    from windows_mcp.desktop import service
     from windows_mcp.desktop.service import Desktop
-    from windows_mcp.powershell import PowerShellExecutor
 else:
     pytestmark = pytest.mark.skip(reason="Desktop imports Windows-only pywin32 modules")
 
@@ -70,11 +70,11 @@ def launch(monkeypatch: pytest.MonkeyPatch):
     def launch(name: str, installed: list[str]) -> tuple[str | None, str]:
         started: list[str] = []
 
-        def execute_command(command: str, *_: object) -> tuple[str, int]:
-            started.append(command.removeprefix("Start-Process 'shell:AppsFolder\\").rstrip("'"))
-            return "", 0
+        def shell_execute_ex(**kwargs) -> dict:
+            started.append(kwargs["lpFile"].removeprefix("shell:AppsFolder\\"))
+            return {"hInstApp": 42, "hProcess": None}
 
-        monkeypatch.setattr(PowerShellExecutor, "execute_command", staticmethod(execute_command))
+        monkeypatch.setattr(service.shell, "ShellExecuteEx", shell_execute_ex)
         desktop = Desktop.__new__(Desktop)
         apps = {app.lower(): app for app in installed}
         monkeypatch.setattr(desktop, "get_apps_from_start_menu", lambda: apps)
