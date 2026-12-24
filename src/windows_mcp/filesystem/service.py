@@ -417,6 +417,41 @@ def _kind_mismatch(src: Path, dst: Path, verb: str) -> str | None:
     return f'Error: Destination is a file: {dst}. A directory cannot replace a file.'
 
 
+def _copy_tree(src: Path, dst: Path, skipped: list[Path], symlinks: bool = False) -> None:
+    """Copy the directory *src* to *dst* without following links in circles.
+
+    Packages of a pnpm workspace that depend on each other link each other through
+    junctions, and copytree enters those. A link to a folder that is already being copied
+    is left out and added to *skipped*.
+    """
+
+    def circular_links(folder: str, _names: list[str]) -> list[str]:
+        # The entries of scandir know whether they are links without asking for each file.
+        with os.scandir(folder) as entries:
+            links = [
+                Path(entry.path)
+                for entry in entries
+                if entry.is_junction() or (not symlinks and entry.is_symlink())
+            ]
+        if not links:
+            return []
+        entered = {parent.resolve() for parent in links[0].parents}
+        circular = [link for link in links if link.resolve() in entered]
+        skipped.extend(circular)
+        return [link.name for link in circular]
+
+    shutil.copytree(str(src), str(dst), symlinks=symlinks, ignore=circular_links)
+
+
+def _skipped_note(skipped: list[Path]) -> str:
+    """Name the links that _copy_tree left out."""
+    if not skipped:
+        return ''
+    names = ', '.join(str(link) for link in skipped[:5])
+    more = f' and {len(skipped) - 5} more' if len(skipped) > 5 else ''
+    return f'\nNot copied, because they link back to a folder they are in: {names}{more}'
+
+
 def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
     """Copy a file or directory to a new location."""
     src = Path(source).resolve()
@@ -447,11 +482,12 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
             return f'Copied file: {src} -> {dst}{note}'
         elif src.is_dir():
             note = ''
+            skipped: list[Path] = []
             if dst_exists:
-                note = _replace(dst, lambda: shutil.copytree(str(src), str(dst)))
+                note = _replace(dst, lambda: _copy_tree(src, dst, skipped))
             else:
-                shutil.copytree(str(src), str(dst))
-            return f'Copied directory: {src} -> {dst}{note}'
+                _copy_tree(src, dst, skipped)
+            return f'Copied directory: {src} -> {dst}{_skipped_note(skipped)}{note}'
         else:
             return f'Error: Unsupported file type: {src}'
     except PermissionError:
@@ -463,8 +499,10 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
         return f'Error copying: {e}'
 
 
-def _move_or_copy(src: Path, dst: Path) -> bool:
+def _move_or_copy(src: Path, dst: Path, skipped: list[Path]) -> bool:
     """Move *src* to *dst*, but only copy a directory that cannot be renamed.
+
+    Links that the copy leaves out are added to *skipped*.
 
     Returns:
         Whether *src* is still there for the caller to remove. Removing a directory can
@@ -479,7 +517,7 @@ def _move_or_copy(src: Path, dst: Path) -> bool:
         return False
     except OSError:
         # Another volume, or a file in it is in use.
-        shutil.copytree(str(src), str(dst), symlinks=True)
+        _copy_tree(src, dst, skipped, symlinks=True)
         return True
 
 
@@ -531,16 +569,18 @@ def move_path(source: str, destination: str, overwrite: bool = False) -> str:
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
         copied = False
+        skipped: list[Path] = []
 
         def create() -> None:
             nonlocal copied
-            copied = _move_or_copy(src, dst)
+            copied = _move_or_copy(src, dst, skipped)
 
         note = ''
         if dst_exists:
             note = _replace(dst, create)
         else:
             create()
+        note = _skipped_note(skipped) + note
         if copied:
             try:
                 _rmtree(src)

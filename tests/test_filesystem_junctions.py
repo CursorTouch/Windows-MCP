@@ -7,6 +7,7 @@ way) was walked again and again until the path grew too long, and every file
 under it was listed once per round.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -57,6 +58,61 @@ def test_search_finds_each_file_once(workspace: Path) -> None:
         r"packages\a\index.js",
         r"packages\b\index.js",
     ]
+
+
+def _files(root: Path) -> list[str]:
+    """Every file under *root*, also those behind a junction."""
+    return sorted(
+        str(Path(folder, name).relative_to(root))
+        for folder, _, names in os.walk(root)
+        for name in names
+    )
+
+
+def test_copy_does_not_follow_junctions_in_circles(workspace: Path) -> None:
+    copy = workspace / "copy"
+
+    result = service.copy_path(str(workspace / "packages"), str(copy))
+
+    assert result.startswith("Copied directory:"), result
+    assert "Not copied, because they link back to a folder they are in:" in result
+    assert _files(copy) == [
+        r"a\index.js",
+        r"a\node_modules\b\index.js",
+        r"b\index.js",
+        r"b\node_modules\a\index.js",
+    ]
+
+
+def test_copy_still_follows_other_junctions(workspace: Path) -> None:
+    copy = workspace / "copy"
+    (workspace / "app").mkdir()
+    (workspace / "lib").mkdir()
+    (workspace / "lib" / "lib.js").write_text("lib")
+    _junction(workspace / "app" / "lib", workspace / "lib")
+
+    result = service.copy_path(str(workspace / "app"), str(copy))
+
+    assert result == f"Copied directory: {workspace / 'app'} -> {copy}"
+    assert _files(copy) == [r"lib\lib.js"]
+
+
+def test_move_to_another_volume_does_not_follow_junctions_in_circles(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def rename(src: Path, dst: Path) -> None:
+        raise OSError("not on the same volume")
+
+    monkeypatch.setattr(service.os, "rename", rename)
+    source, moved = workspace / "packages", workspace / "moved"
+
+    result = service.move_path(str(source), str(moved))
+
+    assert result.startswith("Moved:"), result
+    assert "Not copied, because they link back to a folder they are in:" in result
+    assert (moved / "a" / "index.js").read_text() == "a"
+    assert (moved / "b" / "index.js").read_text() == "b"
+    assert not source.exists()
 
 
 def test_recursive_list_shows_junctions_without_entering_them(workspace: Path) -> None:
