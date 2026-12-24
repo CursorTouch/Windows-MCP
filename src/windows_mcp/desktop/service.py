@@ -2039,11 +2039,23 @@ class Desktop:
         Python — every window looks childless, and treating that as an overlay
         filters out the entire desktop and leaves the caller blind. A real app
         window always has a title, so require both signals.
+
+        The word "Overlay" in the title is not enough either: "CSS Overlay - Google Chrome"
+        is an app window. It has a title bar, which the overlays of NVIDIA or Steam lack.
         """
         name = element.Name.strip()
         if "Overlay" in name:
-            return True
+            return not self._has_title_bar(element.NativeWindowHandle)
         return not name and len(element.GetChildren()) == 0
+
+    @staticmethod
+    def _has_title_bar(hwnd: int) -> bool:
+        """Whether the window has the title bar style, also if it draws the bar itself."""
+        try:
+            style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        except win32gui.error:
+            return False
+        return style & win32con.WS_CAPTION == win32con.WS_CAPTION
 
     @staticmethod
     def _whole_window_title(hwnd: int) -> str:
