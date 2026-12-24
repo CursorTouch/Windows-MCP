@@ -243,6 +243,146 @@ def test_descendants_of_a_waited_for_program_end_with_it(tag: str) -> None:
         shell.kill()
 
 
+def _wait_for(find):
+    """Return what *find* returns once it isn't None."""
+    deadline = time.monotonic() + 20
+    while (found := find()) is None:
+        assert time.monotonic() < deadline, "a program did not start"
+        time.sleep(0.05)
+    return found
+
+
+def _python_child(pid: int) -> int | None:
+    """Return the PID of the Python program that the process has started."""
+    for child in psutil.Process(pid).children():
+        if child.name().lower() == os.path.basename(PYTHON).lower():
+            return child.pid
+    return None
+
+
+@pytest.mark.parametrize("starter", ["command", "waited"])
+def test_program_started_during_the_kill_ends_too(
+    tag: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starter: str
+) -> None:
+    """The command, or a program it waits for, starts another one after its children were listed."""
+    go, started = tmp_path / "go", tmp_path / "started"
+    late = _sleeper(tag, "late", ready=started)
+    code = (
+        "import os, subprocess, time\n"
+        f"while not os.path.exists({str(go)!r}): time.sleep(0.01)\n"
+        f"subprocess.Popen([{PYTHON!r}, '-c', {late!r}]).wait()"
+    )
+    if starter == "waited":
+        code = f"import subprocess; subprocess.Popen([{PYTHON!r}, '-c', {code!r}]).wait()"
+    shell = subprocess.Popen([PYTHON, "-c", code], creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        # The children of the waited-for program are read twice: first to tell what kind
+        # of program it is, then to end them.
+        pid, reads_left = shell.pid, 1
+        if starter == "waited":
+            pid, reads_left = _wait_for(lambda: _python_child(shell.pid)), 2
+        list_children = psutil.Process.children
+
+        def children(self: psutil.Process, recursive: bool = False) -> list[psutil.Process]:
+            nonlocal reads_left
+            found = list_children(self, recursive)
+            if self.pid == pid:
+                reads_left -= 1
+                if reads_left == 0:
+                    go.touch()
+                    deadline = time.monotonic() + 2
+                    while not started.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+            return found
+
+        monkeypatch.setattr(psutil.Process, "children", children)
+        utils.kill_command_tree(shell.pid)
+        monkeypatch.undo()
+        time.sleep(0.5)
+
+        assert go.exists(), "the children were never listed"
+        assert not _alive(tag, "late"), "a program started during the kill survived"
+    finally:
+        shell.kill()
+
+
+def test_program_of_another_command_is_left_running(
+    tag: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its parent has ended, and a program that the command runs has got the parent's PID."""
+    go = tmp_path / "go"
+    worker = _sleeper(tag, "worker")
+    runner = (
+        "import os, subprocess, time\n"
+        f"while not os.path.exists({str(go)!r}): time.sleep(0.01)\n"
+        f"subprocess.Popen([{PYTHON!r}, '-c', {worker!r}]).wait()"
+    )
+    code = f"import subprocess; subprocess.Popen([{PYTHON!r}, '-c', {runner!r}]).wait()"
+    shell = subprocess.Popen([PYTHON, "-c", code], creationflags=subprocess.CREATE_NO_WINDOW)
+    other = None
+    try:
+        runner_pid = _wait_for(lambda: _python_child(shell.pid))
+        other = subprocess.Popen(
+            [PYTHON, "-c", _sleeper(tag, "other")], creationflags=subprocess.CREATE_NO_WINDOW
+        )
+        time.sleep(0.1)  # The worker starts later than the other program.
+        go.touch()
+        worker_pid = _wait_for(lambda: _python_child(runner_pid))
+        parents = psutil._ppid_map
+        monkeypatch.setattr(psutil, "_ppid_map", lambda: {**parents(), other.pid: worker_pid})
+        utils.kill_command_tree(shell.pid)
+        monkeypatch.undo()
+        time.sleep(0.5)
+
+        assert other.poll() is None, "a program of another command was ended"
+        assert not psutil.pid_exists(worker_pid)
+    finally:
+        shell.kill()
+        if other is not None:
+            other.kill()
+
+
+@pytest.mark.parametrize("error", [psutil.AccessDenied(1), OSError(22, "Not a psutil error")])
+@pytest.mark.parametrize("action", ["suspend", "kill"])
+def test_program_is_not_left_suspended(
+    tag: str, monkeypatch: pytest.MonkeyPatch, action: str, error: Exception
+) -> None:
+    """It ends if it can't be suspended, and goes on if it can't be ended."""
+
+    def fail(self: psutil.Process) -> None:
+        raise error
+
+    shell = subprocess.Popen(
+        [PYTHON, "-c", _sleeper(tag, "command")], creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    try:
+        monkeypatch.setattr(psutil.Process, action, fail)
+        utils.kill_command_tree(shell.pid)
+        monkeypatch.undo()
+        if action == "suspend":
+            shell.wait(timeout=10)
+        else:
+            assert psutil.Process(shell.pid).status() == psutil.STATUS_RUNNING
+    finally:
+        shell.kill()
+
+
+def test_command_ends_after_an_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    child = f"import subprocess; subprocess.Popen([{PYTHON!r}, '-c', 'input()']).wait()"
+    shell = subprocess.Popen(
+        [PYTHON, "-c", child], stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    try:
+        _wait_for(lambda: _python_child(shell.pid))
+        monkeypatch.setattr(utils, "_runs_on_its_own", lambda process: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            utils.kill_command_tree(shell.pid)
+        shell.wait(timeout=10)
+    finally:
+        shell.kill()
+        shell.stdin.close()
+
+
 def test_missing_process_is_ignored() -> None:
     finished = subprocess.Popen([PYTHON, "-c", "pass"], creationflags=subprocess.CREATE_NO_WINDOW)
     finished.wait()

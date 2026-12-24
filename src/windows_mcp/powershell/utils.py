@@ -151,6 +151,41 @@ def _runs_on_its_own(process: psutil.Process) -> bool:
     return _is_gui_program(process)
 
 
+def _suspend(process: psutil.Process) -> None:
+    """Keep the process from starting another program after its children were listed."""
+    try:
+        process.suspend()
+    except (OSError, psutil.Error):
+        logger.debug("Could not suspend %d", process.pid, exc_info=True)
+
+
+def _resume(process: psutil.Process) -> None:
+    """Let a process that couldn't be ended go on, rather than hang for good."""
+    try:
+        process.resume()
+    except (OSError, psutil.Error):
+        logger.debug("Could not resume %d", process.pid, exc_info=True)
+
+
+def _suspend_tree(process: psutil.Process) -> list[psutil.Process]:
+    """Suspend the process and its descendants, and return all of them.
+
+    Each process is asked for its own children. ``children(recursive=True)`` can also
+    return a program of another command, if its parent has ended and a descendant of
+    *process* has got the PID of that parent.
+    """
+    _suspend(process)
+    tree = [process]
+    try:
+        children = process.children()
+    except (OSError, psutil.Error):
+        logger.debug("Could not list the processes of %d", process.pid, exc_info=True)
+        children = []
+    for child in children:
+        tree += _suspend_tree(child)
+    return tree
+
+
 def kill_command_tree(pid: int) -> None:
     """End a timed-out command and the console programs it runs (#584).
 
@@ -167,29 +202,30 @@ def kill_command_tree(pid: int) -> None:
     """
     try:
         root = psutil.Process(pid)
+        _suspend(root)
         children = root.children()
     except psutil.NoSuchProcess:
         return
-    except psutil.Error:
+    except (OSError, psutil.Error):
         logger.debug("Could not list the processes of %d", pid, exc_info=True)
         children = []
     victims = [root]
-    for child in children:
-        if _runs_on_its_own(child):
-            logger.debug("Leaving %d running after the timeout", child.pid)
-            continue
-        victims.append(child)
-        try:
-            victims.extend(child.children(recursive=True))
-        except psutil.Error:
-            pass
-    for victim in victims:
-        try:
-            victim.kill()
-        except psutil.NoSuchProcess:
-            pass
-        except psutil.Error:
-            logger.debug("Could not end %d", victim.pid, exc_info=True)
+    try:
+        for child in children:
+            if _runs_on_its_own(child):
+                logger.debug("Leaving %d running after the timeout", child.pid)
+                continue
+            victims += _suspend_tree(child)
+    finally:
+        # Whatever happens, nothing stays suspended.
+        for victim in victims:
+            try:
+                victim.kill()
+            except psutil.NoSuchProcess:
+                pass
+            except (OSError, psutil.Error):
+                logger.debug("Could not end %d", victim.pid, exc_info=True)
+                _resume(victim)
 
 
 #: How long to keep reading the output pipes after the process has exited. A
