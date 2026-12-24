@@ -2,6 +2,7 @@ from windows_mcp.desktop.utils import (
     as_bool,
     find_app_name,
     find_window_title,
+    is_program_file,
     normalize_window_title,
     repair_surrogates,
     resolve_known_folder_guid_path,
@@ -41,7 +42,7 @@ from typing import Literal
 from markdownify import MarkdownConverter
 from fuzzywuzzy import process
 from time import sleep, time, perf_counter
-from psutil import Process
+from psutil import Process, pid_exists
 import math
 import win32process
 import win32api
@@ -728,10 +729,9 @@ class Desktop:
         if not window_list:
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        titles = [window.name for window in window_list]
-        browser_titles = {window.name for window in window_list if window.is_browser}
-        title = find_window_title(name, titles, browser_titles)
-        if title is None:
+        window = self._match_window(name, window_list)
+        if window is None:
+            titles = [window.name for window in window_list]
             message = f"Application {name.title()} not found."
             similar = process.extractBests(
                 name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
@@ -740,8 +740,79 @@ class Desktop:
                 listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
                 message += f" Similar windows: {repair_surrogates(listed)}."
             return None, message + self._host_windows_suffix()
+        return window, ""
+
+    @staticmethod
+    def _match_window(
+        name: str, windows: list[Window], program_only: bool = False
+    ) -> Window | None:
+        """Return the window that *name* means, as find_window_title decides, or None."""
+        titles = [window.name for window in windows]
+        browser_titles = {window.name for window in windows if window.is_browser}
+        title = find_window_title(name, titles, browser_titles, program_only)
         # Windows can have the same title. The list is in z-order, so this is the front one.
-        return window_list[titles.index(title)], ""
+        return None if title is None else windows[titles.index(title)]
+
+    def _wait_for_launched_window(
+        self,
+        name: str,
+        pid: int,
+        open_before: set[int],
+        front_before: int,
+        new_window_time: float = 3.0,
+        timeout: float = 10.0,
+    ) -> int | None:
+        """Return the handle of the window that launching *name* opened or brought back.
+
+        Args:
+            name: The program that was launched.
+            pid: The process that the launch started, or 0 if it is not known.
+            open_before: The handles of the windows open before the launch.
+            front_before: The handle of the window in front before the launch, or 0.
+            new_window_time: Seconds to wait for a new window before one that the program
+                had open already counts.
+            timeout: Seconds to wait for any window.
+        """
+        start = perf_counter()
+        while True:
+            waited = perf_counter() - start
+            windows, _ = self.get_windows()
+            for window in windows:
+                if pid and window.process_id == pid:
+                    return window.handle
+
+            # Store apps have no process ID here, and some programs hand over to another
+            # process: look for the window by its title.
+            front = win32gui.GetForegroundWindow()
+            changed = [
+                window
+                for window in windows
+                if window.handle not in open_before
+                or (window.handle == front and front_before and front != front_before)
+            ]
+            window = self._match_window(name, changed)
+            # A program that is open already can still open a second window, and one whose
+            # process is running has yet to open its own.
+            if window is None and (
+                waited >= timeout or (waited >= new_window_time and not (pid and pid_exists(pid)))
+            ):
+                # A window that was there already only counts if it is one of the program: a
+                # page or a file with the name in its title says nothing about the launch. The
+                # process tells for titles that go on after the name, such as "Adobe Photoshop
+                # 2026".
+                window = self._match_window(name, windows, program_only=True) or self._match_window(
+                    name,
+                    [
+                        w
+                        for w in windows
+                        if is_program_file(_window_process_name(w.handle) or "", name)
+                    ],
+                )
+            if window is not None:
+                return window.handle
+            if waited >= timeout:
+                return None
+            sleep(0.25)
 
     def _host_windows_suffix(self) -> str:
         """Return the "Not listed" note to add when a window could not be found by name.
@@ -801,29 +872,21 @@ class Desktop:
     ):
         match mode:
             case "launch":
+                open_before = set(self.get_controls_handles())
+                front_before = win32gui.GetForegroundWindow()
                 response, status, pid = self.launch_app(name)
                 if status != 0:
                     return response
 
-                # Smart wait using UIA Exists (avoids manual Python loops)
-                window = None
-                if pid > 0:
-                    by_pid = uia.WindowControl(ProcessId=pid)
-                    if by_pid.Exists(maxSearchSeconds=10):
-                        window = by_pid
-
-                if window is None:
-                    # Fallback: Regex search for the window title
-                    safe_name = re.escape(name)
-                    by_name = uia.WindowControl(RegexName=f"(?i).*{safe_name}.*")
-                    if by_name.Exists(maxSearchSeconds=10):
-                        window = by_name
-
-                if window is None:
-                    return f"Launching {name.title()} sent, but window not detected yet."
+                handle = self._wait_for_launched_window(name, pid, open_before, front_before)
+                if handle is None:
+                    return (
+                        f"Launching {name.title()} sent, but window not detected yet."
+                        f"{self._host_windows_suffix()}"
+                    )
                 # Windows may open the new window behind the current foreground window. Say so:
                 # the next Click or Type would otherwise reach whatever is in front of it.
-                if not self._wait_until_foreground(window.NativeWindowHandle):
+                if not self._wait_until_foreground(handle):
                     return (
                         f"{name.title()} launched, but its window is not in the foreground. "
                         f'Use App(mode="switch", name="{name}") before typing or clicking.'
