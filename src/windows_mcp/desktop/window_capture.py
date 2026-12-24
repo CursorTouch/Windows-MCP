@@ -7,6 +7,7 @@ window that stops responding during rendering cannot block the server.
 import ctypes
 import subprocess
 import sys
+import time
 from pathlib import Path
 from collections.abc import Callable
 from ctypes import wintypes
@@ -25,6 +26,10 @@ __all__ = ["WindowCapture", "capture_window", "open_menus_of", "union_box"]
 
 #: A program that does not answer a message for this long is treated as hung.
 _ANSWER_TIMEOUT_MS = 2000
+#: Longest time for one window or menu to draw itself.
+_DRAW_TIMEOUT = 3.0
+#: Longest time for a whole call: the window and every open menu, asked and drawn.
+_CALL_TIMEOUT = 5.0
 #: A submenu touches the menu it belongs to. Menus further away belong to something else.
 _MENU_GAP = 4
 _PER_MONITOR_AWARE = 2
@@ -97,14 +102,16 @@ def union_box(boxes: list[BoundingBox]) -> BoundingBox:
     )
 
 
-def is_hung(handle: int) -> bool:
+def is_hung(handle: int, deadline: float) -> bool:
     """True if the program of a window does not handle messages right now.
 
     Windows itself only says so after about 5 seconds (IsHungAppWindow), and PrintWindow would
-    already block before that. A program that is fine answers within a millisecond.
+    already block before that. A program that is fine answers within a millisecond. *deadline* is
+    the end of the whole call (:func:`time.monotonic`); it shortens the wait, but not to zero.
     """
     if _user32.IsHungAppWindow(handle):
         return True
+    remaining_ms = int(1000 * (deadline - time.monotonic()))
     ctypes.set_last_error(0)
     if _user32.SendMessageTimeoutW(
         handle,
@@ -112,7 +119,7 @@ def is_hung(handle: int) -> bool:
         0,
         0,
         win32con.SMTO_ABORTIFHUNG,
-        _ANSWER_TIMEOUT_MS,
+        max(1, min(_ANSWER_TIMEOUT_MS, remaining_ms)),
         ctypes.byref(ctypes.c_size_t()),
     ):
         return False
@@ -140,29 +147,35 @@ def _own_size(handle: int, width: int, height: int) -> tuple[int, int]:
     return round(width * factor), round(height * factor)
 
 
-def _print_window(handle: int, width: int, height: int) -> Image.Image | None:
+def _print_window(handle: int, width: int, height: int, deadline: float) -> Image.Image | None:
     """Render in a disposable process because PrintWindow has no timeout."""
     if width <= 0 or height <= 0:
         return None
     worker = Path(__file__).with_name("_print_worker.py")
+    timeout = min(_DRAW_TIMEOUT, deadline - time.monotonic())
     try:
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(worker.name, 0)
         result = subprocess.run(
             [sys._base_executable, "-I", "-S", str(worker), str(handle), str(width), str(height)],
+            # Not the server's own stdin: over stdio a read can be pending on that pipe, and
+            # Python then hangs while it starts.
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            timeout=3.0,
+            timeout=timeout,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except subprocess.TimeoutExpired as error:
-        raise ValueError("The window did not finish drawing within three seconds.") from error
+        raise ValueError("The window did not finish drawing in time.") from error
     if result.returncode or len(result.stdout) != width * height * 4:
         return None
     return Image.frombytes("RGB", (width, height), result.stdout, "raw", "BGRX")
 
 
-def _draw_window(handle: int, frame: BoundingBox) -> Image.Image | None:
+def _draw_window(handle: int, frame: BoundingBox, deadline: float) -> Image.Image | None:
     """Return the visible frame of a window as it draws itself, in screen pixels."""
     left, top, right, bottom = win32gui.GetWindowRect(handle)
-    image = _print_window(handle, *_own_size(handle, right - left, bottom - top))
+    image = _print_window(handle, *_own_size(handle, right - left, bottom - top), deadline)
     if image is None:
         return None
     if image.size != (right - left, bottom - top):
@@ -177,11 +190,11 @@ def _is_blank(image: Image.Image) -> bool:
 
 
 def _capture_one(
-    window: WindowInfo, grab_screen: GrabScreen, *, hung: bool
+    window: WindowInfo, grab_screen: GrabScreen, *, hung: bool, deadline: float
 ) -> tuple[Image.Image, bool]:
     """Prefer window pixels. Read the screen only when the target is unobstructed."""
     if not hung:
-        image = _draw_window(window.handle, window.bounding_box)
+        image = _draw_window(window.handle, window.bounding_box, deadline)
         if image is not None and not _is_blank(image):
             return image, False
     if window.visible_percent < 100 or not is_fully_visible(window):
@@ -236,7 +249,8 @@ def capture_window(
 ) -> WindowCapture:
     """Take a picture of one window with its open menus, without changing the desktop.
 
-    Try a minimized window at its normal size without showing or activating it.
+    Try a minimized window at its normal size without showing or activating it. All waiting for
+    the program together takes at most ``_CALL_TIMEOUT`` seconds, however many menus are open.
 
     Args:
         window: The window to capture, from :func:`list_windows`.
@@ -249,18 +263,19 @@ def capture_window(
     Raises:
         ValueError: If no picture of the window can be taken. The message says why.
     """
+    deadline = time.monotonic() + _CALL_TIMEOUT
     minimized = window.status == Status.MINIMIZED
-    hung = is_hung(window.handle)
+    hung = is_hung(window.handle, deadline)
     if hung and (minimized or window.visible_percent < 100):
         # The screen still shows the last state of a hung program, but only where nothing covers
         # it. A picture of other windows would mislead.
         raise ValueError(f"{_describe(window)} is not answering right now. Try again in a moment.")
     if not minimized:
-        return _capture_shown(window, windows, grab_screen, hung=hung)
+        return _capture_shown(window, windows, grab_screen, hung=hung, deadline=deadline)
 
     left, top, right, bottom = win32gui.GetWindowPlacement(window.handle)[4]
     width, height = right - left, bottom - top
-    image = _print_window(window.handle, width, height)
+    image = _print_window(window.handle, width, height, deadline)
     if image is None or _is_blank(image) or _shows_only_a_title_bar(image):
         raise ValueError(_cannot_show(window))
     box = BoundingBox(left=0, top=0, right=width, bottom=height, width=width, height=height)
@@ -292,9 +307,10 @@ def _capture_shown(
     grab_screen: GrabScreen,
     *,
     hung: bool,
+    deadline: float,
 ) -> WindowCapture:
     """Capture a window that is not minimized, with its open menus on top."""
-    image, from_screen = _capture_one(window, grab_screen, hung=hung)
+    image, from_screen = _capture_one(window, grab_screen, hung=hung, deadline=deadline)
     if _is_blank(image):
         raise ValueError(f"{_describe(window)} shows nothing that can be captured right now.")
     notes = []
@@ -311,7 +327,8 @@ def _capture_shown(
             image, (window.bounding_box.left - box.left, window.bounding_box.top - box.top)
         )
         for menu in reversed(menus):  # Back to front.
-            menu_image, _ = _capture_one(menu, grab_screen, hung=hung or is_hung(menu.handle))
+            menu_hung = hung or is_hung(menu.handle, deadline)
+            menu_image, _ = _capture_one(menu, grab_screen, hung=menu_hung, deadline=deadline)
             canvas.paste(
                 menu_image, (menu.bounding_box.left - box.left, menu.bounding_box.top - box.top)
             )

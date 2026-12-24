@@ -1,5 +1,7 @@
 """Check rendering, passive capture, menus and display scaling."""
 
+import subprocess
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -56,7 +58,7 @@ def win(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Fakes the window manager: which programs hang, what windows draw, what was shown."""
     state = SimpleNamespace(hung=set(), drawings={}, drawn=[], shown=[], windows=[])
 
-    def draw(handle: int, frame: BoundingBox) -> Image.Image | None:
+    def draw(handle: int, frame: BoundingBox, deadline: float) -> Image.Image | None:
         assert handle not in state.hung, "PrintWindow would block on a hung program"
         state.drawn.append(handle)
         drawing = state.drawings.get(handle, BLUE)
@@ -72,7 +74,7 @@ def win(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
     monkeypatch.setattr(window_capture, "_user32", user32)
     monkeypatch.setattr(window_capture, "_draw_window", draw)
-    monkeypatch.setattr(window_capture, "is_hung", lambda handle: handle in state.hung)
+    monkeypatch.setattr(window_capture, "is_hung", lambda handle, _: handle in state.hung)
     monkeypatch.setattr(window_capture, "is_fully_visible", lambda w: w.visible_percent == 100)
     return state
 
@@ -157,7 +159,7 @@ class TestHungProgram:
         monkeypatch.setattr(window_capture, "_user32", user32)
         monkeypatch.setattr(window_capture.ctypes, "get_last_error", lambda: error)
 
-        assert window_capture.is_hung(1) is expected
+        assert window_capture.is_hung(1, time.monotonic() + 5) is expected
 
         if not windows_says_hung:
             _, message, *_, flags, timeout, _ = user32.SendMessageTimeoutW.call_args.args
@@ -239,21 +241,21 @@ class TestDrawing:
         monkeypatch.setattr(window_capture, "_own_size", lambda _, width, height: (width, height))
         monkeypatch.setattr(window_capture, "_print_window", lambda *_: drawn)
 
-        image = window_capture._draw_window(1, box(100, 100, 500, 400))
+        image = window_capture._draw_window(1, box(100, 100, 500, 400), 0.0)
 
         assert (image.size, image.getcolors()) == ((400, 300), [(400 * 300, BLUE)])
 
     def test_program_enlarged_by_windows_is_drawn_small_and_enlarged(self, monkeypatch) -> None:
         sizes = []
 
-        def print_window(_, width: int, height: int) -> Image.Image:
+        def print_window(_, width: int, height: int, deadline: float) -> Image.Image:
             sizes.append((width, height))
             return Image.new("RGB", (width, height), BLUE)
 
         monkeypatch.setattr(window_capture, "_own_size", lambda *_: (276, 205))
         monkeypatch.setattr(window_capture, "_print_window", print_window)
 
-        image = window_capture._draw_window(1, box(100, 100, 500, 400))
+        image = window_capture._draw_window(1, box(100, 100, 500, 400), 0.0)
 
         assert (sizes, image.size) == ([(276, 205)], (400, 300))
 
@@ -283,6 +285,56 @@ class TestDrawing:
         monkeypatch.setattr(window_capture.win32api, "MonitorFromWindow", lambda *_: 1)
 
         assert window_capture._own_size(1, 900, 600) == expected
+
+
+class TestTimeLimit:
+    """One deadline for the whole call, however many menus are open."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(window_capture.time, "monotonic", lambda: clock.now)
+        return clock
+
+    def test_window_and_menus_share_one_deadline(self, monkeypatch, clock) -> None:
+        waits = []
+
+        def answer(*args) -> int:
+            waits.append(args[5] / 1000)
+            clock.now += min(1.5, waits[-1])
+            return 1
+
+        def run(command, *, timeout, **_) -> SimpleNamespace:
+            waits.append(timeout)
+            clock.now += min(1.5, timeout)
+            width, height = int(command[-2]), int(command[-1])
+            pixels = picture(width, height, BLUE).convert("RGBA").tobytes()
+            return SimpleNamespace(returncode=0, stdout=pixels)
+
+        user32 = SimpleNamespace(IsHungAppWindow=lambda _: False, SendMessageTimeoutW=answer)
+        monkeypatch.setattr(window_capture, "_user32", user32)
+        monkeypatch.setattr(window_capture.subprocess, "run", run)
+        monkeypatch.setattr(window_capture, "_own_size", lambda _, width, height: (width, height))
+        monkeypatch.setattr(
+            window_capture.win32gui, "GetWindowRect", lambda _: (100, 100, 500, 400)
+        )
+        target = window(1, z_order=9)
+        menus = [window(n, z_order=n, is_menu=True) for n in (2, 3, 4)]
+
+        with pytest.raises(ValueError, match="did not finish drawing in time"):
+            capture_window(target, [*menus, target], screen)
+
+        # Window: asked, drawn. First menu: asked, drawn with what is left. Second menu: only asked.
+        assert waits == pytest.approx([2.0, 3.0, 2.0, 0.5, 0.001])
+        assert clock.now == pytest.approx(105.001)
+
+    def test_worker_does_not_inherit_the_stdin_of_the_server(self, monkeypatch) -> None:
+        run = MagicMock(return_value=SimpleNamespace(returncode=1, stdout=b""))
+        monkeypatch.setattr(window_capture.subprocess, "run", run)
+
+        assert window_capture._print_window(1, 40, 30, time.monotonic() + 5) is None
+
+        assert run.call_args.kwargs["stdin"] is subprocess.DEVNULL
 
 
 class TestPrintWindow:
