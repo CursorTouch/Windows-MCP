@@ -50,6 +50,7 @@ def ps_quote_for_xml(value: str) -> str:
 # write to the same handle in plain text, so their output can sit between the
 # "#< CLIXML" marker and the <Objs> document.
 _CLIXML_MARKER = "#< CLIXML"
+_CLIXML_MARKER_LINE = re.compile(re.escape(_CLIXML_MARKER) + r"(?:\r?\n)?")
 _CLIXML_DOCUMENT = re.compile(r"<Objs\b.*?</Objs>", re.DOTALL)
 _CLIXML_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
 # What a PowerShell console prints before the message of these records. Unlike
@@ -91,7 +92,7 @@ def decode_clixml(text: str) -> str:
             return match.group(0)
         return "".join(_clixml_record(node) for node in root if node.tag.rpartition("}")[2] == "S")
 
-    text = text.replace(_CLIXML_MARKER + "\r\n", "", 1).replace(_CLIXML_MARKER, "", 1)
+    text = _CLIXML_MARKER_LINE.sub("", text, count=1)
     return _CLIXML_DOCUMENT.sub(records, text)
 
 
