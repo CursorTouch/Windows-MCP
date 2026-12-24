@@ -53,7 +53,7 @@
           }
         },
         "PowerShell": {
-          "description": "Run a PowerShell command. Keywords: shell, run, execute, cmd, terminal, script. Ask the user before commands that disturb their desktop, unless they already agreed. Output beyond max_output is cut to its head and tail with a marker saying how much was omitted. A timeout reports 'Status Code: timed out' and includes whatever was printed; it ends the console programs the command started, not GUI programs launched to run on their own."
+          "description": "Run a PowerShell command. Keywords: shell, run, execute, cmd, terminal, script, background, job, poll. Ask the user before commands that disturb their desktop, unless they already agreed. Output beyond max_output is cut to its head and tail with a marker saying how much was omitted. A timeout reports 'Status Code: timed out' and includes whatever was printed; it ends the console programs the command started, not GUI programs launched to run on their own. Set background=True to start a detached job and return its job_id; job_id alone shows the head and tail of its log, job_id with offset pages through it (pass the next offset from the previous answer), list jobs by omitting command and job_id, or end it with job_id and kill=True."
         },
         "Process": {
           "description": "List or kill processes. Keywords: process, task manager, running tasks, kill, terminate, PID, CPU, memory. mode=\"list\" filters, sorts and limits the listing; mode=\"kill\" terminates by PID or name, and a PID is safer. Ask the user before ending one of their programs, unless they already agreed."
