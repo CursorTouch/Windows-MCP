@@ -32,6 +32,7 @@ LANGS = {
     "de": "Deutsch",
     "fr": "Français",
     "ru": "Русский",
+    "ar": "العربية",
     "th": "ไทย",
 }
 

@@ -10,6 +10,10 @@ class Browser(Enum):
     CHROME = "chrome"
     EDGE = "msedge"
     FIREFOX = "firefox"
+    BRAVE = "brave"
+    COMET = "comet"
+    OPERA = "opera"
+    VIVALDI = "vivaldi"
 
     @classmethod
     def has_process(cls, process_name: str) -> bool:

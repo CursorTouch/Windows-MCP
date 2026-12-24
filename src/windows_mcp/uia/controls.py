@@ -13,6 +13,7 @@ This means that the code can be freely copied and distributed, and costs nothing
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -40,6 +41,11 @@ MAX_PATH = 260
 DEBUG_SEARCH_TIME = False
 DEBUG_EXIST_DISAPPEAR = False
 S_OK = 0
+
+logger = logging.getLogger(__name__)
+_MAX_SIBLING_WALK = 10_000
+_MAX_WORD_STEPS = 50_000
+_WORD_PROGRESS_CHECK_INTERVAL = 100
 
 IsPy38OrHigher = sys.version_info[:2] >= (3, 8)
 IsNT6orHigher = os.sys.getwindowsversion().major >= 6
@@ -339,14 +345,16 @@ class Control:
     @staticmethod
     def CreateControlFromElement(
         element: "ctypes.POINTER(IUIAutomationElement)",
+        useCache: bool = False,
     ) -> "Control" | None:
         """
         Create a concreate `Control` from a com type `IUIAutomationElement`.
         element: `ctypes.POINTER(IUIAutomationElement)`.
+        useCache: bool, take the control type from the element's cache instead of asking the application.
         Return a subclass of `Control`, an instance of the control's real type.
         """
         if element:
-            controlType = element.CurrentControlType
+            controlType = element.CachedControlType if useCache else element.CurrentControlType
             if controlType in ControlConstructors:
                 return ControlConstructors[controlType](element=element)
             else:
@@ -1254,15 +1262,42 @@ class Control:
         for visibleRange in textPattern.GetVisibleRanges():
             wordRange = visibleRange.Clone()
             wordRange.ExpandToEnclosingUnit(TextUnit.Word, waitTime=0)
-            while wordRange.CompareEndpoints(
-                TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
-            ) < 0:
+            checkpoint = None
+            for step in range(_MAX_WORD_STEPS):
+                if (
+                    wordRange.CompareEndpoints(
+                        TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
+                    )
+                    >= 0
+                ):
+                    break
                 text = wordRange.GetText(-1).strip()
                 if text:
                     yield text, wordRange
                 moved = wordRange.Move(TextUnit.Word, 1, waitTime=0)
-                if moved == 0:
+                if moved <= 0:
                     break
+                if (step + 1) % _WORD_PROGRESS_CHECK_INTERVAL == 0:
+                    if (
+                        checkpoint is not None
+                        and wordRange.CompareEndpoints(
+                            TextPatternRangeEndpoint.Start,
+                            checkpoint,
+                            TextPatternRangeEndpoint.Start,
+                        )
+                        <= 0
+                    ):
+                        logger.warning(
+                            "TextRange.Move stopped advancing in _iter_word_ranges after %d steps; aborting.",
+                            step + 1,
+                        )
+                        break
+                    checkpoint = wordRange.Clone()
+            else:
+                logger.warning(
+                    "Word step cap (%d) exceeded in _iter_word_ranges; aborting.",
+                    _MAX_WORD_STEPS,
+                )
 
     def GetAllWordBoundingBoxes(self) -> List[Tuple[str, List[Rect]]] | None:
         """
@@ -1621,21 +1656,30 @@ class Control:
         """
         if not forward:
             prev = self
-            while True:
+            for _ in range(_MAX_SIBLING_WALK):
                 prev = prev.GetPreviousSiblingControl()
-                if prev:
-                    if condition(prev):
-                        return prev
-                else:
+                if not prev:
                     break
-        next_ = self
-        while True:
-            next_ = next_.GetNextSiblingControl()
-            if next_:
-                if condition(next_):
-                    return next_
+                if condition(prev):
+                    return prev
             else:
+                logger.warning(
+                    "Sibling walk cap (%d) exceeded in GetSiblingControl (previous).",
+                    _MAX_SIBLING_WALK,
+                )
+        next_ = self
+        for _ in range(_MAX_SIBLING_WALK):
+            next_ = next_.GetNextSiblingControl()
+            if not next_:
                 break
+            if condition(next_):
+                return next_
+        else:
+            logger.warning(
+                "Sibling walk cap (%d) exceeded in GetSiblingControl (next).",
+                _MAX_SIBLING_WALK,
+            )
+        return None
 
     def GetChildren(self) -> List["Control"]:
         """
@@ -1645,9 +1689,17 @@ class Control:
             return self._FindChildren()
         children = []
         child = self.GetFirstChildControl()
-        while child:
+        for _ in range(_MAX_SIBLING_WALK):
+            if not child:
+                break
             children.append(child)
             child = child.GetNextSiblingControl()
+        else:
+            if child:
+                logger.warning(
+                    "Sibling walk cap (%d) exceeded in GetChildren; truncating children.",
+                    _MAX_SIBLING_WALK,
+                )
         if not children and _ViewWalkerState.should_probe():
             # The RawViewWalker returns nothing for every element on some
             # configurations (observed on Windows ARM64 running x86-emulated

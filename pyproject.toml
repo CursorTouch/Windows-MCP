@@ -22,7 +22,7 @@ dependencies = [
     "click>=8.2.1",
     "comtypes>=1.4.15",
     "dxcam>=0.3.0",
-    "fastmcp>=3.0",
+    "fastmcp>=4.2",
     "fuzzywuzzy>=0.18.0",
     "markdownify>=1.1.0",
     "pillow>=11.2.1",
@@ -62,6 +62,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "windows_mcp.language" = ["*.json"]
+"windows_mcp" = ["skills/README.md", "skills/*/SKILL.md", "skills/*/references/*.md"]
 
 [tool.ruff]
 line-length = 100

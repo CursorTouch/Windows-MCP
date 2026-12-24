@@ -26,7 +26,6 @@ def refresh_deadline(owner: Any, now: float, fault=None) -> None:
             owner._suppress = True
             if not current():
                 owner._suppress = False
-                owner._deadline = 0.0
                 owner.input_ledger.block_new()
         else:
             owner._suppress = False
@@ -94,6 +93,28 @@ def run_control_worker(owner: Any, interactive_desktop: Callable[[], bool]) -> N
         if owner._stop.is_set():
             return
         try:
+            now = time.monotonic()
+            # A server started while the workstation was locked has no input
+            # monitor yet; bring it up once a desktop is available (#710).
+            # Attempting it at most once per _FAULT_INTERVAL also keeps a
+            # locked desktop or a monitor that fails to start from spinning
+            # the worker: _fail_open() wakes it, and the next attempt still
+            # waits for the interval. (#710)
+            missing_monitor = owner._thread is None or not owner._thread.is_alive()
+            if missing_monitor and (
+                health_done is None or now >= health_done + _FAULT_INTERVAL
+            ):
+                if interactive_desktop():
+                    if owner._ensure_monitor():
+                        # Probe health immediately so the recovered monitor can
+                        # reopen the lease without waiting another interval.
+                        health_done = None
+                    else:
+                        health_done = now
+                        owner._mark_unavailable()
+                        continue
+                else:
+                    health_done = now
             # Fault cleanup takes precedence over queued work and slow UI probes.
             if owner._emergency:
                 owner._mark_unavailable()
@@ -113,6 +134,8 @@ def run_control_worker(owner: Any, interactive_desktop: Callable[[], bool]) -> N
             fault = owner._fault_token
             can_recover = owner._rehook_completed is fault and not owner._rotating
             if owner._emergency and not can_recover:
+                if health_done is None:
+                    health_done = now
                 continue
             if health_done is not None and time.monotonic() < health_done + _health_interval(owner):
                 continue

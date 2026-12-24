@@ -1,6 +1,7 @@
 """App tool — launch, resize, switch applications."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Literal
@@ -8,6 +9,8 @@ from typing import Literal
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import as_int_list as _as_int_list
 from windows_mcp.infrastructure import with_analytics
+from windows_mcp.powershell.service import _prepare_env
+from windows_mcp.tools.filesystem import _resolve_path
 from fastmcp import Context
 
 
@@ -24,7 +27,7 @@ def _as_args(value: list[str] | str | None) -> list[str]:
 
 
 def _resolve_executable(executable: str) -> Path:
-    path = Path(executable).expanduser().resolve()
+    path = Path(_resolve_path(executable, os.getcwd(), "executable")).resolve()
     if not path.is_file():
         raise ValueError(f"Executable does not exist: {path}")
     return path
@@ -33,7 +36,7 @@ def _resolve_executable(executable: str) -> Path:
 def _resolve_cwd(cwd: str | None) -> Path | None:
     if cwd is None:
         return None
-    path = Path(cwd).expanduser().resolve()
+    path = Path(_resolve_path(cwd, os.getcwd(), "cwd")).resolve()
     if not path.is_dir():
         raise ValueError(f"Working directory does not exist: {path}")
     return path
@@ -51,6 +54,9 @@ def _launch_executable(
     process = subprocess.Popen(
         [str(resolved_executable), *resolved_args],
         cwd=str(resolved_cwd) if resolved_cwd is not None else None,
+        # As for a PowerShell command: a client may pass only some variables on to the server,
+        # and a PYTHONHOME that uv has set for the server breaks every other Python (#350).
+        env=_prepare_env(),
         shell=False,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -83,7 +89,7 @@ def register(mcp, *, get_desktop, get_analytics):
             readOnlyHint=False,
             destructiveHint=True,
             idempotentHint=False,
-            openWorldHint=False,
+            openWorldHint=True,
         ),
     )
     @with_analytics(get_analytics(), "App-Tool", run_sync_in_thread=False)

@@ -10,11 +10,13 @@ from typing import Annotated, Any, Literal
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
+    normalize_text,
+    normalize_window_title,
     remove_private_use_chars,
     repair_surrogates,
 )
 from windows_mcp.infrastructure import with_analytics
-from windows_mcp.tree.views import format_failed_windows_list
+from windows_mcp.tree.views import ScrollElementNode, format_failed_windows_list
 from fastmcp import Context
 from pydantic import Field
 
@@ -86,11 +88,36 @@ def _text_matches(value: object | None, expected: str | None) -> bool:
         return True
     if value is None:
         return False
-    return expected.casefold() in str(value).casefold()
+    wanted = normalize_text(expected)
+    if not wanted.strip():
+        # Only whitespace or characters that normalize_text drops, such as one icon.
+        return expected in str(value)
+    return wanted in normalize_text(str(value))
 
 
 def _metadata_text_matches(metadata: dict[str, object], expected: str | None) -> bool:
     return any(_text_matches(value, expected) for value in metadata.values())
+
+
+# The metadata of a node that is text. The rest is its state (focus, toggle, scroll
+# position, slider range), where a wait for "off" or "100" found a match.
+_TEXT_METADATA = ("value", "selected_text", "selection", "help_text", "shortcut", "url")
+
+
+def _iter_node_text(node: Any) -> Iterator[object]:
+    """Yield the text of a node, without its control type and state."""
+    # The tree names a scroll area without a name after its type, such as "Pane" or "List".
+    unnamed = (
+        isinstance(node, ScrollElementNode) and node.name.casefold() == node.control_type.casefold()
+    )
+    if not unnamed:
+        yield node.name
+    metadata = getattr(node, "metadata", {})
+    for key in _TEXT_METADATA:
+        value = metadata.get(key)
+        # The tree writes "(empty)" for a field without text.
+        if value is not None and value != "(empty)":
+            yield value
 
 
 def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
@@ -101,12 +128,27 @@ def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
     yield from getattr(tree_state, "scrollable_nodes", [])
 
 
-def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
-    active_window = getattr(desktop_state, "active_window", None)
-    if active_window is not None:
-        yield active_window.name
+def _iter_text_sources(desktop_state: Any, window_name: str | None = None) -> Iterator[object]:
+    """Yield the strings a text_exists condition may match.
 
-    for window in getattr(desktop_state, "windows", []):
+    With window_name, the search is scoped to that window: its title and the nodes
+    it owns. Without it, every title and node is a source, as before. The scope
+    matters because the default tree walk only covers the focused window, so a
+    text_exists aimed at a background window could not otherwise match its nodes.
+    """
+    active_window = getattr(desktop_state, "active_window", None)
+    windows = [
+        window
+        for window in [active_window, *getattr(desktop_state, "windows", [])]
+        if window is not None
+    ]
+    matching_windows = [
+        window
+        for window in windows
+        if window_name is None or _window_name_matches(window.name, window_name)
+    ]
+
+    for window in matching_windows:
         yield window.name
 
     tree_state = getattr(desktop_state, "tree_state", None)
@@ -114,14 +156,28 @@ def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
         return
 
     for node in _iter_nodes(desktop_state):
-        yield node.name
-        yield node.control_type
+        if window_name is not None and not _window_name_matches(
+            getattr(node, "window_name", ""), window_name
+        ):
+            continue
+        yield from _iter_node_text(node)
         yield node.window_name
-        for value in getattr(node, "metadata", {}).values():
-            yield value
 
+    # The tree capture walked the matching windows (get_state scopes it to
+    # tree_window_name), so the DOM belongs to one of them. A scope that matched
+    # no window must not be satisfied by the default walk's browser page text.
+    if window_name is not None and not matching_windows:
+        return
     for node in getattr(tree_state, "dom_informative_nodes", []):
         yield getattr(node, "text", "")
+
+
+def _window_name_matches(actual: object | None, expected: str | None) -> bool:
+    if expected is None:
+        return True
+    if actual is None:
+        return False
+    return normalize_window_title(expected) in normalize_window_title(str(actual))
 
 
 def _node_matches(node: Any, text: str | None, window_name: str | None) -> bool:
@@ -130,7 +186,7 @@ def _node_matches(node: Any, text: str | None, window_name: str | None) -> bool:
         _text_matches(getattr(node, "name", ""), text)
         or _text_matches(getattr(node, "control_type", ""), text)
         or _metadata_text_matches(metadata, text)
-    ) and _text_matches(getattr(node, "window_name", ""), window_name)
+    ) and _window_name_matches(getattr(node, "window_name", ""), window_name)
 
 
 def _matches_wait_condition(
@@ -140,7 +196,7 @@ def _matches_wait_condition(
     window_name: str | None,
 ) -> tuple[bool, str]:
     if condition == "text_exists":
-        for source in _iter_text_sources(desktop_state):
+        for source in _iter_text_sources(desktop_state, window_name):
             if _text_matches(source, text):
                 return True, f"text {text!r} appeared"
         return False, f"text {text!r} was absent"
@@ -153,7 +209,7 @@ def _matches_wait_condition(
                 "active window was not listed: it belongs to the program that launched this server"
             )
         active_name = active_window.name if active_window else ""
-        if _text_matches(active_name, expected):
+        if _window_name_matches(active_name, expected):
             return True, f"active window matched {active_name!r}"
         return False, f"active window was {active_name!r}"
 
@@ -497,11 +553,20 @@ def register(
 
         while True:
             attempts += 1
+            scope_window_name = None
+            if window_name and normalized in {
+                "text_exists",
+                "element_exists",
+                "element_enabled",
+                "focused_element",
+            }:
+                scope_window_name = window_name
             desktop_state = desktop.get_state(
                 use_vision=False,
                 use_dom=use_dom_bool,
                 use_ui_tree=True,
                 use_annotation=False,
+                tree_window_name=scope_window_name,
             )
             matched, last_detail = _matches_wait_condition(
                 desktop_state=desktop_state,

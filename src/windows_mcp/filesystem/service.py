@@ -10,6 +10,7 @@ import codecs
 import fnmatch
 import io
 import logging
+import re
 import secrets
 import shutil
 import stat
@@ -30,6 +31,9 @@ logger.setLevel(logging.INFO)
 # write UTF-16 LE, and Notepad and `Out-File -Encoding utf8` write UTF-8 with a BOM.
 _BOM_ENCODINGS = (
     (codecs.BOM_UTF8, 'utf-8-sig'),
+    # Before UTF-16, because its little-endian BOM begins with the one of UTF-16.
+    (codecs.BOM_UTF32_LE, 'utf-32'),
+    (codecs.BOM_UTF32_BE, 'utf-32'),
     (codecs.BOM_UTF16_LE, 'utf-16'),
     (codecs.BOM_UTF16_BE, 'utf-16'),
 )
@@ -40,32 +44,76 @@ def _bom_encoding(file_path: Path, encoding: str) -> str:
     if codecs.lookup(encoding).name != 'utf-8':
         return encoding
     with open(file_path, 'rb') as f:
-        head = f.read(3)
+        head = f.read(4)
     for bom, bom_encoding in _BOM_ENCODINGS:
         if head.startswith(bom):
             return bom_encoding
     return encoding
 
 
-# Codecs that continue a file after its BOM: appended text must not repeat the
-# BOM, and must keep the byte order the file already uses.
-_BOM_APPEND_ENCODINGS = (
-    (codecs.BOM_UTF8, 'utf-8'),
-    (codecs.BOM_UTF16_LE, 'utf-16-le'),
-    (codecs.BOM_UTF16_BE, 'utf-16-be'),
+# A NUL among this many leading characters marks a file as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+# A log can have a block of NULs in it when the PC lost power while it was written. Binary
+# files have single NULs and short runs as well.
+_NUL_BLOCK = re.compile('\0{16,}')
+
+
+def _is_binary(head: str) -> bool:
+    """Return whether a file is binary, given the decoded characters it starts with.
+
+    Images, archives, Office files and programs have NUL bytes near the start. Text has
+    none once it is decoded with the right encoding, UTF-16 included, except that some
+    text files, such as the RTF licenses in Windows, end with one, and that a damaged log
+    can have a block of them. A PDF may have none, so its signature counts.
+    """
+    text = _NUL_BLOCK.sub('', head).rstrip('\0')
+    return head.startswith('%PDF-') or '\0' in (text or head)
+
+
+# Codecs that continue a file after its BOM, in the byte order the file already uses.
+# They don't write a BOM themselves, so appended text doesn't repeat it.
+_BOM_WRITE_ENCODINGS = (
+    (codecs.BOM_UTF8, 'utf-8', 'UTF-8 with BOM'),
+    (codecs.BOM_UTF32_LE, 'utf-32-le', 'UTF-32'),
+    (codecs.BOM_UTF32_BE, 'utf-32-be', 'UTF-32'),
+    (codecs.BOM_UTF16_LE, 'utf-16-le', 'UTF-16'),
+    (codecs.BOM_UTF16_BE, 'utf-16-be', 'UTF-16'),
 )
 
 
-def _append_encoding(file_path: Path, encoding: str) -> str:
-    """Return the encoding to append to *file_path* with: its BOM's, when appending as UTF-8."""
-    if codecs.lookup(encoding).name != 'utf-8' or not file_path.is_file():
-        return encoding
+def _write_encoding(file_path: Path, encoding: str) -> tuple[str, str]:
+    """Return the encoding to write *file_path* with, and what to call it if it comes from a BOM.
+
+    That is the encoding the BOM of the existing file names, when writing as UTF-8.
+    """
+    # open() takes "locale" as well, which codecs.lookup() doesn't know.
+    if encoding == 'locale' or codecs.lookup(encoding).name != 'utf-8' or not file_path.is_file():
+        return encoding, ''
     with open(file_path, 'rb') as f:
-        head = f.read(3)
-    for bom, bom_encoding in _BOM_APPEND_ENCODINGS:
+        head = f.read(4)
+    for bom, bom_encoding, name in _BOM_WRITE_ENCODINGS:
         if head.startswith(bom):
-            return bom_encoding
-    return encoding
+            return bom_encoding, name
+    return encoding, ''
+
+
+def _uses_lf(file_path: Path) -> bool:
+    """Return whether *file_path* is a file with LF line endings, as on Linux and in many Git repos.
+
+    Batch files don't count: cmd.exe can miss labels in one with LF line endings.
+    """
+    if file_path.suffix.lower() in ('.bat', '.cmd'):
+        return False
+    try:
+        # UTF-16 has to be decoded: 上 (U+4E0A) contains the byte of a line feed. In the other
+        # encodings, a line ending is the same byte as in UTF-8.
+        encoding = _bom_encoding(file_path, 'utf-8')
+        with open(file_path, encoding=encoding, errors='replace', newline='') as f:
+            head = f.read(65536)
+    except OSError:
+        return False
+    return '\n' in head and '\r' not in head
 
 
 def _rmtree(path: Path) -> None:
@@ -83,7 +131,7 @@ def _rmtree(path: Path) -> None:
     shutil.rmtree(str(path), onexc=clear_readonly)
 
 
-def read_file(path: str, offset: int | None = None, limit: int | None = None, encoding: str = 'utf-8') -> str:
+def read_file(path: str, offset: int | None = None, limit: int | None = None, encoding: str | None = None) -> str:
     """Read the contents of a text file."""
     file_path = Path(path).resolve()
 
@@ -99,8 +147,16 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
         return f'Error: File too large ({file_path.stat().st_size:,} bytes). Maximum is {MAX_READ_SIZE:,} bytes. Use offset/limit parameters or the PowerShell tool for large files.'
 
     try:
-        encoding = _bom_encoding(file_path, encoding)
+        encoding = _bom_encoding(file_path, encoding or 'utf-8')
         with open(file_path, 'r', encoding=encoding, errors='replace') as f:
+            if _is_binary(f.read(_BINARY_CHECK_CHARS)):
+                return (
+                    f'Error: Not a text file: {file_path}. It looks binary, such as an image, a '
+                    'PDF or an Office document, so read mode cannot show it. Use the PowerShell '
+                    'tool instead or, if it is UTF-16 text without a byte order mark, pass '
+                    'encoding="utf-16-le" (or "utf-16-be" if that gives wrong characters).'
+                )
+            f.seek(0)
             if offset is not None or limit is not None:
                 start = (offset or 1) - 1  # Convert 1-based to 0-based
                 end = start + limit if limit is not None else float('inf')
@@ -144,29 +200,40 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None, en
         return f'Error reading file: {e}'
 
 
-def write_file(path: str, content: str, append: bool = False, encoding: str = 'utf-8', create_parents: bool = True) -> str:
-    """Write or append text content to a file."""
+def write_file(path: str, content: str, append: bool = False, encoding: str | None = None, create_parents: bool = True) -> str:
+    """Write or append text content to a file.
+
+    Without an *encoding*, a file with a BOM keeps the encoding the BOM names, and any other
+    file is written as UTF-8. An *encoding* converts the file, except when appending as UTF-8.
+    """
     file_path = Path(path).resolve()
 
     try:
         mode = 'a' if append else 'w'
-        if append:
-            # Appending UTF-8 to a UTF-16 file (what Windows PowerShell's `>` writes)
-            # would corrupt it, so continue in the encoding its BOM names.
-            encoding = _append_encoding(file_path, encoding)
+        # Keep to the encoding that the BOM of an existing file names. UTF-8 in a UTF-16 file
+        # (what Windows PowerShell's `>` writes) would corrupt it, and Windows PowerShell
+        # reads a script that has lost its BOM as ANSI.
+        bom_name = ''
+        if append or not encoding:
+            encoding, bom_name = _write_encoding(file_path, encoding or 'utf-8')
+        if bom_name and not append:
+            content = '\ufeff' + content.removeprefix('\ufeff')
         # Mode 'w' empties the file on open, before an unknown encoding or a character
         # it cannot represent raises, so find out first with the encoder open() uses.
         io.TextIOWrapper(io.BytesIO(), encoding=encoding).write(content)
 
         if create_parents:
             file_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(file_path, mode, encoding=encoding) as f:
-            # Text mode turns '\n' into '\r\n', so CRLF content would be saved as '\r\r\n'.
+        newline = '\n' if _uses_lf(file_path) else None
+        with open(file_path, mode, encoding=encoding, newline=newline) as f:
+            # open() writes the line endings, so only '\n' may go in: CRLF content would be
+            # saved as '\r\r\n', or as CRLF in an LF file.
             f.write(content.replace('\r\n', '\n'))
 
         action = 'Appended to' if append else 'Written to'
         size = file_path.stat().st_size
-        return f'{action} {file_path} ({size:,} bytes)'
+        kept = f', still {bom_name}' if bom_name and not append else ''
+        return f'{action} {file_path} ({size:,} bytes{kept})'
     except PermissionError:
         msg = f'Error: Permission denied: {file_path}'
         if not is_elevated():
@@ -544,6 +611,7 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
         entries: list[str] = []
         count = 0
         hidden: dict[Path, bool] = {}
+        left_out = False
 
         if recursive:
             iterator = _walk(dir_path, pattern or '*')
@@ -554,6 +622,7 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
             if pattern and not recursive and not fnmatch.fnmatch(entry.name, pattern):
                 continue
             if not show_hidden and _is_hidden_below(dir_path, entry, hidden):
+                left_out = True
                 continue
 
             count += 1
@@ -572,6 +641,11 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
 
         if not entries:
             filter_msg = f' matching "{pattern}"' if pattern else ''
+            if left_out:
+                return (
+                    f'Directory {dir_path} has no visible entries{filter_msg}, only hidden ones. '
+                    'Set show_hidden=True to list them.'
+                )
             return f'Directory {dir_path} is empty{filter_msg}.'
 
         header = f'Directory: {dir_path}'
@@ -599,6 +673,9 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
     try:
         results: list[str] = []
         count = 0
+        # Only a pattern such as src/*.py or **/*.py looks into subfolders by itself.
+        parts = Path(pattern).parts
+        top_only = not recursive and len(parts) == 1 and parts[0] != '**'
 
         if recursive:
             iterator = _walk(search_root, pattern)
@@ -624,9 +701,11 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
             results.append(dir_entry.to_string(relative_path=rel))
 
         if not results:
-            return f'No matches found for "{pattern}" in {search_root}'
+            hint = '. Subfolders were not searched. Set recursive=True to include them.' if top_only else ''
+            return f'No matches found for "{pattern}" in {search_root}{hint}'
 
-        return f'Search: "{pattern}" in {search_root} ({min(count, MAX_RESULTS)} matches)\n' + '\n'.join(results)
+        scope = ', subfolders not searched' if top_only else ''
+        return f'Search: "{pattern}" in {search_root} ({min(count, MAX_RESULTS)} matches{scope})\n' + '\n'.join(results)
     except PermissionError:
         msg = f'Error: Permission denied: {search_root}'
         if not is_elevated():
@@ -667,7 +746,8 @@ def get_file_info(path: str) -> str:
         file = File(
             path=str(target),
             type=file_type,
-            size=stat.st_size,
+            # Windows gives a folder a size too, but only that of its list of names.
+            size=None if file_type == 'Directory' else stat.st_size,
             created=datetime.fromtimestamp(stat.st_ctime),
             modified=datetime.fromtimestamp(stat.st_mtime),
             accessed=datetime.fromtimestamp(stat.st_atime),

@@ -16,7 +16,7 @@ MAX_RESULTS = 500
 class File:
     path: str
     type: str
-    size: int
+    size: int | None
     created: datetime
     modified: datetime
     accessed: datetime
@@ -27,10 +27,14 @@ class File:
     contents_dirs: Optional[int] = None
 
     def to_string(self) -> str:
+        if self.size is None:
+            size = 'not calculated for a folder (to get it, add up its files with PowerShell)'
+        else:
+            size = f'{format_size(self.size)} ({self.size:,} bytes)'
         lines = [
             f'Path: {self.path}',
             f'Type: {self.type}',
-            f'Size: {format_size(self.size)} ({self.size:,} bytes)',
+            f'Size: {size}',
             f'Created: {self.created.strftime("%Y-%m-%d %H:%M:%S")}',
             f'Modified: {self.modified.strftime("%Y-%m-%d %H:%M:%S")}',
             f'Accessed: {self.accessed.strftime("%Y-%m-%d %H:%M:%S")}',

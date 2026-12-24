@@ -103,7 +103,7 @@ def test_kill_by_name_matching_only_the_server(processes, monkeypatch):
     assert result == (
         "Skipped (runs this Windows-MCP server): "
         f"python.exe (PID {LAUNCHER}), python.exe (PID {SERVER}). "
-        'No other process matching "python.exe" found or access denied.'
+        'No other process matching "python.exe" found.'
     )
     assert _calls(processes) == {}
 

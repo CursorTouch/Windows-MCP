@@ -1,5 +1,9 @@
 from windows_mcp.desktop.utils import (
     as_bool,
+    find_app_name,
+    find_window_title,
+    normalize_window_title,
+    repair_surrogates,
     resolve_known_folder_guid_path,
 )
 from windows_mcp.powershell.utils import ps_quote
@@ -27,14 +31,14 @@ from windows_mcp.tree.host_process import (
     is_host_window,
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
-from windows_mcp.desktop.control import get_controller
+from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from urllib.parse import urljoin
+from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
-from markdownify import markdownify
+from markdownify import MarkdownConverter
 from fuzzywuzzy import process
 from time import sleep, time, perf_counter
 from psutil import Process
@@ -47,6 +51,7 @@ import requests
 import logging
 import random
 import ctypes
+import codecs
 import csv
 import re
 import os
@@ -90,8 +95,24 @@ _KEY_ALIASES = {
     "quote": "'",
 }
 
-# Scrape converts only these to Markdown; any other body is returned as fetched.
+# Scrape converts only these to Markdown; any other text is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# A NUL among this many leading characters marks a body as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+
+def _is_binary(text: str) -> bool:
+    """Return whether a fetched body, decoded to *text*, is a binary file.
+
+    The body decides, not its Content-Type: text files are often served as
+    application/octet-stream, those on GitHub release pages for example. Images,
+    archives, Office files and programs have NUL bytes near the start. Text has none
+    once it is decoded with the right charset, UTF-16 included, except that some text
+    files, such as the RTF licenses in Windows, end with one. A PDF may have none, so its
+    signature counts.
+    """
+    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS].rstrip("\0")
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -226,6 +247,36 @@ def _escape_text_for_sendkeys(text: str) -> str:
     return "".join(result)
 
 
+# A data: URL. The part before the comma names the type, as in "data:image/png;base64".
+_DATA_URL = re.compile(r"^\s*(data:[^,]{0,100}).*", re.IGNORECASE | re.DOTALL)
+
+# A link's data can be a short text to read, as in "data:text/plain,Hello". Up to this
+# many characters the URL is kept.
+_MAX_DATA_LINK = 200
+
+
+class _PageConverter(MarkdownConverter):
+    """Converts a web page to Markdown without the data of embedded files.
+
+    A page can hold an image, a video or a download as text, in a ``data:`` URL. The
+    charts of one Jupyter notebook come to hundreds of thousands of characters, which
+    no model can read.
+    """
+
+    def convert_soup(self, soup):
+        for attribute in ("src", "poster", "href"):
+            for element in soup.find_all(attrs={attribute: _DATA_URL}):
+                url = element[attribute]
+                if attribute != "href" or len(url) > _MAX_DATA_LINK:
+                    element[attribute] = _DATA_URL.sub(r"\1,...", url)
+        return super().convert_soup(soup)
+
+
+def markdownify(html: str) -> str:
+    """Convert a web page to Markdown, leaving out the data of embedded files."""
+    return _PageConverter().convert(html)
+
+
 class Desktop:
     def __init__(self):
         self.encoding = getpreferredencoding()
@@ -245,6 +296,8 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        tree_window_name: str | None = None,
+        max_tree_elements: int | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -335,6 +388,7 @@ class Desktop:
             if active_window_handle is not None:
                 other_windows_handles.discard(active_window_handle)
             tree_active_window_handle = active_window_handle
+            covered_windows: dict[int, str] = {}
             if screenshot_region:
                 active_window_in_region = (
                     self._filter_window_to_region(active_window, screenshot_region) is not None
@@ -342,11 +396,43 @@ class Desktop:
                 tree_active_window_handle = (
                     active_window_handle if active_window_in_region else None
                 )
-                other_windows_handles.update(
-                    window.handle
+                listed_windows = windows if active_window is None else [active_window, *windows]
+                window_boxes = {window.handle: window.bounding_box for window in listed_windows}
+                window_boxes.update(self._window_boxes(host_handles))
+                for window in windows:
+                    clipped_window = self._filter_window_to_region(window, screenshot_region)
+                    if clipped_window is None:
+                        continue
+                    if self._is_window_covered(clipped_window, window_boxes):
+                        covered_windows[window.handle] = window.name
+                    else:
+                        other_windows_handles.add(window.handle)
+            if tree_window_name is not None:
+                # Walk the windows the caller asked about rather than the focused one.
+                # WaitFor uses this so a condition can match a background window, which
+                # the default walk (active window plus non-application handles) omits.
+                # Every window whose title contains the name is walked, active first:
+                # two windows with similar titles can both be candidates, and the same
+                # substring rule WaitFor uses on a node's window_name applies here.
+                needle = normalize_window_title(tree_window_name)
+                matching_windows = []
+                if active_window is not None and needle in normalize_window_title(
+                    active_window.name
+                ):
+                    matching_windows.append(active_window)
+                matching_windows.extend(
+                    window
                     for window in windows
-                    if self._filter_window_to_region(window, screenshot_region) is not None
+                    if needle in normalize_window_title(window.name)
                 )
+                for window in matching_windows:
+                    covered_windows.pop(window.handle, None)
+                if matching_windows:
+                    primary = matching_windows[0]
+                    tree_active_window_handle = primary.handle
+                    other_windows_handles.discard(primary.handle)
+                    for window in matching_windows[1:]:
+                        other_windows_handles.add(window.handle)
             # controls_handles is in z-order, front first. Keep that order: the tree walks the
             # windows in the order given and skips the rest once the element limit is reached.
             z_order = {handle: index for index, handle in enumerate(controls_handles)}
@@ -354,7 +440,9 @@ class Desktop:
                 tree_active_window_handle,
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
                 use_dom=use_dom,
+                max_tree_elements=max_tree_elements,
             )
+            tree_state.covered_windows = covered_windows
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
                 failed_set = set(tree_state.failed_handles)
@@ -617,7 +705,7 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by fuzzy name match. Returns (window, error_msg).
+        """Find a window by program or title. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
@@ -637,12 +725,20 @@ class Desktop:
         if not window_list:
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        windows = {window.name: window for window in window_list}
-        matched_window = process.extractOne(name, list(windows.keys()), score_cutoff=70)
-        if matched_window is None:
-            return None, f"Application {name.title()} not found.{self._host_windows_suffix()}"
-        window_name, _ = matched_window
-        return windows.get(window_name), ""
+        titles = [window.name for window in window_list]
+        browser_titles = {window.name for window in window_list if window.is_browser}
+        title = find_window_title(name, titles, browser_titles)
+        if title is None:
+            message = f"Application {name.title()} not found."
+            similar = process.extractBests(
+                name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
+            )
+            if similar:
+                listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
+                message += f" Similar windows: {repair_surrogates(listed)}."
+            return None, message + self._host_windows_suffix()
+        # Windows can have the same title. The list is in z-order, so this is the front one.
+        return window_list[titles.index(title)], ""
 
     def _host_windows_suffix(self) -> str:
         """Return the "Not listed" note to add when a window could not be found by name.
@@ -755,10 +851,13 @@ class Desktop:
 
     def launch_app(self, name: str) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
-        matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
-        if matched_app is None:
-            return (f"{name.title()} not found in start menu.", 1, 0)
-        app_name, _ = matched_app
+        app_name = find_app_name(name, apps_map)
+        if app_name is None:
+            message = f"{name.title()} not found in start menu."
+            similar = process.extractBests(name, list(apps_map), score_cutoff=70, limit=3)
+            if similar:
+                message += f" Similar names: {', '.join(app for app, _ in similar)}."
+            return (message, 1, 0)
         appid = apps_map.get(app_name)
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
@@ -1011,11 +1110,11 @@ class Desktop:
         except Exception:
             return None
 
-    def _refuse_if_blocked(self, x: int, y: int) -> None:
+    def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         popup = self._blocking_popup(x, y)
         if popup:
             raise RuntimeError(
-                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was {action}; "
                 "target the dialog instead."
             )
 
@@ -1031,6 +1130,8 @@ class Desktop:
             owner.checkpoint_current()
             uia.SetCursorPos(x, y)
             return ""
+        # A modal dialog has disabled the window, so Windows would drop the click (#690).
+        self._refuse_if_blocked(x, y, action="clicked")
         # Ask before clicking: a click that opens its own dialog must not look blocked.
         blocked = self._modal_dialog_warning(x, y)
         control_overlay.ripple(x, y)
@@ -1614,6 +1715,7 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y, action="clicked")
         try:
             if press_ctrl:
                 owner.input_ledger.press(
@@ -1644,19 +1746,47 @@ class Desktop:
         for loc in locs:
             get_controller().checkpoint_current()
             x, y, text = loc
-            note = self.type((x, y), text=text, clear=True)
+            try:
+                note = self.type((x, y), text=text, clear=True)
+            except ControlBlocked:
+                raise  # The person took over. The control guard reports that.
+            except (RuntimeError, OSError) as e:  # OSError: Windows refused the click
+                if len(locs) == 1:
+                    raise
+                raise type(e)(self._describe_partial_edit(locs, notes, e)) from e
             # Type's own warnings start a sentence; elsewhere the word is the field's text or name.
             notes.append(re.sub(r"(?:^|(?<=\. ))Warning:", f"Warning at ({x},{y}):", note))
         return notes
+
+    @staticmethod
+    def _describe_partial_edit(
+        locs: list[tuple[int, int, str]], notes: list[str], error: Exception
+    ) -> str:
+        """Say which fields MultiEdit had filled when Type failed at the next one.
+
+        Type's message is about its own field, so "Nothing was typed" would read as if no
+        field had changed.
+        """
+        points = [f"({x},{y})" for x, y, _ in locs]
+        filled = len(notes)
+        done = f": {', '.join(points[:filled])}" if filled else ""
+        lines = [f"Filled {filled} of {len(locs)} fields{done}."]
+        lines += [note for note in notes if "Warning at (" in note]
+        lines.append(f"Failed at {points[filled]}: {error}")
+        if points[filled + 1 :]:
+            lines.append(f"Not reached: {', '.join(points[filled + 1 :])}.")
+        return "\n".join(lines)
 
     def scrape(self, url: str) -> str:
         current_url = url
         try:
             for _ in range(5):
                 response = safe_get(current_url, timeout=10)
-                if not response.is_redirect:
+                if response.next is None:
                     break
-                current_url = urljoin(current_url, response.headers["Location"])
+                # Not the Location header itself: requests reads it as Latin-1, but servers
+                # send a non-ASCII address in it as UTF-8. The next request has it decoded.
+                current_url = response.next.url
             else:
                 raise ValueError("Too many redirects while fetching URL")
             response.raise_for_status()
@@ -1672,13 +1802,25 @@ class Desktop:
             # (RFC 2616) and ignores the in-document ``<meta charset>``, so
             # non-ASCII pages come back as mojibake. Sniff the body instead.
             response.encoding = response.apparent_encoding or "utf-8"
+        body = response.content
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) and not body.startswith(
+            codecs.BOM_UTF32_LE  # begins with the same two bytes
+        ):
+            # As in a browser, a byte order mark wins over the charset the server declares.
+            response.encoding = "utf-16"
         # markdownify reads any other body as one HTML text node: it collapses
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.
         media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        text = response.text
+        if media_type not in _HTML_MEDIA_TYPES and _is_binary(text):
+            raise ValueError(
+                "This URL is a binary file such as a PDF or an image, which Scrape cannot read. "
+                "Open it in a browser, or download it, for example with Invoke-WebRequest -OutFile."
+            )
         if media_type and media_type not in _HTML_MEDIA_TYPES:
-            return response.text
-        return markdownify(html=response.text)
+            return text
+        return markdownify(html=text)
 
     def is_overlay_window(self, element: uia.Control) -> bool:
         """Return True if the window is a decorative overlay rather than a real app window.
@@ -1836,14 +1978,87 @@ class Desktop:
         return None
 
     def get_window_from_element_handle(self, element_handle: int) -> uia.Control:
-        current = uia.ControlFromHandle(element_handle)
+        starting_control = uia.ControlFromHandle(element_handle)
+        current = starting_control
         root_handle = uia.GetRootControl().NativeWindowHandle
+        visited_rids: set[tuple[int, ...]] = set()
+        visited_handles: set[int] = set()
 
-        while True:
+        def _record(ctrl: uia.Control) -> bool:
+            try:
+                rid = ctrl.GetRuntimeId()
+                if rid:
+                    key = tuple(rid)
+                    if key in visited_rids:
+                        return False
+                    visited_rids.add(key)
+                    return True
+            except Exception:
+                pass
+            try:
+                hwnd = ctrl.NativeWindowHandle
+                if hwnd:
+                    if hwnd in visited_handles:
+                        return False
+                    visited_handles.add(hwnd)
+            except Exception:
+                pass
+            return True
+
+        _record(current)
+        max_parent_walk_depth = 256
+        for _ in range(max_parent_walk_depth):
             parent = current.GetParentControl()
             if parent is None or parent.NativeWindowHandle == root_handle:
                 return current
+            if not _record(parent):
+                logger.warning(
+                    "Cycle detected in get_window_from_element_handle; returning starting control."
+                )
+                return starting_control
             current = parent
+        logger.warning(
+            "Depth cap (%d) exceeded in get_window_from_element_handle; returning starting control.",
+            max_parent_walk_depth,
+        )
+        return starting_control
+
+    def _read_window(self, hwnd: int, depth: int) -> Window | None:
+        """Read a window through UI Automation, or return None if it is not an app window."""
+        child = uia.ControlFromHandle(hwnd)
+
+        # Filter out Overlays (e.g. NVIDIA, Steam)
+        if self.is_overlay_window(child):
+            return None
+
+        if not isinstance(child, (uia.WindowControl, uia.PaneControl)):
+            return None
+
+        if child.GetPattern(uia.PatternId.WindowPattern) is None:
+            return None
+
+        status = self.get_window_status(child)
+
+        bounding_rect = child.BoundingRectangle
+        if bounding_rect.isempty() and status != Status.MINIMIZED:
+            return None
+
+        return Window(
+            name=child.Name,
+            depth=depth,
+            status=status,
+            bounding_box=BoundingBox(
+                left=bounding_rect.left,
+                top=bounding_rect.top,
+                right=bounding_rect.right,
+                bottom=bounding_rect.bottom,
+                width=bounding_rect.width(),
+                height=bounding_rect.height(),
+            ),
+            handle=child.NativeWindowHandle,
+            process_id=child.ProcessId,
+            is_browser=self.is_window_browser(child),
+        )
 
     def get_windows(
         self, controls_handles: list[int] | None = None
@@ -1862,46 +2077,14 @@ class Desktop:
                     if process_name and process_name.casefold() in excluded_processes:
                         continue
                 try:
-                    child = uia.ControlFromHandle(hwnd)
-                except Exception:
+                    window = self._read_window(hwnd, depth)
+                except Exception as ex:
+                    # It may have closed since it was listed. The other windows still count.
+                    logger.debug("Skipping window %s that could not be read: %s", hwnd, ex)
                     continue
-
-                # Filter out Overlays (e.g. NVIDIA, Steam)
-                if self.is_overlay_window(child):
-                    continue
-
-                if isinstance(child, (uia.WindowControl, uia.PaneControl)):
-                    window_pattern = child.GetPattern(uia.PatternId.WindowPattern)
-                    if window_pattern is None:
-                        continue
-
-                    status = self.get_window_status(child)
-
-                    bounding_rect = child.BoundingRectangle
-                    if bounding_rect.isempty() and status != Status.MINIMIZED:
-                        continue
-
-                    windows.append(
-                        Window(
-                            **{
-                                "name": child.Name,
-                                "depth": depth,
-                                "status": status,
-                                "bounding_box": BoundingBox(
-                                    left=bounding_rect.left,
-                                    top=bounding_rect.top,
-                                    right=bounding_rect.right,
-                                    bottom=bounding_rect.bottom,
-                                    width=bounding_rect.width(),
-                                    height=bounding_rect.height(),
-                                ),
-                                "handle": child.NativeWindowHandle,
-                                "process_id": child.ProcessId,
-                                "is_browser": self.is_window_browser(child),
-                            }
-                        )
-                    )
-                    window_handles.add(child.NativeWindowHandle)
+                if window is not None:
+                    windows.append(window)
+                    window_handles.add(window.handle)
         except Exception as ex:
             logger.error(f"Error in get_windows: {ex}")
             windows = []
@@ -2225,6 +2408,56 @@ class Desktop:
             process_id=window.process_id,
         )
 
+    @staticmethod
+    def _window_boxes(handles: list[int]) -> dict[int, BoundingBox]:
+        """Read where windows are without asking UI Automation, which host windows must not be."""
+        boxes: dict[int, BoundingBox] = {}
+        for handle in handles:
+            try:
+                left, top, right, bottom = win32gui.GetWindowRect(handle)
+            except Exception:
+                continue
+            boxes[handle] = BoundingBox(
+                left=left,
+                top=top,
+                right=right,
+                bottom=bottom,
+                width=right - left,
+                height=bottom - top,
+            )
+        return boxes
+
+    @staticmethod
+    def _is_window_covered(window: Window, window_boxes: dict[int, BoundingBox]) -> bool:
+        """Return True if other windows hide the window's bounding box completely.
+
+        A click there would hit one of the others, so the elements of a hidden window can't
+        be used. In a hidden browser, reading them also turns on accessibility (#660).
+
+        The edges of the other windows divide the box into cells that are covered as a whole
+        or not at all, so one point in each is enough. Windows is asked which window is there
+        rather than comparing rectangles, because it looks through transparent overlays like
+        a click does. Anything but one of ``window_boxes`` counts as not covering.
+        """
+        box = window.bounding_box
+        others = {handle: b for handle, b in window_boxes.items() if handle != window.handle}
+        xs = {box.left, box.right}
+        ys = {box.top, box.bottom}
+        for other in others.values():
+            xs.update(x for x in (other.left, other.right) if box.left < x < box.right)
+            ys.update(y for y in (other.top, other.bottom) if box.top < y < box.bottom)
+        try:
+            for left, right in pairwise(sorted(xs)):
+                for top, bottom in pairwise(sorted(ys)):
+                    point = ((left + right) // 2, (top + bottom) // 2)
+                    hit = win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT)
+                    if hit not in others:
+                        return False
+        except Exception:
+            logger.debug("Could not check whether a window is covered", exc_info=True)
+            return False
+        return True
+
     def _filter_windows_to_region(self, windows: list[Window], region: BoundingBox) -> list[Window]:
         filtered_windows: list[Window] = []
         for window in windows:
@@ -2321,6 +2554,12 @@ class Desktop:
         if tree_state.dom_node is not None:
             filtered_dom_node = self._filter_scroll_node_to_region(tree_state.dom_node, region)
 
+        filtered_texts = [
+            node
+            for node in tree_state.dom_informative_nodes
+            if self._clip_bounding_box_to_region(node.bounding_box, region) is not None
+        ]
+
         filtered_semantic_root = self._filter_semantic_node_to_region(
             tree_state.semantic_tree_root,
             region,
@@ -2343,11 +2582,12 @@ class Desktop:
             dom_node=filtered_dom_node,
             interactive_nodes=filtered_interactive_nodes,
             scrollable_nodes=filtered_scrollable_nodes,
-            dom_informative_nodes=tree_state.dom_informative_nodes if filtered_dom_node else [],
+            dom_informative_nodes=filtered_texts,
             capture_sec=tree_state.capture_sec,
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,
             element_limit=tree_state.element_limit,
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
+            covered_windows=dict(tree_state.covered_windows),
         )

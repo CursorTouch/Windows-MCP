@@ -152,7 +152,9 @@ class _StubExecutor:
         self.status_code = status_code
         self.calls: list[tuple[str, int]] = []
 
-    def execute_command(self, command: str, timeout: int) -> tuple[str, int]:
+    def execute_command(
+        self, command: str, timeout: int, *, combine: Callable | None = None
+    ) -> tuple[str, int]:
         self.calls.append((command, timeout))
         return self.response, self.status_code
 

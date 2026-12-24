@@ -1,5 +1,7 @@
 """PowerShell tool — shell/command execution."""
 
+from functools import partial
+
 from mcp.types import ToolAnnotations
 from windows_mcp.infrastructure import with_analytics
 from windows_mcp.powershell import COMMAND_TIMED_OUT, PowerShellExecutor
@@ -42,6 +44,30 @@ def cap_output(text: str, max_output: int) -> str:
     return text[:head] + marker + text[-tail:]
 
 
+def join_streams(stdout: str, stderr: str, max_output: int) -> str:
+    """Return *stdout* and then *stderr*, or the only one of them that has text.
+
+    The two are read from separate pipes, so the order in which their lines were
+    written is not known. The marker says which lines went to stderr: not all of
+    them are errors, as many programs write notes and progress there.
+
+    stderr gets the room that stdout leaves in *max_output*, and at least a quarter
+    of it. A search that runs into many protected folders can print more errors than
+    results, and they must not push the results out of the answer.
+    """
+    # wsl.exe writes its own messages as UTF-16, which leaves a NUL after each letter.
+    stderr = stderr.replace("\0", "")
+    # A progress bar redraws its line with carriage returns: keep only its last state.
+    stderr = "\n".join(line.rstrip("\r").rpartition("\r")[2] for line in stderr.split("\n"))
+    if not stdout.strip():
+        return stderr or stdout
+    if not stderr.strip():
+        return stdout
+    stdout = f"{stdout.rstrip()}\n[stderr]\n"
+    room = max(max_output - len(stdout), max_output // 4)
+    return stdout + cap_output(stderr.rstrip(), room)
+
+
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="PowerShell",
@@ -64,8 +90,12 @@ def register(mcp, *, get_desktop, get_analytics):
         # Async so progress notifications go out from the event loop while the
         # command blocks a worker thread (#579); without a progressToken this
         # is the same worker-thread call with_analytics used to make.
+        # stderr is shown whatever the status: a cmdlet that fails halfway
+        # through a script leaves the exit code at 0.
+        combine = partial(join_streams, max_output=max_output)
+        execute = partial(PowerShellExecutor.execute_command, combine=combine)
         response, status_code = await run_with_progress(
-            ctx, PowerShellExecutor.execute_command, command, timeout, timeout=timeout
+            ctx, execute, command, timeout, timeout=timeout
         )
         status_text = "timed out" if status_code == COMMAND_TIMED_OUT else status_code
         return f"Response: {cap_output(response, max_output)}\nStatus Code: {status_text}"
