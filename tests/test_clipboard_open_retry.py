@@ -1,4 +1,4 @@
-"""Clipboard busy handling, with win32clipboard faked (runs on any OS)."""
+"""The Clipboard tool with win32clipboard faked (runs on any OS)."""
 
 import asyncio
 import importlib.util
@@ -93,3 +93,11 @@ def test_backoff_is_exponential(clipboard_module, monkeypatch):
         run(clipboard_module, monkeypatch, fake, {"mode": "get"})
     base = clipboard_module.OPEN_BASE_DELAY
     assert delays == [base, base * 2, base * 4, base * 8]
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_set_writes_windows_line_ends(clipboard_module, monkeypatch, line_end):
+    fake = make_fake_clipboard(fail_times=0)
+    text = "Dear Ann,\nthe room is booked.\n\nTom\n".replace("\n", line_end)
+    run(clipboard_module, monkeypatch, fake, {"mode": "set", "text": text})
+    assert fake.state["text"] == "Dear Ann,\r\nthe room is booked.\r\n\r\nTom\r\n"
