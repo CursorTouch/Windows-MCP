@@ -202,6 +202,30 @@ class TestWalkerRecord:
         assert walker.informative[0].text == "Company logo"
         assert walker.informative[0].bounding_box is not None
 
+    @pytest.mark.parametrize(
+        ("role", "state", "shown"),
+        [
+            (ia2.ROLE_CHECKBUTTON, ia2.STATE_SYSTEM_CHECKED, {"toggle_state": "on"}),
+            (ia2.ROLE_CHECKBUTTON, 0, {"toggle_state": "off"}),
+            (ia2.ROLE_CHECKBUTTON, ia2.STATE_SYSTEM_MIXED, {}),
+            (ia2.ROLE_PUSHBUTTON, ia2.STATE_SYSTEM_PRESSED, {"toggle_state": "on"}),
+            (ia2.ROLE_PUSHBUTTON, 0, {}),
+            (ia2.ROLE_RADIOBUTTON, ia2.STATE_SYSTEM_CHECKED, {"is_selected": True}),
+            (ia2.ROLE_RADIOBUTTON, 0, {}),
+            (ia2.ROLE_PAGETAB, ia2.STATE_SYSTEM_SELECTED, {"is_selected": True}),
+            (ia2.ROLE_LISTITEM, ia2.STATE_SYSTEM_SELECTED, {"is_selected": True}),
+            (ia2.ROLE_LISTITEM, 0, {}),
+        ],
+    )
+    def test_ticked_and_selected_elements_say_so(self, monkeypatch, role, state, shown):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Item")
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: "")
+
+        walker._record(MagicMock(), role=role, state=state, location=(0, 0, 80, 20))
+
+        assert walker.interactive[0].metadata == {"has_focused": False, **shown}
+
     def test_graphic_without_alt_is_skipped(self, monkeypatch):
         walker = self._build_walker()
         iacc = MagicMock()

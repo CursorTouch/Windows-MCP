@@ -100,7 +100,11 @@ ROLE_BUTTONDROPDOWN = 0x38
 ROLE_PAGETABLIST = 0x3C
 ROLE_SPLITBUTTON = 0x3E
 
+STATE_SYSTEM_SELECTED = 0x00000002
 STATE_SYSTEM_FOCUSED = 0x00000004
+STATE_SYSTEM_PRESSED = 0x00000008
+STATE_SYSTEM_CHECKED = 0x00000010
+STATE_SYSTEM_MIXED = 0x00000020
 STATE_SYSTEM_INVISIBLE = 0x00008000
 STATE_SYSTEM_OFFSCREEN = 0x00010000
 STATE_SYSTEM_FOCUSABLE = 0x00100000
@@ -307,6 +311,19 @@ def _is_visible(state: int, location: Optional[tuple[int, int, int, int]]) -> bo
     return width > 0 and height > 0
 
 
+def _chosen_metadata(role: int, state: int) -> dict[str, object]:
+    """Tell whether an element is ticked, pressed or selected, under the keys of the UIA walk."""
+    if role == ROLE_CHECKBUTTON:
+        if state & STATE_SYSTEM_MIXED:
+            return {}
+        return {"toggle_state": "on" if state & STATE_SYSTEM_CHECKED else "off"}
+    if role == ROLE_PUSHBUTTON:
+        # A toggle button that isn't pressed has the same state as any other button.
+        return {"toggle_state": "on"} if state & STATE_SYSTEM_PRESSED else {}
+    chosen = STATE_SYSTEM_CHECKED if role == ROLE_RADIOBUTTON else STATE_SYSTEM_SELECTED
+    return {"is_selected": True} if state & chosen else {}
+
+
 class _Walker:
     """Encapsulates traversal state (caps, counts, output buffers).
 
@@ -403,6 +420,7 @@ class _Walker:
             metadata: dict[str, object] = {
                 "has_focused": bool(state & STATE_SYSTEM_FOCUSED),
             }
+            metadata.update(_chosen_metadata(role_int, state))
             value = _acc_value(iacc)
             if value and role_int == ROLE_LINK:
                 metadata["url"] = value
