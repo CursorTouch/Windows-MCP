@@ -632,9 +632,13 @@ class Tree:
                 if (control_type_name not in (INTERACTIVE_CONTROL_TYPE_NAMES|INFORMATIVE_CONTROL_TYPE_NAMES)) and not is_offscreen:
                     try:
                         scroll_pattern:ScrollPattern=node.GetCachedPattern(PatternId.ScrollPattern, True)
-                        if scroll_pattern and scroll_pattern.VerticallyScrollable:
-                            box = node.CachedBoundingRectangle
-                            x,y=random_point_within_bounding_box(node=node,scale_factor=0.8)
+                        box = node.CachedBoundingRectangle
+                        # Scroll with its label goes to a point in it, which has to be on screen:
+                        # a window can reach past the edge, and a frame past its page.
+                        clip_box = self.dom_bounding_box if is_browser and is_dom else window_bounding_box
+                        visible_box = self.iou_bounding_box(clip_box, box)
+                        if scroll_pattern and scroll_pattern.VerticallyScrollable and visible_box.width > 0:
+                            x,y=random_point_within_bounding_box(visible_box,scale_factor=0.8)
                             center = Center(x=x,y=y)
                             name = node.CachedName
                             automation_id = node.CachedAutomationId
