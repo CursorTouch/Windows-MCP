@@ -148,6 +148,14 @@ def _failed_capture_note(failed_handles: list[int], failed_windows: dict[int, st
     )
 
 
+def _covered_windows_note(covered_windows: dict[int, str]) -> str:
+    listed = ", ".join(_format_failed_window(h, covered_windows) for h in covered_windows)
+    return (
+        f"... [not read: {listed} — completely hidden behind other windows. Bring a window to "
+        'the front with the App tool (mode="switch") to get its elements.]'
+    )
+
+
 # ---------------------------------------------------------------------------
 # Semantic tree — full parent-child hierarchy (Option B)
 # ---------------------------------------------------------------------------
@@ -249,9 +257,12 @@ class TreeState:
     element_limit: int = 0
     failed_handles: list[int] = field(default_factory=list)
     failed_windows: dict[int, str] = field(default_factory=dict)
+    covered_windows: dict[int, str] = field(default_factory=dict)
 
     def _capture_notes(self) -> list[str]:
         notes: list[str] = []
+        if self.covered_windows:
+            notes.append(_covered_windows_note(self.covered_windows))
         if self.truncated:
             notes.append(_truncation_note(self.element_limit))
         if self.failed_handles:
