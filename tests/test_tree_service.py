@@ -21,7 +21,8 @@ def tree_instance():
     mock_desktop = MagicMock()
     mock_desktop.get_screen_size.return_value = Size(width=1920, height=1080)
     mock_desktop.get_screen_box.return_value = make_box(0, 0, 1920, 1080)
-    return Tree(mock_desktop)
+    # Tree has only a weak reference to the desktop, so it has to stay here during the test.
+    yield Tree(mock_desktop)
 
 
 def make_box(left: int, top: int, right: int, bottom: int):
@@ -831,11 +832,7 @@ class TestElementBudgetStopsTraversal:
         tree_instance.element_budget.try_consume(1)
         assert tree_instance.element_budget.exhausted is True
 
-        # `tree_instance.desktop` is a weakref.proxy to a mock that only lives for the
-        # duration of the fixture — swap in a plain, still-alive mock before touching it.
-        live_desktop = MagicMock()
-        live_desktop.is_window_browser.return_value = False
-        tree_instance.desktop = live_desktop
+        tree_instance.desktop.is_window_browser.return_value = False
 
         calls = []
         monkeypatch.setattr(
@@ -1000,11 +997,7 @@ def _traversal_recorder(
         point into a window's accessibility provider), and the handles whose
         process name was resolved (`lookups`).
     """
-    live_desktop = MagicMock()
-    live_desktop.is_window_browser.return_value = False
-    # `tree_instance.desktop` is a weakref.proxy to a mock that only lives for the
-    # duration of the fixture — swap in a plain, still-alive mock before touching it.
-    tree_instance.desktop = live_desktop
+    tree_instance.desktop.is_window_browser.return_value = False
 
     if excluded is None:
         monkeypatch.delenv("WINDOWS_MCP_EXCLUDE_PROCESSES", raising=False)
