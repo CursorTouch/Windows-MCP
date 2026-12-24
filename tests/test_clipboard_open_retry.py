@@ -104,7 +104,8 @@ def test_set_writes_windows_line_ends(clipboard_module, monkeypatch, line_end):
     assert fake.state["text"] == "Dear Ann,\r\nthe room is booked.\r\n\r\nTom\r\n"
 
 
-CF_DIB, CF_HDROP = 8, 15
+CF_DIB, CF_HDROP, CELLS = 8, 15, 49_400
+OLE = {"DataObject": 49_161, "Ole Private Data": 49_171}
 FILES = ("C:\\Users\\Ann\\Report.pdf", "C:\\Users\\Ann\\Photos")
 
 
@@ -124,17 +125,32 @@ FILES = ("C:\\Users\\Ann\\Report.pdf", "C:\\Users\\Ann\\Photos")
             {CF_DIB: struct.pack("<Iii", 40, 640, -480) + bytes(28)},
             "Clipboard has no text, but an image of 640x480 pixels.",
         ),
-        ({49_400: b"cells"}, "Clipboard has no text, but data of another kind."),
+        ({CELLS: b"cells"}, "Clipboard has no text, but data of another kind."),
+        (
+            {OLE["DataObject"]: b"", CELLS: b"cells", OLE["Ole Private Data"]: b""},
+            "Clipboard has no text, but data of another kind.",
+        ),
+        (dict.fromkeys(OLE.values(), b""), "Clipboard is empty."),
         ({13: "Hi Ann", CF_HDROP: FILES}, "Clipboard content:\nHi Ann"),
     ],
-    ids=["empty", "files", "image", "image from the top", "other", "text and files"],
+    ids=[
+        "empty",
+        "files",
+        "image",
+        "image from the top",
+        "other",
+        "other through OLE",
+        "cleared through OLE",
+        "text and files",
+    ],
 )
 def test_get_says_what_the_clipboard_holds(clipboard_module, monkeypatch, data, answer):
     fake = make_fake_clipboard(fail_times=0)
     fake.CF_DIB, fake.CF_HDROP = CF_DIB, CF_HDROP
     fake.IsClipboardFormatAvailable = data.__contains__
     fake.GetClipboardData = data.__getitem__
-    fake.EnumClipboardFormats = lambda after: next(iter(data), 0)
+    fake.EnumClipboardFormats = dict(zip([0, *data], [*data, 0])).__getitem__
+    fake.RegisterClipboardFormat = OLE.__getitem__
     result = run(clipboard_module, monkeypatch, fake, {"mode": "get"})
     assert result.content[0].text == answer
     assert fake.state["closes"] == 1

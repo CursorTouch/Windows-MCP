@@ -18,6 +18,10 @@ OPEN_BASE_DELAY = 0.05
 # How many copied files are listed.
 FILES_SHOWN = 100
 
+# Windows adds these to what a program copies through OLE. They are all that is left after
+# Set-Clipboard $null in PowerShell or Clipboard.Clear() in a .NET program.
+OLE_FORMATS = ("DataObject", "Ole Private Data")
+
 
 def _open_clipboard(win32clipboard, *, attempts: int = OPEN_ATTEMPTS) -> None:
     """Open the clipboard, retrying with exponential backoff while it is busy.
@@ -55,7 +59,11 @@ def _describe_other_data(win32clipboard) -> str:
         header = win32clipboard.GetClipboardData(win32clipboard.CF_DIB)
         _, width, height = struct.unpack_from("<Iii", header)
         return f"Clipboard has no text, but an image of {width}x{abs(height)} pixels."
-    if win32clipboard.EnumClipboardFormats(0):
+    ole = [win32clipboard.RegisterClipboardFormat(name) for name in OLE_FORMATS]
+    kind = win32clipboard.EnumClipboardFormats(0)
+    while kind in ole:
+        kind = win32clipboard.EnumClipboardFormats(kind)
+    if kind:
         return "Clipboard has no text, but data of another kind."
     return "Clipboard is empty."
 
