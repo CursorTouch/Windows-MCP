@@ -29,8 +29,8 @@ def _forget_manager():
         del _thread_local.manager
 
 
-def is_window_on_current_desktop(hwnd: int) -> bool:
-    return _get_manager().is_window_on_current_desktop(hwnd)
+def is_window_on_current_desktop(hwnd: int, default: bool = True) -> bool:
+    return _get_manager().is_window_on_current_desktop(hwnd, default)
 
 
 def get_window_desktop_id(hwnd: int) -> str:
@@ -417,16 +417,19 @@ class VirtualDesktopManager:
         except Exception as e:
             logger.error(f"Failed to initialize VirtualDesktopManager: {e}")
 
-    def is_window_on_current_desktop(self, hwnd: int) -> bool:
+    def is_window_on_current_desktop(self, hwnd: int, default: bool = True) -> bool:
         """
         Checks if the specified window is on the currently active virtual desktop.
+
+        Returns *default* when Windows gives no answer. It is True, so that such a
+        window counts as visible.
         """
         if not self._manager:
-            return True  # Fallback: assume visible if manager failed
+            return default
         try:
             return self._manager.IsWindowOnCurrentVirtualDesktop(hwnd)
         except Exception:
-            return True  # Fail open
+            return default
 
     def get_window_desktop_id(self, hwnd: int) -> str:
         """

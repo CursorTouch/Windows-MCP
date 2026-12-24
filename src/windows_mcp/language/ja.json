@@ -83,7 +83,7 @@
           "description": "負でない秒数（小数秒を含む）だけ実行を一時停止します。アプリケーションの起動/読み込み、UI アニメーションの完了、ページ コンテンツのレンダリング、ダイアログの表示を待つ場合や、連続する素早い操作の間に使用します。次の操作の前に UI の準備が整っていることを確実にするのに役立ちます。"
         },
         "WaitFor": {
-          "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、element_exists、element_enabled、focused_element。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
+          "description": "UI の条件が満たされるまで待機します。ツール内で Windows のアクセシビリティ ツリーをポーリングするため、Snapshot を繰り返し呼び出す必要がありません。条件: text_exists、active_window、window_exists、window_closed、element_exists、element_enabled、focused_element。window_exists と window_closed は、ダイアログやメッセージ ボックスを含む、表示されているすべてのトップレベル ウィンドウのタイトルと照合します。そのため、window_closed で OK の後にダイアログが閉じたことを確認できます。条件に応じて、text と window_name の一方または両方を指定します。ブラウザーの DOM テキストには use_dom=True を設定します。"
         }
       }
     }

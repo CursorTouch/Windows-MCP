@@ -141,7 +141,7 @@
     },
     {
       "name": "WaitFor",
-      "description": "Waits until a UI condition is met by polling the accessibility tree inside a single call, avoiding repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True to match browser DOM text."
+      "description": "Waits until a UI condition is met by polling the accessibility tree inside a single call, avoiding repeated Snapshot calls. Conditions: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled, focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True to match browser DOM text."
     },
     {
       "name": "Scrape",

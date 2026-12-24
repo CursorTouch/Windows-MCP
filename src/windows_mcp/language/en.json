@@ -83,7 +83,7 @@
           "description": "Pauses execution for a non-negative duration in seconds, including fractional seconds. Use when waiting for: applications to launch/load, UI animations to complete, page content to render, dialogs to appear, or between rapid actions. Helps ensure UI is ready before next interaction."
         },
         "WaitFor": {
-          "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, element_exists, element_enabled, focused_element. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+          "description": "Waits until a UI condition is satisfied, polling the Windows accessibility tree inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled, focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included, so window_closed confirms that a dialog went away after OK. Provide text and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
         }
       }
     }

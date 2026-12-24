@@ -83,7 +83,7 @@
           "description": "Pausa la ejecución durante un tiempo no negativo en segundos, incluidos los segundos fraccionarios. Úsalo cuando esperes a que: las aplicaciones se inicien/carguen, las animaciones de la UI terminen, el contenido de la página se represente, aparezcan cuadros de diálogo, o entre acciones rápidas. Ayuda a asegurar que la UI esté lista antes de la siguiente interacción."
         },
         "WaitFor": {
-          "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, element_exists, element_enabled, focused_element. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
+          "description": "Espera hasta que se cumpla una condición de la UI, sondeando el árbol de accesibilidad de Windows dentro de la herramienta para evitar llamadas repetidas a Snapshot. Condiciones: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled, focused_element. window_exists y window_closed comparan el título de cualquier ventana de nivel superior visible, incluidos los cuadros de diálogo y de mensaje, de modo que window_closed confirma que un cuadro de diálogo se cerró tras OK. Proporciona text o window_name, o ambos, según la condición. Establece use_dom=True para el texto del DOM del explorador."
         }
       }
     }
