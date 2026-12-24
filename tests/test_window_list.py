@@ -305,6 +305,34 @@ def test_store_app_is_listed_with_its_own_process(desktop: FakeDesktop, minimize
     ]
 
 
+@pytest.mark.parametrize("excluded", ["applicationframehost.exe", "CalculatorApp.exe"])
+def test_store_app_is_left_out_if_its_frame_or_the_app_is_excluded(
+    desktop: FakeDesktop, monkeypatch: pytest.MonkeyPatch, excluded: str
+) -> None:
+    monkeypatch.setenv("WINDOWS_MCP_EXCLUDE_PROCESSES", excluded)
+    core = FakeWindow(2, title="Calculator", class_name="Windows.UI.Core.CoreWindow", pid=20)
+    frame = FakeWindow(1, title="Calculator", class_name="ApplicationFrameWindow", pid=10)
+    frame.children = {core.class_name: core}
+    desktop.windows = [frame, FakeWindow(3, pid=30)]
+    desktop.process_names = {10: "ApplicationFrameHost.exe", 20: "CalculatorApp.exe"}
+
+    assert visible() == {3: 0}
+
+
+@pytest.mark.parametrize("error", [ValueError("pid must be a positive integer"), OSError()])
+def test_unreadable_process_does_not_cost_the_list(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def fail(process_id: int) -> None:
+        raise error
+
+    monkeypatch.setattr(window_list.psutil, "Process", fail)
+    cache: dict[int, str] = {}
+
+    assert window_list._process_name(-1, cache) == ""
+    assert cache == {-1: ""}
+
+
 def test_store_frame_without_an_app_keeps_its_own_process(desktop: FakeDesktop) -> None:
     desktop.windows = [FakeWindow(1, class_name="ApplicationFrameWindow", pid=5)]
 

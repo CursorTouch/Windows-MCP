@@ -179,7 +179,9 @@ def _process_name(process_id: int, cache: dict[int, str]) -> str:
     if process_id not in cache:
         try:
             cache[process_id] = psutil.Process(process_id).name()
-        except psutil.Error:
+        except Exception:
+            # Not only psutil.Error: if the window has just closed, the process ID can be random,
+            # and psutil raises ValueError for a negative one. That must not cost the whole list.
             cache[process_id] = ""
     return cache[process_id]
 
@@ -246,8 +248,8 @@ def list_windows() -> list[WindowInfo]:
     """List the visible top-level windows, front to back.
 
     Windows on other virtual desktops, the windows of this server and those of the processes in
-    ``WINDOWS_MCP_EXCLUDE_PROCESSES`` are left out. An excluded window still hides what is
-    behind it.
+    ``WINDOWS_MCP_EXCLUDE_PROCESSES`` are left out. A Store app is left out if either the app or
+    the process of its frame is excluded. An excluded window still hides what is behind it.
 
     Returns:
         The windows in Z-order. A window that closes meanwhile is skipped.
@@ -282,14 +284,15 @@ def list_windows() -> list[WindowInfo]:
                 continue
 
             title = win32gui.GetWindowText(handle)
+            process_name = _process_name(process_id, process_names)
+            excluded = process_name.casefold() in excluded_processes
             if class_name == _STORE_FRAME_CLASS:
                 core = _store_app_window(handle, title, handles)
                 process_id = win32process.GetWindowThreadProcessId(core)[1]
-            process_name = _process_name(process_id, process_names)
+                process_name = _process_name(process_id, process_names)
+                excluded = excluded or process_name.casefold() in excluded_processes
 
-            if class_name not in _TASKBAR_CLASSES and (
-                process_name.casefold() not in excluded_processes
-            ):
+            if class_name not in _TASKBAR_CLASSES and not excluded:
                 status = Status.NORMAL
                 if minimized:
                     status = Status.MINIMIZED

@@ -914,7 +914,7 @@ class Desktop:
         else:
             # No name: resize the window in front now. The last capture's active window
             # is out of date after a switch or launch, and before any capture or after a
-            # Screenshot (which does not list windows) there is none.
+            # Screenshot (which lists windows with Win32 only) there is none.
             target_window = self.get_active_window()
 
             if target_window is None:
