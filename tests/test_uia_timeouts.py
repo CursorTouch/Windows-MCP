@@ -320,3 +320,18 @@ def test_active_window_still_retries_transient_errors():
     )
     assert Desktop.get_active_window(fake, windows=[]) is None
     assert len(calls) == 3
+
+
+# --- window pattern WaitForInputIdle ---------------------------------------------------------
+
+
+def test_window_pattern_wait_for_input_idle_returns_com_bool():
+    from windows_mcp.uia.patterns import WindowPattern
+
+    # comtypes unwraps IUIAutomationWindowPattern::WaitForInputIdle's [out, retval] BOOL
+    # (1 = idle reached, 0 = timed out) rather than returning the HRESULT S_OK (0).
+    idle = WindowPattern(pattern=SimpleNamespace(WaitForInputIdle=lambda ms: 1))
+    timed_out = WindowPattern(pattern=SimpleNamespace(WaitForInputIdle=lambda ms: 0))
+
+    assert idle.WaitForInputIdle(100) is True
+    assert timed_out.WaitForInputIdle(100) is False
