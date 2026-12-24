@@ -29,6 +29,7 @@ from windows_mcp.infrastructure import (
 )
 from click.core import ParameterSource
 from fastmcp import FastMCP, settings as fastmcp_settings
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -46,6 +47,7 @@ import click
 import psutil
 import os
 import sys
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -528,6 +530,9 @@ def _build_mcp() -> FastMCP:
                             control_loop = None
 
     _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    skills_root = Path(__file__).parent / "skills"
+    if skills_root.is_dir():
+        _mcp.add_provider(SkillsDirectoryProvider(skills_root))
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
     return _mcp
