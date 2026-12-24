@@ -8,7 +8,9 @@ cover that: `Control.GetChildren` falls back to `FindAll`, and
 """
 
 import pytest
+import win32con
 
+from windows_mcp.desktop import service
 from windows_mcp.desktop.service import Desktop
 from windows_mcp.uia.controls import Control, _ViewWalkerState
 
@@ -29,6 +31,7 @@ class FakeControl:
 
     def __init__(self, name="Window", walk_children=(), find_children=()):
         self.Name = name
+        self.NativeWindowHandle = 1
         self._walk = list(walk_children)
         self._find = list(find_children)
         self.walk_calls = 0
@@ -87,9 +90,19 @@ class TestIsOverlayWindow:
     def desktop(self):
         return Desktop.__new__(Desktop)
 
-    def test_named_overlay_is_filtered(self, desktop):
+    @staticmethod
+    def _set_style(monkeypatch, style):
+        monkeypatch.setattr(service.win32gui, "GetWindowLong", lambda hwnd, index: style)
+
+    def test_named_overlay_is_filtered(self, desktop, monkeypatch):
+        self._set_style(monkeypatch, win32con.WS_POPUP | win32con.WS_VISIBLE)
         overlay = FakeControl(name="NVIDIA GeForce Overlay")
         assert desktop.is_overlay_window(overlay) is True
+
+    def test_app_window_with_overlay_in_its_title_is_kept(self, desktop, monkeypatch):
+        self._set_style(monkeypatch, win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VISIBLE)
+        window = FakeControl(name="CSS Overlay - Google Chrome")
+        assert desktop.is_overlay_window(window) is False
 
     def test_unnamed_childless_window_is_filtered(self, desktop):
         assert desktop.is_overlay_window(FakeControl(name="   ")) is True
