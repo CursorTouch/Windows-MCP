@@ -16,7 +16,7 @@ from windows_mcp.desktop.utils import (
     repair_surrogates,
 )
 from windows_mcp.infrastructure import with_analytics
-from windows_mcp.tree.views import format_failed_windows_list
+from windows_mcp.tree.views import ScrollElementNode, format_failed_windows_list
 from fastmcp import Context
 from pydantic import Field
 
@@ -99,6 +99,27 @@ def _metadata_text_matches(metadata: dict[str, object], expected: str | None) ->
     return any(_text_matches(value, expected) for value in metadata.values())
 
 
+# The metadata of a node that is text. The rest is its state (focus, toggle, scroll
+# position, slider range), where a wait for "off" or "100" found a match.
+_TEXT_METADATA = ("value", "selected_text", "selection", "help_text", "shortcut", "url")
+
+
+def _iter_node_text(node: Any) -> Iterator[object]:
+    """Yield the text of a node, without its control type and state."""
+    # The tree names a scroll area without a name after its type, such as "Pane" or "List".
+    unnamed = (
+        isinstance(node, ScrollElementNode) and node.name.casefold() == node.control_type.casefold()
+    )
+    if not unnamed:
+        yield node.name
+    metadata = getattr(node, "metadata", {})
+    for key in _TEXT_METADATA:
+        value = metadata.get(key)
+        # The tree writes "(empty)" for a field without text.
+        if value is not None and value != "(empty)":
+            yield value
+
+
 def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
     tree_state = getattr(desktop_state, "tree_state", None)
     if tree_state is None:
@@ -139,11 +160,8 @@ def _iter_text_sources(desktop_state: Any, window_name: str | None = None) -> It
             getattr(node, "window_name", ""), window_name
         ):
             continue
-        yield node.name
-        yield node.control_type
+        yield from _iter_node_text(node)
         yield node.window_name
-        for value in getattr(node, "metadata", {}).values():
-            yield value
 
     # The tree capture walked the matching windows (get_state scopes it to
     # tree_window_name), so the DOM belongs to one of them. A scope that matched

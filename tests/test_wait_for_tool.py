@@ -7,7 +7,14 @@ import pytest
 
 from windows_mcp.desktop.views import DesktopState, Status, Window
 from windows_mcp.tools.input import register
-from windows_mcp.tree.views import BoundingBox, Center, TextElementNode, TreeElementNode, TreeState
+from windows_mcp.tree.views import (
+    BoundingBox,
+    Center,
+    ScrollElementNode,
+    TextElementNode,
+    TreeElementNode,
+    TreeState,
+)
 
 
 class FakeMCP:
@@ -518,3 +525,79 @@ def test_active_window_condition_does_not_scope_the_tree() -> None:
     )
 
     assert desktop.calls[0]["tree_window_name"] is None
+
+
+def _node(name: str, control_type: str, **metadata: object) -> TreeElementNode:
+    node = _element(name)
+    node.control_type = control_type
+    node.metadata.update(metadata)
+    return node
+
+
+def _scroll_area(control_type: str, name: str = "") -> ScrollElementNode:
+    """A scroll area at its end. The tree names one without a name after its type."""
+    node = _element(name or control_type)
+    return ScrollElementNode(
+        name=node.name,
+        control_type=control_type,
+        window_name=node.window_name,
+        bounding_box=node.bounding_box,
+        center=node.center,
+        metadata={"vertical_scrollable": True, "vertical_scroll_percent": 100.0},
+    )
+
+
+_NODES = [
+    _node("Search the shop", "Edit", value="(empty)"),
+    _node("Dark mode", "Button", toggle_state="off"),
+    _node("Volume", "Slider", value=30.0, min=0.0, max=100.0),
+    _node("Orders", "List Item", is_selected=True),
+    _node("Country", "Combo Box", value="Norway", expand_collapse_state="collapsed"),
+    _node("Notes", "Document", value="Buy milk", selected_text="milk", help_text="Your notes"),
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Edit", "Document", "List", "Pane", "off", "100", "true", "false", "empty", "collapsed"],
+)
+def test_text_exists_does_not_read_the_type_or_state_of_an_element(text: str) -> None:
+    waiting = _state(elements=_NODES)
+    shown = _state(elements=[*_NODES, _element(f"{text} now")])
+    for state in (waiting, shown):
+        state.tree_state.scrollable_nodes = [_scroll_area("Pane"), _scroll_area("List")]
+    desktop = FakeDesktop([waiting, waiting, shown])
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](condition="text_exists", text=text, timeout=5, interval=0.001)
+    )
+
+    assert "condition 'text_exists' satisfied" in result
+    assert len(desktop.calls) == 3
+
+
+@pytest.mark.parametrize("text", ["dark mode", "Norway", "buy milk", "your notes", "30", "price"])
+def test_text_exists_still_reads_the_name_and_text_of_an_element(text: str) -> None:
+    state = _state(elements=_NODES)
+    state.tree_state.scrollable_nodes = [_scroll_area("List", "Price list")]
+    desktop = FakeDesktop([state])
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](condition="text_exists", text=text, timeout=1, interval=0.001)
+    )
+
+    assert "condition 'text_exists' satisfied" in result
+    assert len(desktop.calls) == 1
+
+
+def test_element_exists_still_finds_an_element_by_its_type() -> None:
+    desktop = FakeDesktop([_state(elements=_NODES)])
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](condition="element_exists", text="slider", timeout=1, interval=0.001)
+    )
+
+    assert "element matched 'Volume'" in result
