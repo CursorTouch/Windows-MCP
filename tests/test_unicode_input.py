@@ -113,3 +113,57 @@ def test_send_keys_types_an_astral_char_through_the_surrogate_path(
     core.SendKeys(EARTH, interval=0, waitTime=0)
 
     assert [scan for _, scan, _ in key_events] == [0xD83C, 0xD83C, 0xDF0D, 0xDF0D]
+
+
+def test_send_input_with_no_inputs_returns_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(
+        core.ctypes.windll.user32,
+        "SendInput",
+        lambda count, ptr, size: calls.append(count) or count,
+    )
+
+    assert core.SendInput() == 0
+    assert calls == []
+
+
+def test_send_input_accumulates_inserted_event_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = iter([1, 1, 0, 1])
+    monkeypatch.setattr(
+        core.ctypes.windll.user32,
+        "SendInput",
+        lambda count, ptr, size: next(responses),
+    )
+
+    inputs = [
+        core.KeyboardInput(0, ord("a"), KEY_DOWN),
+        core.KeyboardInput(0, ord("a"), KEY_UP),
+        core.KeyboardInput(0, ord("b"), KEY_DOWN),
+        core.KeyboardInput(0, ord("b"), KEY_UP),
+    ]
+    assert core.SendInput(*inputs) == 3
+
+
+def test_send_unicode_char_accumulates_surrogate_event_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        core.ctypes.windll.user32,
+        "SendInput",
+        lambda count, ptr, size: count,
+    )
+
+    assert core.SendUnicodeChar(EARTH) == 4
+    assert core.SendUnicodeChar("a") == 2
+
+    responses = iter([1, 1, 0, 1])
+    monkeypatch.setattr(
+        core.ctypes.windll.user32,
+        "SendInput",
+        lambda count, ptr, size: next(responses),
+    )
+    assert core.SendUnicodeChar(EARTH) == 3
