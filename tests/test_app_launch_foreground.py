@@ -24,20 +24,12 @@ APP_PID = 4321
 OTHER_PID = 8765
 
 
-class FakeWindow:
-    def __init__(self, exists: bool, handle: int = APP_HANDLE) -> None:
-        self._exists = exists
-        self.NativeWindowHandle = handle
-
-    def Exists(self, maxSearchSeconds: float = 0) -> bool:
-        return self._exists
-
-
 @pytest.fixture
 def desktop(monkeypatch: pytest.MonkeyPatch):
     desktop = Desktop.__new__(Desktop)
     monkeypatch.setattr(desktop, "launch_app", lambda name: ("", 0, APP_PID))
     monkeypatch.setattr(desktop, "get_controls_handles", lambda: [OTHER_HANDLE])
+    monkeypatch.setattr(service, "pid_exists", lambda pid: True)
     # A fake clock that moves on every read, so a window that never comes forward times out
     # at once instead of after a real second.
     ticks = count()
@@ -61,9 +53,14 @@ def _foreground(monkeypatch: pytest.MonkeyPatch, *handles: int) -> None:
 
 
 def _windows(monkeypatch: pytest.MonkeyPatch, by_pid: bool, by_name: bool = False) -> None:
-    monkeypatch.setattr(service.uia, "WindowControl", lambda ProcessId: FakeWindow(by_pid))
-    listed = [SimpleNamespace(name="Untitled - Notepad", handle=APP_HANDLE, is_browser=False)]
-    monkeypatch.setattr(Desktop, "get_windows", lambda self: (listed if by_name else [], set()))
+    window = SimpleNamespace(
+        name="Untitled - Notepad" if by_name else "Untitled",
+        handle=APP_HANDLE,
+        process_id=APP_PID if by_pid else OTHER_PID,
+        is_browser=False,
+    )
+    listed = [window] if by_pid or by_name else []
+    monkeypatch.setattr(Desktop, "get_windows", lambda self: (listed, set()))
 
 
 def test_launch_in_the_foreground_reports_launched(monkeypatch, desktop) -> None:
