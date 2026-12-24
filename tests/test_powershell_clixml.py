@@ -106,6 +106,23 @@ def test_decode_clixml_preserves_literal_marker_in_plain_stderr_and_leading_whit
     preceded = '  before\r\n#< CLIXML\r\n<Objs><S S="Error">boom</S></Objs>after #< CLIXML\r\n'
     assert decode_clixml(preceded) == "  before\r\nboomafter #< CLIXML\r\n"
 
+    native_before = 'see #< CLIXML here\r\n#< CLIXML\r\n<Objs><S S="Error">boom</S></Objs>'
+    assert decode_clixml(native_before) == "see #< CLIXML here\r\nboom"
+
+
+def test_decode_clixml_strips_markers_across_consecutive_documents():
+    adjacent = (
+        '#< CLIXML\r\n<Objs><S S="Error">outer_x000D__x000A_</S></Objs>'
+        '#< CLIXML\r\n<Objs><S S="Error">inner_x000D__x000A_</S></Objs>'
+    )
+    assert decode_clixml(adjacent) == "outer\r\ninner\r\n"
+
+    separated = (
+        '#< CLIXML\r\n<Objs><S S="Error">outer_x000D__x000A_</S></Objs>\r\n'
+        '#< CLIXML\r\n<Objs><S S="Error">inner_x000D__x000A_</S></Objs>'
+    )
+    assert decode_clixml(separated) == "outer\r\n\r\ninner\r\n"
+
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
