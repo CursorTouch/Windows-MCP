@@ -10,7 +10,7 @@ from windows_mcp.tree.cache_utils import (
 from windows_mcp.tree.budget import TreeElementBudget, resolve_max_tree_elements
 from windows_mcp.tree.host_process import is_host_window
 from windows_mcp.tree.utils import random_point_within_bounding_box
-from windows_mcp.tree.word_runs import PageText, is_chromium_window, merge_word_nodes_enabled, merge_word_runs
+from windows_mcp.tree.word_runs import PageText, is_chromium_window, is_clickable_part, merge_word_nodes_enabled, merge_word_runs
 from windows_mcp.tree import ia2 as ia2_traversal
 from typing import TYPE_CHECKING,Optional,Any
 from time import sleep,perf_counter
@@ -576,7 +576,7 @@ class Tree:
                     element_cache_req:Optional[Any]=None, children_cache_req:Optional[Any]=None,
                     current_semantic_node:'Optional[SemanticNode]'=None,
                     ancestor_runtime_ids:Optional[frozenset[tuple[int, ...]]]=None,
-                    is_chromium:bool=False, page_text:Optional[PageText]=None, listed_name:str=""):
+                    is_chromium:bool=False, page_text:Optional[PageText]=None, text_owners:tuple[Control, ...]=()):
         try:
             # Build cached control if caching is enabled
             if not hasattr(node, '_is_cached') and element_cache_req:
@@ -591,7 +591,7 @@ class Tree:
 
             if page_text is not None and control_type_name == "TextControl":
                 # A piece of the page's text. It has no children.
-                page_text.add(node, listed_name, current_semantic_node)
+                page_text.add(node, text_owners, current_semantic_node)
                 return
 
             # A provider can hand back a child whose RuntimeId equals one of its own
@@ -998,12 +998,12 @@ class Tree:
             children = CachedControlHelper.get_cached_children(node, children_cache_req)
 
             if page_text is not None:
-                if is_interactive and not isinstance(node, DocumentControl):
-                    listed_name = node.CachedName or listed_name
-                if is_visible and not children and control_type_name in INTERACTIVE_CONTROL_TYPE_NAMES and not node.CachedIsPassword:
+                if (is_interactive and not isinstance(node, DocumentControl)) or is_clickable_part(node, text_owners):
+                    text_owners = (*text_owners, node)
+                if is_visible and not is_offscreen and not children and control_type_name in INTERACTIVE_CONTROL_TYPE_NAMES and not node.CachedIsPassword:
                     # Chromium has no elements for the text in most controls. What a field or a
                     # disabled button says is in no name that is listed.
-                    page_text.add(node, listed_name, current_semantic_node)
+                    page_text.add(node, text_owners, current_semantic_node)
 
             # Recursively traverse the tree the right to left for normal apps and for DOM traverse from left to right
             for child in (children if is_dom else reversed(children)):
@@ -1067,10 +1067,10 @@ class Tree:
                                 if is_modal:
                                     interactive_nodes.clear()
                         # enter dialog subtree
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, listed_name=listed_name)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, text_owners=text_owners)
                     else:
                         # normal non-dialog children
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, listed_name=listed_name)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, text_owners=text_owners)
                 except TypeError as e:
                     if not _is_comtypes_variant_ord_typeerror(e):
                         raise

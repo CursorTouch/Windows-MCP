@@ -20,16 +20,23 @@ from __future__ import annotations
 import os
 import unicodedata
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Protocol, TypeVar
 
 from windows_mcp.desktop.utils import remove_private_use_chars
 from windows_mcp.tree.views import SemanticNode
 from windows_mcp.uia import (
     Control,
+    EditControl,
+    GroupControl,
     PatternId,
+    PropertyId,
     Rect,
     TextControl,
     TextPattern,
+    TextPatternRangeEndpoint,
+    TextRange,
+    TextUnit,
     is_timeout_exception,
 )
 
@@ -50,6 +57,12 @@ _FALSE_VALUES = {"0", "false", "no", "off"}
 # Discord). Firefox uses MozillaWindowClass and must not match.
 _CHROMIUM_WIDGET_CLASS_PREFIX = "Chrome_WidgetWin"
 _CHROMIUM_RENDER_WIDGET_CLASS = "Chrome_RenderWidgetHostHWND"
+
+_START, _END = TextPatternRangeEndpoint.Start, TextPatternRangeEndpoint.End
+# Chromium needs about 0.1 seconds to find the visible lines of a text with 100 lines, 1 second for
+# 300 and 6 seconds for 800. From this length on, _lines_in_view() looks for them.
+_LONG_TEXT = 1000  # characters
+_MOST_LINES = 500  # of one text
 
 
 def is_chromium_window_class(class_name: str | None) -> bool:
@@ -176,12 +189,24 @@ def is_in_name(text: str, name: str) -> bool:
     """
     text, name = " ".join(text.lower().split()), " ".join(name.split())
     lower_name = name.lower()
-    return any(
-        lower_name.startswith(text, i)
-        and not _in_word(name, i)
-        and not _in_word(name, i + len(text))
-        for i in range(len(name))
-    )
+    i = lower_name.find(text)
+    while i >= 0 and (_in_word(name, i) or _in_word(name, i + len(text))):
+        i = lower_name.find(text, i + 1)
+    return i >= 0
+
+
+def is_clickable_part(node: Control, owners: tuple[Control, ...]) -> bool:
+    """Return whether ``node`` is a part of the last of ``owners`` with its own click action.
+
+    One example is a "Show more" at the end of a list item. Chromium makes it a group with a
+    default action. A group that is hit by a click on the center of the list item doesn't count.
+    """
+    if not owners or not isinstance(node, GroupControl):
+        return False
+    if not node.GetCachedPropertyValue(PropertyId.LegacyIAccessibleDefaultActionProperty):
+        return False
+    box = owners[-1].CachedBoundingRectangle
+    return not node.CachedBoundingRectangle.contains(box.xcenter(), box.ycenter())
 
 
 def _first_line(rects: list[Rect]) -> Rect:
@@ -197,6 +222,47 @@ def _first_line(rects: list[Rect]) -> Rect:
     return box
 
 
+def _boxes(text: TextRange) -> list[Rect]:
+    """Return the boxes of the visible text in a range.
+
+    A line break has a box, too. It is one pixel wide, and it is there even out of view. Boxes are
+    rounded outwards, so nobody can read what has a box of two pixels, like a line at the edge of
+    the view or a text that is only for screen readers.
+    """
+    boxes = text.GetBoundingRectangles()
+    return [box for box in boxes if box.width() > 1 and box.height() > 2]
+
+
+def _lines_in_view(text: TextRange) -> list[tuple[str, Rect]]:
+    """Return the visible lines of a long text, each with its box.
+
+    It looks at a few lines at a time: at twice as many as before if they are out of view, and at
+    half of them if not, until a single line is left.
+    """
+    lines: list[tuple[str, Rect]] = []
+    count = 1
+    while len(lines) < _MOST_LINES:
+        rest = text.Clone()
+        moved = rest.MoveEndpointByUnit(_START, TextUnit.Line, count, waitTime=0)
+        # Much faster than CompareEndpoints(), which goes through the whole text
+        is_last = not moved or not rest.GetText(1)
+        part = text.Clone()
+        if not is_last:
+            part.MoveEndpointByRange(_END, rest, _START, waitTime=0)
+        boxes = _boxes(part)
+        if not boxes:
+            count *= 2
+        elif count > 1:
+            count //= 2
+            continue
+        else:
+            lines.append((part.GetText(-1), _first_line(boxes)))
+        if is_last:
+            break
+        text = rest
+    return lines
+
+
 @dataclass
 class TextPiece:
     """A line of text on a page, or a part of one, and its place in the tree."""
@@ -204,7 +270,7 @@ class TextPiece:
     text: str
     rect: Rect
     in_name: bool  # the listed control around it has the same text in its name
-    in_control: bool  # a field or a button says it, not the page around that control
+    control: Control | None  # the field, the button or the clickable part that says it
     parent: SemanticNode | None
     index: int
 
@@ -221,52 +287,73 @@ class PageText:
     def __init__(self, page_pattern: TextPattern) -> None:
         self._page_pattern = page_pattern
         self._pieces: list[TextPiece] = []
+        self._too_slow = False
 
-    def add(self, element: Control, listed_name: str, parent: SemanticNode | None) -> None:
+    def add(
+        self, element: Control, owners: tuple[Control, ...], parent: SemanticNode | None
+    ) -> None:
         """Take in the text of an element without children.
 
         Args:
             element: A piece of text, or a control that keeps its text to itself, like a button.
-            listed_name: The name of the listed control that the text belongs to, or "".
+            owners: The listed controls and clickable parts around the text, the innermost last.
             parent: The tree node that the text goes to.
         """
+        if self._too_slow:
+            return
         try:
             lines = self._visible_lines(element)
         except Exception as e:
             if is_timeout_exception(e):
-                raise
+                # The controls can still be listed, without more text. If the program hangs, the
+                # next call fails as well, and the walk ends.
+                self._too_slow = True
+                element.Name
             return  # for example because the element is gone
+        # A clickable part isn't listed itself, so its text has to be
+        name = owners[-1].CachedName if owners and not isinstance(owners[-1], GroupControl) else ""
+        control: Control | None = element
+        if isinstance(element, TextControl):
+            apart = [owner for owner in owners if isinstance(owner, (EditControl, GroupControl))]
+            control = apart[-1] if apart else None
         for text, rect in reversed(lines):  # the walk goes from the end of the page to its start
             # Icon fonts use private characters, and U+FFFC stands for an image or a control
             text = remove_private_use_chars(text).replace("\ufffc", "")
             if text.strip():
                 index = len(parent.children) if parent else 0
-                in_name = is_in_name(text, listed_name)
-                in_control = not isinstance(element, TextControl)
-                self._pieces.append(TextPiece(text, rect, in_name, in_control, parent, index))
+                in_name = is_in_name(text, name)
+                # A line can go on far outside its box. An average letter is over 3 pixels wide.
+                most = max(300, rect.width() // 3)
+                if len(text) > most:
+                    text = f"{text[:most]}..."
+                self._pieces.append(TextPiece(text, rect, in_name, control, parent, index))
 
     def _visible_lines(self, element: Control) -> list[tuple[str, Rect]]:
+        is_text = isinstance(element, TextControl)
+        value = PropertyId.LegacyIAccessibleValueProperty
+        whole = element.CachedName if is_text else element.GetCachedPropertyValue(value) or ""
         pattern = element.GetPattern(PatternId.TextPattern)  # text and fields have their own
-        if pattern is not None:
-            ranges = pattern.GetVisibleRanges()  # one for each line
-        else:
+        if pattern is None:
             ranges = [self._page_pattern.RangeFromChild(element)]
-        lines = [(line.GetText(-1), line.GetBoundingRectangles()) for line in ranges if line]
-        if pattern is not None:
-            # A line break at the start of the text, as in highlighted code, has a range that goes
-            # on to the end of the next line. That line has its own.
-            lines = [(text, rects) for text, rects in lines if not text.startswith("\n")]
-        name = element.CachedName
-        if isinstance(element, TextControl) and len(lines) == 1 and len(lines[0][0]) == len(name):
+        elif len(whole) >= _LONG_TEXT:
+            return _lines_in_view(pattern.DocumentRange)
+        else:
+            ranges = pattern.GetVisibleRanges()  # one for each line
+            for line, following in pairwise(ranges):
+                # White space where a line ends has a range that goes on to the end of the next line
+                if line.CompareEndpoints(_END, following, _START) > 0:
+                    line.MoveEndpointByRange(_END, following, _START, waitTime=0)
+        lines = [(line.GetText(-1), _boxes(line)) for line in ranges if line]
+        if is_text and len(lines) == 1 and len(lines[0][0]) == len(whole):
             # GetText() goes from left to right, even if the text is Arabic with a number in it
-            lines = [(name, lines[0][1])]
-        return [(text, _first_line(rects)) for text, rects in lines if rects]
+            lines = [(whole, lines[0][1])]
+        return [(text, _first_line(boxes)) for text, boxes in lines if boxes]
 
     def lines(self) -> list[TextPiece]:
         """Return the text by line, from the top. Pieces next to each other are one line.
 
-        The text of a field or a button stays apart, so that a click on it lands there. A line
-        that only says what the names of listed controls say is left out.
+        The text of a field, a button or a clickable part stays apart, so that a click on it lands
+        there. A line that only says what the names of listed controls say is left out.
         """
         lines: list[TextPiece] = []
         end = 0
@@ -275,7 +362,7 @@ class PageText:
             # Boxes are rounded outwards, so those of neighbors overlap a little
             touches = -2 <= piece.rect.left - end <= 0
             end = piece.rect.right
-            apart = line is None or line.in_control or piece.in_control
+            apart = line is None or line.control is not piece.control
             if not apart and _same_line(line.rect, piece.rect) and _adjacent(line.rect, piece.rect):
                 line.text += piece.text if touches else f" {piece.text}"
                 line.rect = _cover(line.rect, piece.rect)
