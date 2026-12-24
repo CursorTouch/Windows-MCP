@@ -8,10 +8,12 @@ programs it was running, with their descendants, end now.
 """
 
 import io
+import logging
 import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -19,6 +21,10 @@ from pathlib import Path
 
 import psutil
 import pytest
+import pywintypes
+import win32api
+import win32con
+import win32process
 
 from windows_mcp.powershell import PowerShellExecutor
 from windows_mcp.powershell import utils
@@ -34,6 +40,9 @@ needs_pythonw = pytest.mark.skipif(
 
 def _tagged(tag: str) -> list[psutil.Process]:
     found = []
+    # process_iter() keeps a process that has ended. If a new program gets its PID, the
+    # program's is_running() is False and kill() does nothing (#820).
+    psutil.process_iter.cache_clear()
     for process in psutil.process_iter(["cmdline"]):
         try:
             if tag in " ".join(process.info["cmdline"] or []):
@@ -78,6 +87,50 @@ def _alive(tag: str, name: str) -> bool:
     return any(p.is_running() for p in _tagged(f"{tag}-{name}"))
 
 
+class _Programs:
+    """Handles to the test's programs, opened as soon as the last one is ready.
+
+    A handle still gives the exit code after the program has ended.
+    """
+
+    def __init__(self, tag: str, ready: Path) -> None:
+        self._tag = tag
+        self._ready = ready
+        self._handles = {}
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._open_handles)
+
+    def __enter__(self) -> "_Programs":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _open_handles(self) -> None:
+        while not self._ready.exists():
+            if self._stop.wait(0.05):
+                return
+        for process in _tagged(self._tag):
+            name = process.info["cmdline"][-1].rpartition(f"# {self._tag}-")[2]
+            try:
+                self._handles[name] = win32api.OpenProcess(
+                    win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, process.pid
+                )
+            except pywintypes.error:
+                pass  # It has just ended. The others still need a handle.
+
+    def state(self, name: str) -> str:
+        if name not in self._handles:
+            return "ended before the test could open a handle"
+        code = win32process.GetExitCodeProcess(self._handles[name])
+        if code == win32con.STILL_ACTIVE:
+            return "running"
+        # 15: psutil's kill(). 0xffffffff: Stop-Process. 0xc0000005 and the like: a crash.
+        return f"ended with exit code {code & 0xFFFFFFFF:#x} ({code})"
+
+
 @needs_pythonw
 def test_gui_programs_are_told_apart_from_console_programs() -> None:
     gui = subprocess.Popen([PYTHONW, "-c", "import time; time.sleep(5)"])
@@ -93,7 +146,9 @@ def test_gui_programs_are_told_apart_from_console_programs() -> None:
 
 
 @needs_pythonw
-def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str, tmp_path: Path) -> None:
+def test_timeout_keeps_programs_started_to_run_on_their_own(
+    tag: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     # PowerShell keeps waiting for the program that ignores CTRL_BREAK, so the
     # force kill after the 2 s grace period runs.
     detached = _sleeper(tag, "start-process")
@@ -106,6 +161,8 @@ def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str, tmp_path: 
         f"Start-Sleep -Milliseconds 500; "
         f"& '{PYTHON}' -c {utils.ps_quote(waited)}"
     )
+    # A failure shows this log, with the programs that kill_command_tree() left running.
+    caplog.set_level(logging.DEBUG, logger=utils.logger.name)
 
     # On a busy machine the script may need longer than the timeout to get to the
     # last program (#820). Nothing was tested then, so try again with more time.
@@ -113,8 +170,9 @@ def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str, tmp_path: 
         ready.unlink(missing_ok=True)
         timeout_at = time.time() + timeout
         started = time.monotonic()
-        output, status = PowerShellExecutor.execute_command(command, timeout=timeout)
-        elapsed = time.monotonic() - started
+        with _Programs(tag, ready) as programs:
+            output, status = PowerShellExecutor.execute_command(command, timeout=timeout)
+            elapsed = time.monotonic() - started
         if ready.exists() and ready.stat().st_mtime < timeout_at:
             break
         _kill_tagged(tag)
@@ -125,9 +183,9 @@ def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str, tmp_path: 
     assert "timed out" in output, output
     if elapsed < timeout + 2:
         pytest.skip("PowerShell ended on CTRL_BREAK, so the force kill did not run")
-    assert _alive(tag, "start-process"), "Start-Process program was ended"
-    assert _alive(tag, "gui"), "GUI program was ended"
-    assert not _alive(tag, "waited"), "console program the command was running survived"
+    assert programs.state("start-process") == "running", "Start-Process program was ended"
+    assert programs.state("gui") == "running", "GUI program was ended"
+    assert programs.state("waited") != "running", "console program the command ran survived"
 
 
 @needs_pythonw
