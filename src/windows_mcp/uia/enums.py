@@ -2126,12 +2126,12 @@ class UIAError(IntEnum):
     RPC_E_CONNECTION_TERMINATED = -2147418106  # 0x80010006 — connection terminated or in bogus state
     RPC_E_SERVER_DIED = -2147418105  # 0x80010007 — server gone, call may have executed
     RPC_E_SERVER_DIED_DNE = -2147418094  # 0x80010012 — server gone, call did NOT execute
-    RPC_E_SYS_CALL_FAILED = -2147417854  # 0x80010100 — underlying system call failed
+    RPC_E_SYS_CALL_FAILED = -2147417856  # 0x80010100 — underlying system call failed
     RPC_E_OUT_OF_RESOURCES = -2147417855  # 0x80010101 — could not allocate required resource
     RPC_E_ATTEMPTED_MULTITHREAD = -2147417854  # 0x80010102 — multiple threads in STA mode
     RPC_E_SERVERFAULT = -2147417851  # 0x80010105 — server threw an exception
     RPC_E_CHANGED_MODE = -2147417850  # 0x80010106 — STA/MTA mode conflict on thread
-    RPC_E_DISCONNECTED = -2147418360  # 0x80010108 — object invoked has disconnected from clients
+    RPC_E_DISCONNECTED = -2147417848  # 0x80010108 — object invoked has disconnected from clients
     RPC_E_SERVERCALL_RETRYLATER = -2147417846  # 0x8001010A — app busy, retry later
     RPC_E_SERVERCALL_REJECTED = -2147417845  # 0x8001010B — message filter rejected the call
     RPC_E_WRONG_THREAD = -2147417842  # 0x8001010E — interface marshalled for a different thread
@@ -2142,7 +2142,7 @@ class UIAError(IntEnum):
 
     CO_E_OBJNOTCONNECTED = -2147220995  # 0x800401FD — object not connected to server
     CO_E_RELEASED = -2147220993  # 0x800401FF — object has been released
-    CO_E_NOTINITIALIZED = -2147220496  # 0x800401F0 — CoInitialize not called
+    CO_E_NOTINITIALIZED = -2147221008  # 0x800401F0 — CoInitialize not called
 
     E_ACCESSDENIED = -2147024891  # 0x80070005 — access denied
     ERROR_TIMEOUT = -2147023436  # 0x800705B4 — HRESULT_FROM_WIN32(ERROR_TIMEOUT); returned when the IUIAutomation2 connection/transaction timeout expires against a provider that does not answer
