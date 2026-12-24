@@ -616,6 +616,98 @@ def test_auth_middlewares_allow_rfc9728_and_emit_www_authenticate_resource_metad
     assert key_only_unauth.headers["www-authenticate"] == "Bearer"
 
 
+def test_auth_middlewares_resource_metadata_challenge_trailing_slash_handling():
+    store = OAuthStore()
+    routes = build_oauth_routes(
+        store=store,
+        issuer="https://mcp.example.com",
+        configured_client_id=CLIENT_ID,
+        configured_client_secret=CLIENT_SECRET,
+        resource_path="/mcp",
+    )
+
+    async def ok(request):
+        return JSONResponse({"ok": True})
+
+    def make_client(meta_url: str, *, combined: bool = False) -> TestClient:
+        app = Starlette(
+            routes=[
+                Route("/", ok, methods=["GET"]),
+                Route("/mcp", ok, methods=["GET", "POST"]),
+                Route("/mcp/", ok, methods=["GET", "POST"]),
+                Route("/other/", ok, methods=["GET"]),
+                *[
+                    Route(path, handler, methods=methods)
+                    for path, (handler, methods) in routes.items()
+                ],
+            ]
+        )
+        if combined:
+            app.add_middleware(
+                AuthKeyMiddleware,
+                auth_key="static-secret",
+                oauth_validator=lambda tok: validate_oauth_token(store, tok),
+                resource_metadata_url=meta_url,
+                public_paths=tuple(routes.keys()),
+            )
+        else:
+            app.add_middleware(
+                OAuthOnlyMiddleware,
+                oauth_validator=lambda tok: validate_oauth_token(store, tok),
+                resource_metadata_url=meta_url,
+                public_paths=tuple(routes.keys()),
+            )
+        return TestClient(app, raise_server_exceptions=False)
+
+    mcp_meta = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    for combined in (False, True):
+        client = make_client(mcp_meta, combined=combined)
+
+        # Matching trailing-slash transport path appends "/" per RFC 9728 §3.3.
+        slash_resp = client.post("/mcp/")
+        assert slash_resp.status_code == 401
+        assert slash_resp.headers["www-authenticate"] == f'Bearer resource_metadata="{mcp_meta}/"'
+
+        # Root path must not match path[:-1] == "" and append a spurious "/".
+        root_resp = client.get("/")
+        assert root_resp.status_code == 401
+        assert root_resp.headers["www-authenticate"] == f'Bearer resource_metadata="{mcp_meta}"'
+
+        # Unrelated trailing-slash path leaves resource_metadata unchanged.
+        other_resp = client.get("/other/")
+        assert other_resp.status_code == 401
+        assert other_resp.headers["www-authenticate"] == f'Bearer resource_metadata="{mcp_meta}"'
+
+    # Root metadata URL on GET / must remain resolvable (no stray trailing "/").
+    root_meta = "https://mcp.example.com/.well-known/oauth-protected-resource"
+    root_meta_client = make_client(root_meta)
+    root_401 = root_meta_client.get("/")
+    assert root_401.status_code == 401
+    assert root_401.headers["www-authenticate"] == f'Bearer resource_metadata="{root_meta}"'
+    advertised_path = urllib.parse.urlsplit(root_meta).path
+    assert root_meta_client.get(advertised_path).status_code == 200
+
+    # Pre-slashed metadata URL must never gain a double trailing slash.
+    slashed_meta = f"{mcp_meta}/"
+    slashed_client = make_client(slashed_meta)
+    for req_path in ("/", "//", "/mcp/", "/mcp//"):
+        resp = slashed_client.get(req_path)
+        assert resp.status_code == 401
+        assert resp.headers["www-authenticate"] == f'Bearer resource_metadata="{slashed_meta}"'
+
+    # Reverse-proxy issuer prefix keeps trailing-slash alignment for /mcp/.
+    prefixed_meta = build_protected_resource_metadata_url("https://example.com/win", "/mcp")
+    prefixed_client = make_client(prefixed_meta)
+    assert (
+        prefixed_client.post("/mcp/").headers["www-authenticate"]
+        == f'Bearer resource_metadata="{prefixed_meta}/"'
+    )
+    assert (
+        prefixed_client.get("/").headers["www-authenticate"]
+        == f'Bearer resource_metadata="{prefixed_meta}"'
+    )
+
+
 def test_reverse_proxy_host_allowed_with_trusted_host_middleware():
     store = OAuthStore()
     routes = build_oauth_routes(
