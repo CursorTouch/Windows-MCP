@@ -3,7 +3,8 @@ File system service for the Windows MCP server.
 Provides structured, safe file operations as an alternative to raw Shell commands.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from pathlib import Path
 import codecs
@@ -556,7 +557,23 @@ def _enters(entry: os.DirEntry) -> bool:
         return False
 
 
-def _walk(root: Path, pattern: str, recursive: bool = True) -> Iterator[Path]:
+def _scandir(folder: Path) -> AbstractContextManager[Iterable[os.DirEntry]]:
+    """Return ``os.scandir(folder)``, or no entries for a drive without any.
+
+    An empty drive has not even "." and "..", so Windows finds no file there and scandir
+    raises. For a folder that is gone, the error is ERROR_PATH_NOT_FOUND instead.
+    """
+    try:
+        return os.scandir(folder)
+    except FileNotFoundError as error:
+        if getattr(error, 'winerror', None) == 2:  # ERROR_FILE_NOT_FOUND
+            return nullcontext(())
+        raise
+
+
+def _walk(
+    root: Path, pattern: str, recursive: bool = True, unreadable: list[Path] | None = None
+) -> Iterator[Path]:
     """Yield the entries below *root* that match *pattern*.
 
     Matches what ``root.rglob(pattern)`` matches (``root.glob(pattern)`` when
@@ -566,6 +583,8 @@ def _walk(root: Path, pattern: str, recursive: bool = True) -> Iterator[Path]:
     pnpm workspace do) was walked again and again until the path grew too
     long, and every file under it was listed once per round. The junction
     itself is still listed, like a symlink.
+
+    A folder that cannot be read is skipped and, if given, added to *unreadable*.
     """
     pattern_path = Path(pattern)
     if (
@@ -586,9 +605,11 @@ def _walk(root: Path, pattern: str, recursive: bool = True) -> Iterator[Path]:
     while pending:
         current = pending.pop()
         try:
-            with os.scandir(current) as scan:
+            with _scandir(current) as scan:
                 entries = list(scan)
         except OSError:
+            if unreadable is not None:
+                unreadable.append(current)
             continue
         for entry in entries:
             entry_path = Path(entry.path)
@@ -596,6 +617,22 @@ def _walk(root: Path, pattern: str, recursive: bool = True) -> Iterator[Path]:
                 yield entry_path
             if _enters(entry):
                 pending.append(entry_path)
+
+
+# A whole drive can have many such folders; a few names show which kind they are.
+_MAX_UNREADABLE_NAMES = 5
+
+
+def _unreadable_note(root: Path, unreadable: list[Path]) -> str:
+    """Return a line that names the folders a walk could not read, or '' if there are none."""
+    if not unreadable:
+        return ''
+    names = sorted(str(folder.relative_to(root)) for folder in unreadable)
+    listed = ', '.join(names[:_MAX_UNREADABLE_NAMES])
+    if len(names) > _MAX_UNREADABLE_NAMES:
+        listed += f' and {len(names) - _MAX_UNREADABLE_NAMES} more'
+    folders = '1 folder' if len(names) == 1 else f'{len(names)} folders'
+    return f'\nNote: {folders} could not be read, so anything inside is missing here: {listed}'
 
 
 def list_directory(path: str, pattern: str | None = None, recursive: bool = False, show_hidden: bool = False) -> str:
@@ -612,9 +649,12 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
         count = 0
         hidden: dict[Path, bool] = {}
         left_out = False
+        unreadable: list[Path] = []
 
         if recursive:
-            iterator = _walk(dir_path, pattern or '*')
+            with _scandir(dir_path):  # The walk skips a folder that raises here.
+                pass
+            iterator = _walk(dir_path, pattern or '*', unreadable=unreadable)
         else:
             iterator = dir_path.iterdir()
 
@@ -639,19 +679,23 @@ def list_directory(path: str, pattern: str | None = None, recursive: bool = Fals
             dir_entry = Directory(name=entry.name, is_dir=entry.is_dir(), size=size)
             entries.append(dir_entry.to_string(relative_path=rel))
 
+        if not show_hidden:
+            unreadable = [f for f in unreadable if not _is_hidden_below(dir_path, f, hidden)]
+        note = _unreadable_note(dir_path, unreadable)
+
         if not entries:
             filter_msg = f' matching "{pattern}"' if pattern else ''
             if left_out:
                 return (
                     f'Directory {dir_path} has no visible entries{filter_msg}, only hidden ones. '
-                    'Set show_hidden=True to list them.'
+                    f'Set show_hidden=True to list them.{note}'
                 )
-            return f'Directory {dir_path} is empty{filter_msg}.'
+            return f'Directory {dir_path} is empty{filter_msg}.{note}'
 
         header = f'Directory: {dir_path}'
         if pattern:
             header += f' (filter: {pattern})'
-        return f'{header}\n' + '\n'.join(entries)
+        return f'{header}\n' + '\n'.join(entries) + note
     except PermissionError:
         msg = f'Error: Permission denied: {dir_path}'
         if not is_elevated():
@@ -676,12 +720,15 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
         # Only a pattern such as src/*.py or **/*.py looks into subfolders by itself.
         parts = Path(pattern).parts
         top_only = not recursive and len(parts) == 1 and parts[0] != '**'
+        unreadable: list[Path] = []
+        with _scandir(search_root):  # Globbing and the walk skip a folder that raises here.
+            pass
 
         if recursive:
-            iterator = _walk(search_root, pattern)
+            iterator = _walk(search_root, pattern, unreadable=unreadable)
         elif "**" in pattern:
             # A ** in the pattern makes glob recurse too, into junctions as well.
-            iterator = _walk(search_root, pattern, recursive=False)
+            iterator = _walk(search_root, pattern, recursive=False, unreadable=unreadable)
         else:
             iterator = search_root.glob(pattern)
 
@@ -700,12 +747,13 @@ def search_files(path: str, pattern: str, recursive: bool = True) -> str:
             dir_entry = Directory(name=match.name, is_dir=match.is_dir(), size=size)
             results.append(dir_entry.to_string(relative_path=rel))
 
+        note = _unreadable_note(search_root, unreadable)
         if not results:
             hint = '. Subfolders were not searched. Set recursive=True to include them.' if top_only else ''
-            return f'No matches found for "{pattern}" in {search_root}{hint}'
+            return f'No matches found for "{pattern}" in {search_root}{hint}{note}'
 
         scope = ', subfolders not searched' if top_only else ''
-        return f'Search: "{pattern}" in {search_root} ({min(count, MAX_RESULTS)} matches{scope})\n' + '\n'.join(results)
+        return f'Search: "{pattern}" in {search_root} ({min(count, MAX_RESULTS)} matches{scope})\n' + '\n'.join(results) + note
     except PermissionError:
         msg = f'Error: Permission denied: {search_root}'
         if not is_elevated():
