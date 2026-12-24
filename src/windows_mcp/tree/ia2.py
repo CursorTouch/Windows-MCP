@@ -77,6 +77,7 @@ CHILDID_SELF = 0
 # MSAA role / state constants (oleacc.h)
 # ---------------------------------------------------------------------------
 
+ROLE_MENUITEM = 0x0C
 ROLE_DOCUMENT = 0x0F
 ROLE_GROUPING = 0x14
 ROLE_TOOLBAR = 0x16
@@ -106,6 +107,8 @@ STATE_SYSTEM_FOCUSED = 0x00000004
 STATE_SYSTEM_PRESSED = 0x00000008
 STATE_SYSTEM_CHECKED = 0x00000010
 STATE_SYSTEM_MIXED = 0x00000020
+# Firefox sets this for everything that can be ticked.
+STATE_SYSTEM_MARQUEED = 0x00002000
 STATE_SYSTEM_INVISIBLE = 0x00008000
 STATE_SYSTEM_OFFSCREEN = 0x00010000
 STATE_SYSTEM_FOCUSABLE = 0x00100000
@@ -114,6 +117,7 @@ STATE_SYSTEM_PROTECTED = 0x20000000
 
 
 ROLE_NAMES: dict[int, str] = {
+    ROLE_MENUITEM: "menu item",
     ROLE_DOCUMENT: "document",
     ROLE_GROUPING: "grouping",
     ROLE_TOOLBAR: "toolbar",
@@ -142,6 +146,7 @@ ROLE_NAMES: dict[int, str] = {
 # Disambiguated from windows_mcp.tree.config.INTERACTIVE_ROLES which holds UIA
 # (string) roles. These are MSAA integer roles for the IA2 fallback path.
 INTERACTIVE_MSAA_ROLES: set[int] = {
+    ROLE_MENUITEM,
     ROLE_LINK,
     ROLE_PUSHBUTTON,
     ROLE_CHECKBUTTON,
@@ -316,7 +321,8 @@ def _is_visible(state: int, location: Optional[tuple[int, int, int, int]]) -> bo
 
 def _chosen_metadata(role: int, state: int) -> dict[str, object]:
     """Tell whether an element is ticked, pressed or selected, under the keys of the UIA walk."""
-    if role == ROLE_CHECKBUTTON:
+    tickable_entry = role == ROLE_MENUITEM and state & STATE_SYSTEM_MARQUEED
+    if role == ROLE_CHECKBUTTON or tickable_entry:
         if state & STATE_SYSTEM_MIXED:
             return {}
         return {"toggle_state": "on" if state & STATE_SYSTEM_CHECKED else "off"}

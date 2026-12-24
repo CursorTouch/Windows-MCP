@@ -235,6 +235,9 @@ class TestWalkerRecord:
             (ia2.ROLE_PAGETAB, ia2.STATE_SYSTEM_SELECTED, {"is_selected": True}),
             (ia2.ROLE_LISTITEM, ia2.STATE_SYSTEM_SELECTED, {"is_selected": True}),
             (ia2.ROLE_LISTITEM, 0, {}),
+            (0x0C, 0x2000 | ia2.STATE_SYSTEM_CHECKED, {"toggle_state": "on"}),
+            (0x0C, 0x2000, {"toggle_state": "off"}),
+            (0x0C, 0, {}),
         ],
     )
     def test_ticked_and_selected_elements_say_so(self, monkeypatch, role, state, shown):
