@@ -150,13 +150,15 @@ def test_chromium_window_reads_class_name_safely():
     assert is_chromium_window(Broken()) is False
 
 
-def _tree():
+@pytest.fixture
+def tree():
     desktop = MagicMock()
     desktop.get_screen_size.return_value = Size(width=1920, height=1080)
     desktop.get_screen_box.return_value = BoundingBox(
         left=0, top=0, right=1920, bottom=1080, width=1920, height=1080
     )
-    return Tree(desktop)
+    # Tree has only a weak reference to the desktop, so it has to stay here during the test.
+    yield Tree(desktop)
 
 
 def _edit_with_glyphs():
@@ -189,7 +191,7 @@ def _word_names(nodes):
     return [node.name for node in nodes if node.control_type == "Word"]
 
 
-def test_traversal_merges_chromium_words_and_leaves_other_apps(monkeypatch):
+def test_traversal_merges_chromium_words_and_leaves_other_apps(tree, monkeypatch):
     """Electron merges per-glyph words by default; a browser that is not Chromium does not.
 
     is_browser stays independent of the merge decision: Firefox is a browser and
@@ -226,7 +228,6 @@ def test_traversal_merges_chromium_words_and_leaves_other_apps(monkeypatch):
         )
 
     monkeypatch.setattr(Tree, "_append_word_nodes", spy)
-    tree = _tree()
     window = Rect(0, 0, 400, 80)
 
     electron_nodes = []
@@ -280,7 +281,7 @@ def test_traversal_merges_chromium_words_and_leaves_other_apps(monkeypatch):
     ]
 
 
-def test_explicit_off_keeps_chromium_words_separate(monkeypatch):
+def test_explicit_off_keeps_chromium_words_separate(tree, monkeypatch):
     monkeypatch.setenv("WINDOWS_MCP_MERGE_WORD_NODES", "off")
     monkeypatch.setattr(
         "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
@@ -289,7 +290,7 @@ def test_explicit_off_keeps_chromium_words_separate(monkeypatch):
     monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {42: "Text"})
 
     nodes = []
-    _tree().tree_traversal(
+    tree.tree_traversal(
         _edit_with_glyphs(),
         Rect(0, 0, 400, 80),
         "Cursor",
@@ -303,7 +304,7 @@ def test_explicit_off_keeps_chromium_words_separate(monkeypatch):
     assert _word_names(nodes) == ["微", "信"]
 
 
-def test_get_nodes_passes_chromium_from_the_top_level_class(monkeypatch):
+def test_get_nodes_passes_chromium_from_the_top_level_class(tree, monkeypatch):
     class Window:
         Name = "Slack"
         BoundingRectangle = Rect(0, 0, 800, 600)
@@ -332,22 +333,22 @@ def test_get_nodes_passes_chromium_from_the_top_level_class(monkeypatch):
 
     chromium = Window("Chrome_WidgetWin_1")
     monkeypatch.setattr("windows_mcp.tree.service.ControlFromHandle", lambda handle: chromium)
-    _tree().get_nodes(0x100)
+    tree.get_nodes(0x100)
     assert seen["is_chromium"] is True
     assert chromium.reads == 1
 
     firefox = Window("MozillaWindowClass")
     monkeypatch.setattr("windows_mcp.tree.service.ControlFromHandle", lambda handle: firefox)
-    _tree().get_nodes(0x200)
+    tree.get_nodes(0x200)
     assert seen["is_chromium"] is False
     assert firefox.reads == 1
 
     render_host = Window("Chrome_RenderWidgetHostHWND")
     monkeypatch.setattr("windows_mcp.tree.service.ControlFromHandle", lambda handle: render_host)
-    _tree().get_nodes(0x300)
+    tree.get_nodes(0x300)
     assert seen["is_chromium"] is True
 
     broken = Window(OSError("class name unavailable"))
     monkeypatch.setattr("windows_mcp.tree.service.ControlFromHandle", lambda handle: broken)
-    _tree().get_nodes(0x400)
+    tree.get_nodes(0x400)
     assert seen["is_chromium"] is False
