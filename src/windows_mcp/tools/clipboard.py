@@ -1,5 +1,6 @@
 """Clipboard tool — copy/paste clipboard operations."""
 
+import re
 import time
 from typing import Literal
 
@@ -69,10 +70,13 @@ def register(mcp, *, get_desktop, get_analytics):
             elif mode == "set":
                 if text is None:
                     return "Error: text parameter required for set mode."
+                # Text on the Windows clipboard has CR-LF line ends. Classic edit boxes and
+                # WinForms text boxes show a pasted text with lone LFs as a single line.
+                data = re.sub(r"\r\n|\r|\n", "\r\n", text)
                 _open_clipboard(win32clipboard)
                 try:
                     win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
+                    win32clipboard.SetClipboardText(data, win32clipboard.CF_UNICODETEXT)
                     return f"Clipboard set to: {text[:100]}{'...' if len(text) > 100 else ''}"
                 finally:
                     win32clipboard.CloseClipboard()
