@@ -226,6 +226,49 @@ def _command_variables(command: str) -> dict[str, str]:
     return {f"WINDOWS_MCP_COMMAND_{i}": part for i, part in enumerate(parts)}
 
 
+def build_background_command_args(command: str, shell: str, env: dict[str, str]) -> list[str]:
+    """Build the argv for a detached job, with stderr kept as plain text.
+
+    Windows PowerShell 5.1 writes stderr from ``-EncodedCommand`` as CLIXML,
+    which arrives late and can be cut off mid-document. ``-Command`` with the
+    environment runner passes the command through environment variables, so
+    long scripts and ``param`` blocks still work and errors are plain text
+    while the job runs.
+    """
+    args = [
+        shell,
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        _UTF8_OUTPUT + _RUN_FROM_ENVIRONMENT,
+    ]
+    env.update(_command_variables(command))
+    return args
+
+
+def build_command_args(command: str, shell: str, env: dict[str, str]) -> list[str]:
+    """Build the argv that runs *command* with the resolved *shell*.
+
+    env is updated when the command must be passed through environment variables
+    instead of the command line: a long command or one that begins with a script header
+    such as param or using.
+    """
+    utf8_command = _UTF8_OUTPUT + command
+    args = [shell, "-NoProfile", "-NonInteractive"]
+    # Only older Windows PowerShell (5.1) uses -OutputFormat Text successfully here
+    shell_name = os.path.basename(shell).lower().replace(".exe", "")
+    if shell_name == "powershell":
+        args.extend(["-OutputFormat", "Text"])
+    args.extend(["-EncodedCommand", _encode_command(utf8_command)])
+    if _SCRIPT_HEADER.match(command):
+        args[-1] = _encode_command(_UTF8_OUTPUT + _RUN_FROM_ENVIRONMENT)
+        env.update(_command_variables(command))
+    elif len(subprocess.list2cmdline(args)) > _MAX_COMMAND_LINE:
+        args[-1] = _encode_command(_RUN_FROM_ENVIRONMENT)
+        env.update(_command_variables(utf8_command))
+    return args
+
+
 class PowerShellExecutor:
     """Static utility class for executing PowerShell commands."""
 
@@ -256,8 +299,6 @@ class PowerShellExecutor:
             timeout ended the command.
         """
         try:
-            utf8_command = _UTF8_OUTPUT + command
-            encoded = _encode_command(utf8_command)
             env = _prepare_env()
             # NO_COLOR suppresses ANSI escape sequences in pwsh 7.2+ (and many other CLI tools).
             # PS5.1 has no ANSI output, so this is harmlessly ignored there.
@@ -265,23 +306,11 @@ class PowerShellExecutor:
             env["NO_COLOR"] = "1"
 
             shell = _resolve_shell(shell, env)
-
             # Nobody can answer a prompt here: stdin is empty and the console is hidden.
             # -NonInteractive makes a command that asks for input say so at once. Without
             # it a confirmation fails with "Object reference not set to an instance of an
             # object", Read-Host returns "" and a password prompt waits for the timeout.
-            args = [shell, "-NoProfile", "-NonInteractive"]
-            # Only older Windows PowerShell (5.1) uses -OutputFormat Text successfully here
-            shell_name = os.path.basename(shell).lower().replace(".exe", "")
-            if shell_name == "powershell":
-                args.extend(["-OutputFormat", "Text"])
-            args.extend(["-EncodedCommand", encoded])
-            if _SCRIPT_HEADER.match(command):
-                args[-1] = _encode_command(_UTF8_OUTPUT + _RUN_FROM_ENVIRONMENT)
-                env.update(_command_variables(command))
-            elif len(subprocess.list2cmdline(args)) > _MAX_COMMAND_LINE:
-                args[-1] = _encode_command(_RUN_FROM_ENVIRONMENT)
-                env.update(_command_variables(utf8_command))
+            args = build_command_args(command, shell, env)
 
             started_at = perf_counter()
             result = run_with_graceful_timeout(
