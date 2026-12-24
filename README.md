@@ -1020,7 +1020,7 @@ MCP Client can access the following tools to interact with Windows:
 - `Snapshot`: Full desktop state capture for workflows that need interactive element ids, scrollable regions, or `use_dom=True` browser extraction. Supports `use_vision=True` for including screenshots, `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to inspect just that rectangle instead of the whole screen; `region` takes precedence over `display` when both are given, and an invalid or out-of-bounds region raises an error. Set `max_tree_elements` to change the element cap for one capture (default 500, from `WINDOWS_MCP_MAX_TREE_ELEMENTS`).
 - `App`: Launch an application by Start Menu name or strictly by executable path with separated argv and optional cwd; resize, move, and switch between windows.
 - `PowerShell`: To execute PowerShell commands.
-- `FileSystem`: Read, write, copy, move, delete, list, search, and inspect files and directories.
+- `FileSystem`: Read, write, copy, move, delete, recycle (move to the Windows Recycle Bin), list, search, and inspect files and directories.
   A read returns at most `max_output` characters (40,000 by default; 0 turns the cap off)
   and says which line offset continues it; use `offset`/`limit` to page through a larger file.
 - `Scrape`: To scrape the entire webpage for information.
