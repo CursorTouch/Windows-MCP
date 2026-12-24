@@ -425,12 +425,14 @@ def _copy_tree(src: Path, dst: Path, skipped: list[Path], symlinks: bool = False
     is left out and added to *skipped*.
     """
 
-    def circular_links(folder: str, names: list[str]) -> list[str]:
-        links = [
-            link
-            for name in names
-            if (link := Path(folder, name)).is_junction() or (not symlinks and link.is_symlink())
-        ]
+    def circular_links(folder: str, _names: list[str]) -> list[str]:
+        # The entries of scandir know whether they are links without asking for each file.
+        with os.scandir(folder) as entries:
+            links = [
+                Path(entry.path)
+                for entry in entries
+                if entry.is_junction() or (not symlinks and entry.is_symlink())
+            ]
         if not links:
             return []
         entered = {parent.resolve() for parent in links[0].parents}
