@@ -2096,23 +2096,25 @@ def GetClipboardFormats() -> Dict[int, str]:
     formats = {}
     with _ClipboardLock:
         if _OpenClipboard(0):
-            formatType = 0
-            arrayType = ctypes.c_wchar * 64
-            while True:
-                formatType = ctypes.windll.user32.EnumClipboardFormats(formatType)
-                if formatType == 0:
-                    break
-                values = arrayType()
-                ctypes.windll.user32.GetClipboardFormatNameW(formatType, values, len(values))
-                formatName = values.value
-                if not formatName:
-                    formatName = _GetDictKeyName(
-                        ClipboardFormat.__dict__,
-                        formatType,
-                        lambda key: key.startswith("CF_"),
-                    )
-                formats[formatType] = formatName
-            ctypes.windll.user32.CloseClipboard()
+            try:
+                formatType = 0
+                arrayType = ctypes.c_wchar * 64
+                while True:
+                    formatType = ctypes.windll.user32.EnumClipboardFormats(formatType)
+                    if formatType == 0:
+                        break
+                    values = arrayType()
+                    ctypes.windll.user32.GetClipboardFormatNameW(formatType, values, len(values))
+                    formatName = values.value
+                    if not formatName:
+                        formatName = _GetDictKeyName(
+                            ClipboardFormat.__dict__,
+                            formatType,
+                            lambda key: key.startswith("CF_"),
+                        )
+                    formats[formatType] = formatName
+            finally:
+                ctypes.windll.user32.CloseClipboard()
     return formats
 
 
@@ -2126,9 +2128,15 @@ def GetClipboardText() -> str:
                     hClipboardData = ctypes.windll.user32.GetClipboardData(
                         ClipboardFormat.CF_UNICODETEXT
                     )
+                    if not hClipboardData:
+                        return ""
                     hText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
-                    text = ctypes.c_wchar_p(hText).value
-                    ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
+                    if not hText:
+                        return ""
+                    try:
+                        text = ctypes.c_wchar_p(hText).value
+                    finally:
+                        ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
                     if text is None:
                         return ""
                     return text
@@ -2144,31 +2152,45 @@ def SetClipboardText(text: str) -> bool:
     ret = False
     with _ClipboardLock:
         if _OpenClipboard(0):
-            ctypes.windll.user32.EmptyClipboard()
-            # Size in UTF-16 units, not code points: a character outside the
-            # BMP occupies two units, so len(text) under-allocates and
-            # wcsncpy would stop short of the tail and skip the terminating
-            # NUL, leaving an unterminated CF_UNICODETEXT on the clipboard.
-            unitCount = len(text.encode("utf-16-le")) // 2
-            textByteLen = (unitCount + 1) * 2
-            hClipboardData = ctypes.windll.kernel32.GlobalAlloc(0x2, textByteLen)  # GMEM_MOVEABLE
-            hDestText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
-            ctypes.cdll.msvcrt.wcsncpy(
-                ctypes.c_wchar_p(hDestText),
-                ctypes.c_wchar_p(text),
-                ctypes.c_size_t(textByteLen // 2),
-            )
-            ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
-            # system owns hClipboardData after calling SetClipboardData,
-            # application can not write to or free the data once ownership has been transferred to the system
-            if ctypes.windll.user32.SetClipboardData(
-                ctypes.c_uint(ClipboardFormat.CF_UNICODETEXT),
-                ctypes.c_void_p(hClipboardData),
-            ):
-                ret = True
-            else:
-                ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(hClipboardData))
-            ctypes.windll.user32.CloseClipboard()
+            try:
+                ctypes.windll.user32.EmptyClipboard()
+                # Size in UTF-16 units, not code points: a character outside the
+                # BMP occupies two units, so len(text) under-allocates and
+                # wcsncpy would stop short of the tail and skip the terminating
+                # NUL, leaving an unterminated CF_UNICODETEXT on the clipboard.
+                unitCount = len(text.encode("utf-16-le")) // 2
+                textByteLen = (unitCount + 1) * 2
+                hClipboardData = ctypes.windll.kernel32.GlobalAlloc(
+                    0x2, textByteLen
+                )  # GMEM_MOVEABLE
+                if not hClipboardData:
+                    return False
+                transferred = False
+                try:
+                    hDestText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
+                    if not hDestText:
+                        return False
+                    try:
+                        ctypes.cdll.msvcrt.wcsncpy(
+                            ctypes.c_wchar_p(hDestText),
+                            ctypes.c_wchar_p(text),
+                            ctypes.c_size_t(textByteLen // 2),
+                        )
+                    finally:
+                        ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
+                    # system owns hClipboardData after calling SetClipboardData,
+                    # application can not write to or free the data once ownership has been transferred to the system
+                    if ctypes.windll.user32.SetClipboardData(
+                        ctypes.c_uint(ClipboardFormat.CF_UNICODETEXT),
+                        ctypes.c_void_p(hClipboardData),
+                    ):
+                        transferred = True
+                        ret = True
+                finally:
+                    if not transferred:
+                        ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(hClipboardData))
+            finally:
+                ctypes.windll.user32.CloseClipboard()
     return ret
 
 
