@@ -35,7 +35,7 @@ Prefer a shell, file or API tool when one can do the job; reach for the GUI when
 
 ## Waiting and control ownership
 
-- `WaitFor` conditions: `element_exists`, `text_exists`, `active_window`, `element_enabled`, `focused_element`.
+- `WaitFor` conditions: `element_exists`, `text_exists`, `active_window`, `window_exists`, `window_closed`, `element_enabled`, `focused_element`.
 - `Wait` only for animation or load time that cannot be observed.
 - `ControlStatus(release=true)` when desktop work is finished, or before waiting on a person.
 

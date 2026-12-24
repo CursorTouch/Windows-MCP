@@ -16,6 +16,7 @@ from windows_mcp.desktop.utils import (
     repair_surrogates,
 )
 from windows_mcp.infrastructure import with_analytics
+from windows_mcp.tree.host_process import host_exclusion_enabled
 from windows_mcp.tree.views import ScrollElementNode, format_failed_windows_list
 from fastmcp import Context
 from pydantic import Field
@@ -238,13 +239,19 @@ def _matches_wait_condition(
 def _matches_window_title_condition(
     titles: list[str], condition: WaitForCondition, expected: str
 ) -> tuple[bool, str]:
-    matching = [title for title in titles if _text_matches(title, expected)]
+    matching = [title for title in titles if _window_name_matches(title, expected)]
+    # The title list leaves these windows out, so the answer must not deny them.
+    host_note = (
+        " (the windows of the program that launched this server are not checked)"
+        if host_exclusion_enabled()
+        else ""
+    )
     if condition == "window_exists":
         if matching:
             return True, f"window {matching[0]!r} is open"
-        return False, f"no window titled {expected!r} was open"
+        return False, f"no window titled {expected!r} was open{host_note}"
     if not matching:
-        return True, f"no window titled {expected!r} is open"
+        return True, f"no window titled {expected!r} is open{host_note}"
     return False, f"window {matching[0]!r} was still open"
 
 

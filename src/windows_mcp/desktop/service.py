@@ -1931,16 +1931,29 @@ class Desktop:
         return buffer.value
 
     @staticmethod
+    def _is_cloaked(hwnd: int) -> bool:
+        """Whether Windows keeps the window off the screen although it is visible."""
+        DWMWA_CLOAKED = 14
+        cloaked = ctypes.c_int(0)
+        result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            ctypes.c_void_p(hwnd), DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+        )
+        return result == 0 and cloaked.value != 0
+
+    @staticmethod
     def visible_window_titles() -> list[str]:
         """Titles of the visible top-level windows, on any virtual desktop.
 
         Read with EnumWindows rather than the UI tree, so dialogs and message
         boxes count even where get_windows leaves them out, and no tree capture
-        is needed. Nothing that may still be on screen is left out, as a window
-        missed here reads as closed: no virtual-desktop filter (it can answer
-        false for a window just opened), and each title is read whole (pywin32's
-        GetWindowText stops at 511 characters). This server's own overlay
-        windows are skipped.
+        is needed. A window missed here reads as closed, so only these are left
+        out: this server's own overlays, the windows of the program that launched
+        it (a terminal title can quote the title waited for), and windows that are
+        cloaked on the current desktop, such as Windows Input Experience. A window
+        on another virtual desktop is cloaked too, but it is open, so a cloaked
+        window whose desktop is unknown stays in the list. The desktop alone
+        decides nothing, as it can answer false for a window just opened.
+        Each title is read whole (pywin32's GetWindowText stops at 511 characters).
         """
         titles: list[str] = []
         own_pid = os.getpid()
@@ -1950,6 +1963,11 @@ class Desktop:
                 if (
                     win32gui.IsWindowVisible(hwnd)
                     and win32process.GetWindowThreadProcessId(hwnd)[1] != own_pid
+                    and not is_host_window(hwnd)
+                    and not (
+                        Desktop._is_cloaked(hwnd)
+                        and is_window_on_current_desktop(hwnd, default=False)
+                    )
                     and (title := Desktop._whole_window_title(hwnd))
                 ):
                     titles.append(title)
