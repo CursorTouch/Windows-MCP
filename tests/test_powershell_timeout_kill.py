@@ -13,6 +13,7 @@ import sys
 import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import psutil
 import pytest
@@ -40,24 +41,35 @@ def _tagged(tag: str) -> list[psutil.Process]:
     return found
 
 
-@pytest.fixture
-def tag() -> Iterator[str]:
-    """A marker to find the test's processes by command line, and clean them up."""
-    marker = f"wmcp584-{uuid.uuid4().hex}"
-    yield marker
-    for process in _tagged(marker):
+def _kill_tagged(tag: str) -> None:
+    for process in _tagged(tag):
         try:
             process.kill()
         except psutil.Error:
             pass
 
 
-def _sleeper(tag: str, name: str, ignore_break: bool = False) -> str:
-    """Python code that sleeps 60 s and carries a findable marker."""
+@pytest.fixture
+def tag() -> Iterator[str]:
+    """A marker to find the test's processes by command line, and clean them up."""
+    marker = f"wmcp584-{uuid.uuid4().hex}"
+    yield marker
+    _kill_tagged(marker)
+
+
+def _sleeper(tag: str, name: str, ignore_break: bool = False, ready: Path | None = None) -> str:
+    """Python code that sleeps and carries a findable marker.
+
+    It sleeps for longer than any test takes, also on a busy machine, where one
+    look for the marker can take half a minute. The ``tag`` fixture ends it.
+    ``ready`` is a file it creates once it runs.
+    """
     code = "import signal, time; "
     if ignore_break:
         code += "signal.signal(signal.SIGBREAK, signal.SIG_IGN); "
-    return code + f"time.sleep(60)  # {tag}-{name}"
+    if ready is not None:
+        code += f"open({str(ready)!r}, 'w').close(); "
+    return code + f"time.sleep(600)  # {tag}-{name}"
 
 
 def _alive(tag: str, name: str) -> bool:
@@ -79,26 +91,37 @@ def test_gui_programs_are_told_apart_from_console_programs() -> None:
 
 
 @needs_pythonw
-def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str) -> None:
+def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str, tmp_path: Path) -> None:
     # PowerShell keeps waiting for the program that ignores CTRL_BREAK, so the
     # force kill after the 2 s grace period runs.
     detached = _sleeper(tag, "start-process")
     gui = _sleeper(tag, "gui")
-    waited = _sleeper(tag, "waited", ignore_break=True)
+    ready = tmp_path / "ready"
+    waited = _sleeper(tag, "waited", ignore_break=True, ready=ready)
     command = (
         f"Start-Process '{PYTHON}' -ArgumentList '-c', '\"{detached}\"' -WindowStyle Hidden; "
         f"& '{PYTHONW}' -c '{gui}'; "
         f"Start-Sleep -Milliseconds 500; "
-        f"& '{PYTHON}' -c '{waited}'"
+        f"& '{PYTHON}' -c {utils.ps_quote(waited)}"
     )
 
-    started = time.monotonic()
-    output, status = PowerShellExecutor.execute_command(command, timeout=3)
-    elapsed = time.monotonic() - started
+    # On a busy machine the script may need longer than the timeout to get to the
+    # last program (#820). Nothing was tested then, so try again with more time.
+    for timeout in (3, 15, 45):
+        ready.unlink(missing_ok=True)
+        timeout_at = time.time() + timeout
+        started = time.monotonic()
+        output, status = PowerShellExecutor.execute_command(command, timeout=timeout)
+        elapsed = time.monotonic() - started
+        if ready.exists() and ready.stat().st_mtime < timeout_at:
+            break
+        _kill_tagged(tag)
+    else:
+        pytest.fail(f"PowerShell did not start the programs in time: {output}")
     time.sleep(0.5)
 
     assert "timed out" in output, output
-    if elapsed < 3 + 2:
+    if elapsed < timeout + 2:
         pytest.skip("PowerShell ended on CTRL_BREAK, so the force kill did not run")
     assert _alive(tag, "start-process"), "Start-Process program was ended"
     assert _alive(tag, "gui"), "GUI program was ended"
