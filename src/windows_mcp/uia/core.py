@@ -1432,8 +1432,9 @@ def SendInput(*inputs) -> int:
                 If the function returns zero, the input was already blocked by another thread.
     """
     cbSize = ctypes.c_int(ctypes.sizeof(INPUT))
+    ret = 0
     for ip in inputs:
-        ret = ctypes.windll.user32.SendInput(1, ctypes.byref(ip), cbSize)
+        ret += ctypes.windll.user32.SendInput(1, ctypes.byref(ip), cbSize)
     return ret
     # or one call
     # nInputs = len(inputs)
@@ -1462,7 +1463,7 @@ def SendUnicodeChar(char: str, charMode: bool = True) -> int:
         ret = 0
         for index in range(0, len(units), 2):
             unit = int.from_bytes(units[index : index + 2], "little")
-            ret = SendInput(
+            ret += SendInput(
                 KeyboardInput(0, unit, KeyboardEventFlag.KeyUnicode | KeyboardEventFlag.KeyDown),
                 KeyboardInput(0, unit, KeyboardEventFlag.KeyUnicode | KeyboardEventFlag.KeyUp),
             )
