@@ -53,15 +53,25 @@ def desktop(monkeypatch):
     desktop.foreground = SimpleNamespace(ClassName="Window", NativeWindowHandle=NOTEPAD.handle)
     desktop.get_foreground_window = lambda: desktop.foreground
     desktop.moved = []
+    desktop.move_allowed = True
+    desktop.smallest = (0, 0)
+    rects = {}
 
     def control_from_handle(handle):
         def move_window(x, y, width, height):
+            if not desktop.move_allowed:
+                return False
             desktop.moved.append((handle, x, y, width, height))
+            width = max(width, desktop.smallest[0])
+            height = max(height, desktop.smallest[1])
+            rects[handle] = (x, y, x + width, y + height)
+            return True
 
         rect = SimpleNamespace(left=100, top=100, width=lambda: 800, height=lambda: 600)
         return SimpleNamespace(BoundingRectangle=rect, MoveWindow=move_window)
 
     monkeypatch.setattr(service.uia, "ControlFromHandle", control_from_handle)
+    monkeypatch.setattr(service.win32gui, "GetWindowRect", rects.__getitem__)
     return desktop
 
 
@@ -112,6 +122,24 @@ def test_resize_without_name_reports_no_window_when_the_desktop_is_in_front(desk
 
     assert desktop.resize_app(size=(640, 480)) == ("No active window found", 1)
     assert desktop.moved == []
+
+
+def test_resize_reports_the_size_of_a_window_that_cannot_get_that_small(desktop):
+    desktop.smallest = (268, 197)
+
+    assert desktop.resize_app(size=(50, 50), loc=(300, 300)) == (
+        "Untitled - Notepad is now 268x197 at 300,300. It did not take 50x50 at 300,300.",
+        0,
+    )
+
+
+def test_resize_reports_a_window_that_windows_does_not_move(desktop):
+    desktop.move_allowed = False
+
+    response, status = desktop.resize_app(size=(640, 480))
+
+    assert status == 1
+    assert response.startswith("Windows did not let Untitled - Notepad be moved or resized.")
 
 
 @pytest.mark.asyncio

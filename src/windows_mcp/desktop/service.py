@@ -929,7 +929,20 @@ class Desktop:
                 size = (width, height)
             x, y = loc
             width, height = size
-            window_control.MoveWindow(x, y, width, height)
+            if not window_control.MoveWindow(x, y, width, height):
+                return (
+                    f"Windows did not let {target_window.name} be moved or resized. "
+                    "It may have closed, or it runs as administrator and this server does not.",
+                    1,
+                )
+            # A window can keep to a smallest, largest or fixed size of its own.
+            left, top, right, bottom = win32gui.GetWindowRect(target_window.handle)
+            if (left, top, right - left, bottom - top) != (x, y, width, height):
+                return (
+                    f"{target_window.name} is now {right - left}x{bottom - top} at {left},{top}. "
+                    f"It did not take {width}x{height} at {x},{y}.",
+                    0,
+                )
             return (f"{target_window.name} resized to {width}x{height} at {x},{y}.", 0)
 
     def app(
