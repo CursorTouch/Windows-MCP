@@ -124,6 +124,7 @@ def _is_gui_program(process: psutil.Process) -> bool:
             # whose Subsystem field sits at offset 68 in PE32 and PE32+ alike.
             nt_headers = image.read(4 + 20 + 70)
     except (OSError, psutil.Error):
+        logger.debug("Could not read the program of %d", process.pid, exc_info=True)
         return False
     if nt_headers[:4] != b"PE\0\0" or len(nt_headers) < 94:
         return False
@@ -145,6 +146,7 @@ def _runs_on_its_own(process: psutil.Process) -> bool:
         if any(child.name().lower() in _CONSOLE_HOSTS for child in process.children()):
             return True
     except psutil.Error:
+        logger.debug("Could not read the children of %d", process.pid, exc_info=True)
         return False
     return _is_gui_program(process)
 
