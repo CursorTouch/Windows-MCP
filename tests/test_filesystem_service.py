@@ -1,6 +1,7 @@
 import codecs
 import ctypes
 import os
+import re
 import stat
 
 import pytest
@@ -836,6 +837,16 @@ class TestGetFileInfo:
         result = get_file_info(str(tmp_path))
         assert "Size: not calculated for a folder" in result
         assert "bytes" not in result
+
+    def test_date_before_1970(self, tmp_path):
+        """Windows cannot convert these, and the whole answer was an error."""
+        f = tmp_path / "old.txt"
+        f.write_text("old", encoding="utf-8")
+        os.utime(f, (-86400 * 365, -86400 * 365))
+        result = get_file_info(str(f))
+        assert "Type: File" in result
+        # The first of January, or the day before it west of Greenwich.
+        assert re.search(r"Modified: (1969-01-01|1968-12-31) ", result), result
 
     def test_not_found(self, tmp_path):
         result = get_file_info(str(tmp_path / "nope"))
