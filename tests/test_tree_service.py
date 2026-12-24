@@ -13,7 +13,7 @@ from windows_mcp.tree.service import (
     _window_process_name,
 )
 from windows_mcp.tree.views import BoundingBox, SemanticNode, TreeState
-from windows_mcp.uia import ComboBoxControl, EditControl, PropertyId, Rect
+from windows_mcp.uia import ButtonControl, ComboBoxControl, EditControl, PropertyId, Rect
 
 
 @pytest.fixture
@@ -405,6 +405,38 @@ class TestTreeTraversal:
         line = TreeState(semantic_tree_root=root).semantic_tree_to_string().splitlines()[-1]
         expected = f'(60,25) {localized_control_type} "Dark"  [action: {action}]'
         assert line.endswith(expected + ("  [selected]" if is_selected else ""))
+
+    @pytest.mark.parametrize(
+        "help_text", ["Save the file", "Сохранить файл", "Öffnet die Übersicht"]
+    )
+    def test_help_text_keeps_letters_outside_english(self, tree_instance, monkeypatch, help_text):
+        button = MagicMock(spec=ButtonControl)
+        button.CachedIsOffscreen = False
+        button.CachedControlTypeName = "ButtonControl"
+        button.CachedIsControlElement = True
+        button.CachedBoundingRectangle = Rect(10, 10, 110, 40)
+        button.CachedIsEnabled = True
+        button.CachedIsKeyboardFocusable = True
+        button.CachedHasKeyboardFocus = False
+        button.CachedName = "Toolbar button"
+        button.CachedLocalizedControlType = "button"
+        button.CachedAcceleratorKey = ""
+        button.CachedHelpText = help_text
+        button.GetCachedPropertyValue.side_effect = {
+            PropertyId.LegacyIAccessibleRoleProperty: 43
+        }.get
+        monkeypatch.setattr(
+            "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
+            lambda node, cache_request: [],
+        )
+        monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {43: "PushButton"})
+
+        interactive_nodes = []
+        tree_instance.tree_traversal(
+            button, Rect(0, 0, 500, 100), "Editor", False, interactive_nodes, [], [], []
+        )
+
+        assert interactive_nodes[0].metadata["help_text"] == help_text
 
     def test_combobox_records_can_select_multiple_and_is_selection_required_separately(
         self, tree_instance, monkeypatch
