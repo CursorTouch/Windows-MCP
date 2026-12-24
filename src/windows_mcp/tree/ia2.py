@@ -105,6 +105,7 @@ STATE_SYSTEM_INVISIBLE = 0x00008000
 STATE_SYSTEM_OFFSCREEN = 0x00010000
 STATE_SYSTEM_FOCUSABLE = 0x00100000
 STATE_SYSTEM_LINKED = 0x00400000
+STATE_SYSTEM_PROTECTED = 0x20000000
 
 
 ROLE_NAMES: dict[int, str] = {
@@ -386,6 +387,10 @@ class _Walker:
         role_label = role_name(role)
         name = _acc_name(iacc)
 
+        if role_int == ROLE_TEXT and state & STATE_SYSTEM_FOCUSABLE:
+            self._add_text_field(iacc, name, state, location)
+            return
+
         if role_int in INFORMATIVE_MSAA_ROLES:
             if name:
                 self._add_text(name, location)
@@ -418,6 +423,29 @@ class _Walker:
         # ROLE_GRAPHIC with a non-empty alt text — surface as informative text.
         if role_int == ROLE_GRAPHIC and name:
             self._add_text(name, location)
+
+    def _add_text_field(
+        self, iacc, name: str, state: int, location: tuple[int, int, int, int]
+    ) -> None:
+        """Record a field to type in. It has the role of plain text, which can't take focus."""
+        bbox = _bounding_box_from_location(location, self.dom_clip)
+        if bbox.width <= 0 or bbox.height <= 0:
+            return
+        metadata: dict[str, object] = {"has_focused": bool(state & STATE_SYSTEM_FOCUSED)}
+        if state & STATE_SYSTEM_PROTECTED:
+            metadata["is_password"] = True
+        else:
+            metadata["value"] = _acc_value(iacc) or "(empty)"
+        self.interactive.append(
+            TreeElementNode(
+                name=name or "edit",
+                control_type="Edit",
+                bounding_box=bbox,
+                center=bbox.get_center(),
+                window_name=self.window_name,
+                metadata=metadata,
+            )
+        )
 
     def _add_text(self, text: str, location: tuple[int, int, int, int]) -> None:
         box = _bounding_box_from_location(location, None)

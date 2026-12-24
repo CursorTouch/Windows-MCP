@@ -7,6 +7,8 @@ integration testing.
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from windows_mcp.tree import ia2
 from windows_mcp.tree.views import BoundingBox, TextElementNode, TreeElementNode
 
@@ -150,6 +152,43 @@ class TestWalkerRecord:
 
         assert len(walker.interactive) == 1
         assert walker.interactive[0].metadata["has_focused"] is True
+
+    @pytest.mark.parametrize(
+        ("name", "value", "state", "shown_name", "metadata"),
+        [
+            ("Email", "", 0, "Email", {"value": "(empty)"}),
+            ("Notes", "line one", 0, "Notes", {"value": "line one"}),
+            ("", "Ada", 0, "edit", {"value": "Ada"}),
+            ("Password", "●●●", ia2.STATE_SYSTEM_PROTECTED, "Password", {"is_password": True}),
+        ],
+    )
+    def test_text_field_becomes_interactive(
+        self, monkeypatch, name, value, state, shown_name, metadata
+    ):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: name)
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: value)
+
+        walker._record(
+            MagicMock(),
+            role=ia2.ROLE_TEXT,
+            state=state | ia2.STATE_SYSTEM_FOCUSABLE,
+            location=(10, 20, 200, 30),
+        )
+
+        assert walker.informative == []
+        assert [(n.name, n.control_type) for n in walker.interactive] == [(shown_name, "Edit")]
+        assert walker.interactive[0].metadata == {"has_focused": False, **metadata}
+        assert walker.interactive[0].center.to_string() == "(110,35)"
+
+    def test_text_that_cannot_take_focus_stays_text(self, monkeypatch):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Plain text")
+
+        walker._record(MagicMock(), role=ia2.ROLE_TEXT, state=0, location=(0, 0, 100, 20))
+
+        assert walker.interactive == []
+        assert [node.text for node in walker.informative] == ["Plain text"]
 
     def test_graphic_with_alt_text_becomes_informative(self, monkeypatch):
         walker = self._build_walker()
