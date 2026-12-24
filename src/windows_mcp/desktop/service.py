@@ -3,6 +3,7 @@ from windows_mcp.desktop.utils import (
     find_app_name,
     find_window_title,
     is_program_file,
+    is_shared_file,
     normalize_window_title,
     repair_surrogates,
     resolve_known_folder_guid_path,
@@ -753,6 +754,19 @@ class Desktop:
         # Windows can have the same title. The list is in z-order, so this is the front one.
         return None if title is None else windows[titles.index(title)]
 
+    @staticmethod
+    def _is_window_of(window: Window, name: str) -> bool:
+        """Tell by its process whether *window* is a main window of the program *name*.
+
+        A loading screen is not: it usually has neither a title bar nor a border to resize it.
+        """
+        file_name = _window_process_name(window.handle) or ""
+        if not window.name or not is_program_file(file_name, name) or is_shared_file(file_name):
+            return False
+        style = uia.GetWindowLong(window.handle, win32con.GWL_STYLE)
+        has_title_bar = style & win32con.WS_CAPTION == win32con.WS_CAPTION
+        return bool(has_title_bar or style & win32con.WS_THICKFRAME)
+
     def _wait_for_launched_window(
         self,
         name: str,
@@ -808,6 +822,10 @@ class Desktop:
                         if is_program_file(_window_process_name(w.handle) or "", name)
                     ],
                 )
+                if window is None:
+                    # Some titles never have the name, such as "Band - Song" of Spotify. Then the
+                    # process is enough for a window that this launch opened or brought back.
+                    window = next((w for w in changed if self._is_window_of(w, name)), None)
             if window is not None:
                 return window.handle
             if waited >= timeout:
