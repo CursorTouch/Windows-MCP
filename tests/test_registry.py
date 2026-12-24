@@ -113,6 +113,24 @@ class TestRegistrySet:
         cmd = mock_exec.call_args[0][0]
         assert "-Value ([string[]]@('a','it''s','c')) -Type MultiString" in cmd
 
+    @pytest.mark.parametrize("separator", ["\x0c", "\x1d", "\x85", "\u2028", "\u2029"])
+    def test_multistring_splits_only_at_line_breaks(self, separator):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            registry.set_value(
+                path="HKCU:\\Test", name="K", value=f"a{separator}b\nc\n", reg_type="MultiString"
+            )
+        cmd = mock_exec.call_args[0][0]
+        assert f"-Value ([string[]]@('a{separator}b','c')) -Type MultiString" in cmd
+
+    @pytest.mark.parametrize(
+        ("value", "items"), [("", ""), ("a\n\n", "'a',''"), ("a\rb", "'a','b'")]
+    )
+    def test_multistring_keeps_empty_items_and_bare_carriage_returns(self, value, items):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            registry.set_value(path="HKCU:\\Test", name="K", value=value, reg_type="MultiString")
+        cmd = mock_exec.call_args[0][0]
+        assert f"-Value ([string[]]@({items})) -Type MultiString" in cmd
+
     def test_creates_key_if_missing(self):
         with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
             registry.set_value(path="HKCU:\\Software\\NewKey", name="Val", value="1")
