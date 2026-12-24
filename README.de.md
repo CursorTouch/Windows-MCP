@@ -445,7 +445,7 @@ Dieses Repository liefert ein agentenunabhängiges Skills-Plugin namens `windows
 
 ### Claude Code
 
-Füge in Claude Code dieses Repository als Plugin-Marketplace hinzu und installiere anschließend das Plugin `windows-mcp` über `/plugin`:
+Fügen Sie in Claude Code dieses Repository als Plugin-Marketplace hinzu und installieren Sie anschließend das Plugin `windows-mcp` über `/plugin`:
 
 ```shell
 /plugin marketplace add CursorTouch/Windows-MCP
@@ -458,7 +458,7 @@ codex plugin marketplace add CursorTouch/Windows-MCP
 codex plugin add windows-mcp@windows-mcp
 ```
 
-Wenn dieses Repository dein Arbeitsverzeichnis ist, erkennt Codex `.agents/plugins/marketplace.json` außerdem automatisch.
+Wenn dieses Repository Ihr Arbeitsverzeichnis ist, erkennt Codex `.agents/plugins/marketplace.json` außerdem automatisch.
 
 ---
 

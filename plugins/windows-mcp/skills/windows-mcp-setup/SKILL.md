@@ -97,6 +97,7 @@ Env equivalents: `WINDOWS_MCP_CONTROL`, `WINDOWS_MCP_CONTROL_POLICY`, `WINDOWS_M
 | `WINDOWS_MCP_DISABLE_FLASH` | off | Suppress post-screenshot flash |
 | `WINDOWS_MCP_DEBUG` | `false` | Or `--debug` |
 | `WINDOWS_MCP_LANGUAGE` | `en` | `en`, `auto`, or tags like `zh-CN`; also `--language` / `[server] language` |
+| `WINDOWS_MCP_EXCLUDE_HOST_PROCESS` | on for `stdio`, off for `sse` / `streamable-http` | Keeps the windows of the program that launched the server out of UI Automation; `1` or `0` overrides on any transport |
 | `WINDOWS_MCP_WATCHDOG` | off | Opt-in UIA focus watchdog (`on`/`1`/`true`/`yes`/`enabled`) |
 | `ANONYMIZED_TELEMETRY` | `true` | `false` disables PostHog; never logs tool args/outputs |
 | `POSTHOG_API_KEY` / `POSTHOG_HOST` | project defaults | Empty API key skips client init |
