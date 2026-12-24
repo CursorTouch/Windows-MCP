@@ -137,6 +137,15 @@ def test_a_window_is_found_after_its_title_has_changed(switch, name, titles) -> 
     assert switch(name, titles)[0] == 0
 
 
+def test_an_addition_in_parentheses_after_the_program_is_left_out(switch) -> None:
+    titles = ["Calculator", "Letter.docx - Word (Unlicensed Product)"]
+
+    assert switch("Microsoft Word", titles)[0] == 1
+    # It still tells two windows apart.
+    assert switch("Windows Terminal", ["Terminal (Preview)", "Terminal"])[0] == 1
+    assert switch("Windows PowerShell (x86)", ["Windows PowerShell"])[0] is None
+
+
 def test_another_tab_is_not_taken_when_the_browser_has_several_windows(switch) -> None:
     titles = ["Weather in Oslo - Google Chrome", "Mail - Google Chrome"]
 

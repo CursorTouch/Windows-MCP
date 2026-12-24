@@ -276,6 +276,11 @@ def find_window_title(
     for title in words:
         if program and parts[title][-1] == program:
             return title
+    for title, plain_title in plain_titles.items():
+        # Office can add something: "Letter.docx - Word (Unlicensed Product)".
+        bare = _title_parts(re.sub(r"\s*\([^()]*\)$", "", plain_title))[-1]
+        if program and bare == program:
+            return title
     for title in words:
         # "VS Code" and "VSCode" for "main.py - Visual Studio Code"
         for start in range(len(words[title]) - 1):
