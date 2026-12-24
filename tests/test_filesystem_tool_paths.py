@@ -146,7 +146,7 @@ def test_a_variable_the_client_did_not_pass_on_is_looked_up(
 ):
     # The PowerShell tool finds it in the registry, and both tools must mean the same folder.
     monkeypatch.delenv("OneDrive", raising=False)
-    monkeypatch.setattr(powershell, "_read_reg_env", lambda *key: ({"OneDrive": str(home)}, "", ""))
+    monkeypatch.setattr(powershell, "_user_env", lambda: {"OneDrive": str(home)})
 
     file_system(mode="write", path="%onedrive%/notes.txt", content="in home")
 
