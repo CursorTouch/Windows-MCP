@@ -122,9 +122,13 @@ class _Programs:
                 del missing[name]
                 access = win32con.PROCESS_QUERY_LIMITED_INFORMATION | win32con.PROCESS_TERMINATE
                 try:
-                    self._handles[name] = win32api.OpenProcess(access, False, int(pid))
+                    handle = win32api.OpenProcess(access, False, int(pid))
+                    created = win32process.GetProcessTimes(handle)["CreationTime"]
                 except pywintypes.error:
-                    pass  # It has just ended. The others still need a handle.
+                    continue  # It has just ended. The others still need a handle.
+                # Don't watch, and later end, another program that got the PID since then.
+                if created.timestamp() < file.stat().st_mtime:
+                    self._handles[name] = handle
 
     def started_before(self, moment: float) -> bool:
         return all(f.exists() and f.stat().st_mtime < moment for f in self.files.values())
