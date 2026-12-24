@@ -120,7 +120,7 @@ def uia(monkeypatch):
     monkeypatch.setattr(tree_service.Tree, "element_has_child_element", lambda *_args: False)
 
 
-def walk(monkeypatch, window, *, browser=True, use_dom=False, leave_out=True):
+def walk(monkeypatch, window, *, browser=True, use_dom=False, leave_out=True, budget=None):
     """Return all that the walk of the window lists, and for how many elements it made a call."""
     Element.calls = []
     tree = object.__new__(tree_service.Tree)
@@ -128,12 +128,12 @@ def walk(monkeypatch, window, *, browser=True, use_dom=False, leave_out=True):
     tree.dom = tree.dom_bounding_box = tree._dom_node = None
     tree.dom_is_ia2 = tree._has_uia_dom = False
     tree.screen_box = SCREEN
-    tree.element_budget = TreeElementBudget(500)
+    tree.element_budget = budget or TreeElementBudget(500)
     control = Control.CreateControlFromElement(window)
     monkeypatch.setattr(tree_service, "ControlFromHandle", lambda _handle: control)
     with monkeypatch.context() as patch:
         if not leave_out:
-            patch.setattr(tree_service, "leave_out_offscreen", lambda _request: None)
+            patch.setattr(tree_service, "leave_out_offscreen", lambda *_args: None)
         interactive, scrollable, texts, semantic = tree.get_nodes(1, browser, use_dom=use_dom)
 
     def outline(node):
@@ -237,14 +237,18 @@ def test_other_windows_are_read_as_before(monkeypatch):
     assert walk(monkeypatch, window) == walk(monkeypatch, window, leave_out=False)
 
 
-def test_walk_goes_on_without_the_filter_when_it_fails(monkeypatch):
+@pytest.mark.parametrize("code", [E_FAIL, ERROR_TIMEOUT])
+def test_walk_goes_on_without_the_filter_when_it_fails(monkeypatch, code):
     window = page_window()
     before, calls_before = walk(monkeypatch, window, leave_out=False)
     page = window.children[1]
-    page.error_with_filter = com_error(E_FAIL)
+    page.error_with_filter = com_error(code)
+    for element in page.children:  # Each would cost one more timeout.
+        element.error_with_filter = com_error(code)
     after, calls = walk(monkeypatch, window)
     assert after == before
     assert Element.calls.count(page) == 2
+    assert max(map(Element.calls.count, page.children)) == 1
     # The filter isn't tried again: all that is below the page is read the slow way.
     assert calls_before - 10 < calls <= calls_before + 1
 
@@ -259,13 +263,19 @@ def test_element_that_disappears_during_the_call_hides_nothing(monkeypatch):
     assert calls < calls_before  # Other elements are still read with the filter.
 
 
-def test_window_that_does_not_answer_is_not_asked_again(monkeypatch):
+@pytest.mark.parametrize(("time_left", "calls"), [(True, 2), (False, 1)])
+def test_window_that_does_not_answer_is_given_up(monkeypatch, time_left, calls):
+    """It is asked once more without the filter, but not when the time of WaitFor is up."""
     window = page_window()
-    window.children[1].error = com_error(ERROR_TIMEOUT)
+    page = window.children[1]
+    page.error = com_error(ERROR_TIMEOUT)
+    budget = TreeElementBudget(500)
+    monkeypatch.setattr(budget, "out_of_time", lambda: not time_left and page in Element.calls)
     with pytest.raises(Exception) as caught:
-        walk(monkeypatch, window)
+        walk(monkeypatch, window, budget=budget)
     assert tree_service.is_timeout_exception(caught.value)
-    assert Element.calls.count(window.children[1]) == 1
+    assert Element.calls.count(page) == calls
+    assert Element.calls[-1] is page
 
 
 def test_walk_works_when_ui_automation_does_not_take_the_filter(monkeypatch):

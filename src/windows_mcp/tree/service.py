@@ -1145,7 +1145,7 @@ class Tree:
             # misses Electron apps such as VS Code, Cursor, Slack, and Discord.
             is_chromium = is_chromium_window(node)
             if is_chromium:
-                leave_out_offscreen(children_cache_req)
+                leave_out_offscreen(children_cache_req, self.element_budget.out_of_time)
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
