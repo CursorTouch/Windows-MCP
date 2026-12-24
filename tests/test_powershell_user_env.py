@@ -64,14 +64,21 @@ def test_pathext_without_exe_is_replaced(monkeypatch, inherited, expected):
     assert service._prepare_env()["PATHEXT"] == expected
 
 
-def test_inherited_variables_stay_if_windows_cannot_be_asked(few_variables, monkeypatch):
-    def fail():
-        raise OSError("no environment block")
+def no_user_env():
+    raise OSError("no environment block")
 
-    inherited = dict(os.environ)
-    monkeypatch.setattr(service, "_user_env", fail)
+
+def test_inherited_variables_stay_if_windows_cannot_be_asked(few_variables, monkeypatch):
+    computer = service._user_env()["COMPUTERNAME"]
+    monkeypatch.setattr(service, "_user_env", no_user_env)
     monkeypatch.delenv("PATHEXT")
+    inherited = dict(os.environ)
     env = service._prepare_env()
     assert ".EXE" in env.pop("PATHEXT")
-    del inherited["PATHEXT"]
-    assert env == inherited
+    assert env == {**inherited, "COMPUTERNAME": computer, "USERDOMAIN": computer}
+
+
+def test_inherited_domain_stays_if_windows_cannot_be_asked(monkeypatch):
+    monkeypatch.setattr(service, "_user_env", no_user_env)
+    monkeypatch.setenv("USERDOMAIN", "CORP")
+    assert service._prepare_env()["USERDOMAIN"] == "CORP"

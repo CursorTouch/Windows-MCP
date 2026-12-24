@@ -95,7 +95,12 @@ def _prepare_env() -> dict[str, str]:
         user_env = _user_env()
     except Exception:
         logger.debug("Failed to read the user's environment", exc_info=True)
-        user_env = {"PATHEXT": _FALLBACK_PATHEXT}
+        computer = win32api.GetComputerName()
+        user_env = {
+            "PATHEXT": _FALLBACK_PATHEXT,
+            "COMPUTERNAME": computer,
+            "USERDOMAIN": computer,  # right unless the computer is in a domain
+        }
 
     # Names are matched without case, as Windows does. os.environ.copy()
     # upper-cases them ("ONEDRIVE"), while Windows keeps the case they were
