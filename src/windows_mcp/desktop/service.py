@@ -35,6 +35,8 @@ from windows_mcp.tree.host_process import (
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
+from windows_mcp.desktop import window_capture
+from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
 from collections.abc import Callable, Iterator
@@ -346,6 +348,7 @@ class Desktop:
         tree_deadline: float | None = None,  # a time.monotonic() value
         tree_window_name: str | None = None,
         max_tree_elements: int | None = None,
+        window: int | str | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -361,6 +364,22 @@ class Desktop:
 
         if use_dom and not use_ui_tree:
             raise ValueError("use_dom=True requires use_ui_tree=True")
+
+        if window is not None and window != "":
+            if display_indices or region:
+                raise ValueError("window cannot be combined with display or region")
+            return self._get_window_state(
+                window,
+                use_annotation=use_annotation,
+                use_vision=use_vision,
+                use_dom=use_dom,
+                use_ui_tree=use_ui_tree,
+                scale=scale,
+                grid_lines=grid_lines,
+                max_image_size=max_image_size,
+                update_labels=update_labels,
+                max_tree_elements=max_tree_elements,
+            )
 
         start_time = time()
         profile_enabled = _snapshot_profile_enabled()
@@ -384,9 +403,10 @@ class Desktop:
         )
         screenshot_region = self._rect_to_bounding_box(capture_rect) if capture_rect else None
 
-        # Fast path for Screenshot tool (use_ui_tree=False): skip window enumeration.
+        # Fast path for Screenshot tool (use_ui_tree=False): list the windows with Win32.
         # UIAutomation calls (get_controls_handles / get_windows / get_active_window)
         # can hang when an app is launching and not responding to WM messages.
+        window_list = None
         if use_ui_tree:
             controls_handles = self.get_controls_handles()  # Taskbar,Program Manager,Apps, Dialogs
             windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
@@ -411,6 +431,13 @@ class Desktop:
             active_window_handle = None
             host_handles = []
             focused_host_handle = None
+            try:
+                window_list = win32_windows.list_windows()
+                if screenshot_region:
+                    window_list = win32_windows.windows_in_region(window_list, screenshot_region)
+            except Exception:
+                # The picture is what was asked for, so it is returned without the list.
+                logger.warning("Could not list the windows", exc_info=True)
 
         try:
             active_desktop = get_current_desktop()
@@ -601,28 +628,7 @@ class Desktop:
                 screenshot_capture_ms = (perf_counter() - stage_started_at) * 1000
                 stage_started_at = perf_counter()
 
-            if max_image_size:
-                scale_width = (
-                    max_image_size.width / screenshot.width
-                    if screenshot.width > max_image_size.width
-                    else 1.0
-                )
-                scale_height = (
-                    max_image_size.height / screenshot.height
-                    if screenshot.height > max_image_size.height
-                    else 1.0
-                )
-                scale = min(scale, scale_width, scale_height)
-
-            applied_scale = scale
-            if scale != 1.0:
-                screenshot = screenshot.resize(
-                    (
-                        max(1, int(screenshot.width * scale)),
-                        max(1, int(screenshot.height * scale)),
-                    ),
-                    Image.LANCZOS,
-                )
+            screenshot, applied_scale = self._scale_screenshot(screenshot, scale, max_image_size)
 
             if profile_enabled:
                 screenshot_resize_ms = (perf_counter() - stage_started_at) * 1000
@@ -657,6 +663,7 @@ class Desktop:
                 1 for handle in host_handles if handle != focused_host_handle
             ),
             active_window_is_host=focused_host_handle is not None,
+            window_list=window_list,
         )
         if update_labels:
             # Click, Type, Scroll, Move and the Multi tools resolve label=<id> against the
@@ -685,6 +692,172 @@ class Desktop:
         end_time = time()
         logger.info(f"Desktop State capture took {end_time - start_time:.2f} seconds")
         return desktop_state
+
+    @staticmethod
+    def _scale_screenshot(
+        screenshot: Image.Image, scale: float, max_image_size: Size | None
+    ) -> tuple[Image.Image, float]:
+        """Scale a screenshot down by *scale*, or further if it is still above the cap.
+
+        Returns:
+            The screenshot and the scale that was applied.
+        """
+        if max_image_size:
+            scale = min(
+                scale,
+                max_image_size.width / screenshot.width,
+                max_image_size.height / screenshot.height,
+            )
+        if scale != 1.0:
+            screenshot = screenshot.resize(
+                (max(1, int(screenshot.width * scale)), max(1, int(screenshot.height * scale))),
+                Image.LANCZOS,
+            )
+        return screenshot, scale
+
+    def _get_window_state(
+        self,
+        target: int | str,
+        *,
+        use_annotation: bool,
+        use_vision: bool,
+        use_dom: bool,
+        use_ui_tree: bool,
+        scale: float,
+        grid_lines: tuple[int, int] | None,
+        max_image_size: Size | None,
+        update_labels: bool,
+        max_tree_elements: int | None = None,
+    ) -> DesktopState:
+        """Capture one window with its open menus instead of the desktop.
+
+        The window may be covered or minimized, and it stays that way. The UI tree holds only
+        elements that a click reaches: those of other windows, and those that another window
+        covers, are left out.
+
+        Args:
+            target: Handle, process ID, process name or title, see find_windows().
+
+        Returns:
+            The state of that window. Its position is the screenshot_region, which is None for a
+            minimized window.
+
+        Raises:
+            ValueError: If there is no such window or no picture of it can be taken.
+        """
+        start_time = time()
+        windows = win32_windows.list_windows()
+        matches = win32_windows.find_windows(target, windows)
+        if not matches:
+            names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
+            raise ValueError(f"No window found for {target!r}. Open windows: {names or 'none'}")
+        window = matches[0]
+
+        capture = None
+        menus = window_capture.open_menus_of(window, windows)
+        box = window_capture.union_box([window.bounding_box, *(m.bounding_box for m in menus)])
+        notes = []
+        if use_vision:
+            capture = window_capture.capture_window(
+                window,
+                windows,
+                lambda part: self.get_screenshot(
+                    uia.Rect(part.left, part.top, part.right, part.bottom)
+                ),
+            )
+            menus, box, notes = capture.menus, capture.bounding_box, capture.notes
+        minimized = window.status == Status.MINIMIZED
+        if capture is not None and not capture.from_screen and not minimized:
+            # get_screenshot() shows the flash for a picture that was copied from the screen.
+            flash_overlay.show_capture_flash(uia.Rect(box.left, box.top, box.right, box.bottom))
+
+        tree_state = TreeState(
+            status=True,
+            root_node=TreeElementNode(
+                name="Desktop",
+                control_type="PaneControl",
+                bounding_box=box,
+                center=box.get_center(),
+                window_name="Desktop",
+                metadata={},
+            ),
+        )
+        if use_ui_tree and minimized:
+            notes.append("UI elements are not available while the window is minimized.")
+        elif use_ui_tree:
+            own_handles = {window.handle, *(menu.handle for menu in menus)}
+            tree_state = self.tree.get_state(
+                window.handle,
+                [menu.handle for menu in menus],
+                use_dom=use_dom,
+                max_tree_elements=max_tree_elements,
+            )
+            inside = self._filter_tree_state_to_region(tree_state, box)
+            tree_state = self._filter_tree_state_to_region(
+                tree_state, box, lambda x, y: win32_windows.window_at(x, y) in own_handles
+            )
+            covered = (len(inside.interactive_nodes) + len(inside.scrollable_nodes)) - (
+                len(tree_state.interactive_nodes) + len(tree_state.scrollable_nodes)
+            )
+            if covered:
+                notes.append(
+                    f"{covered} UI elements are left out because other windows cover them. "
+                    'App mode="switch" brings the window to the front.'
+                )
+        if not minimized and window.visible_percent < 100:
+            notes.append(
+                f"Only {window.visible_percent}% of the window is visible on the screen. "
+                "A click reaches only the visible part."
+            )
+
+        cursor_position = self.get_cursor_location()
+        if minimized or not self._point_in_region(cursor_position, box):
+            cursor_position = None
+
+        screenshot = original_size = applied_scale = None
+        if capture is not None:
+            screenshot = capture.image
+            if use_annotation and not minimized:
+                screenshot = self.get_annotated_screenshot(
+                    nodes=tree_state.interactive_nodes,
+                    cursor_pos=cursor_position,
+                    grid_lines=grid_lines,
+                    capture_rect=uia.Rect(box.left, box.top, box.right, box.bottom),
+                    screenshot=screenshot,
+                )
+            elif grid_lines:
+                self._draw_grid_lines(screenshot, grid_lines)
+            original_size = Size(width=screenshot.width, height=screenshot.height)
+            screenshot, applied_scale = self._scale_screenshot(screenshot, scale, max_image_size)
+
+        desktop_state = DesktopState(
+            active_desktop={},
+            all_desktops=[],
+            active_window=None,
+            windows=[],
+            screenshot=screenshot,
+            cursor_position=cursor_position,
+            screenshot_original_size=original_size,
+            screenshot_scale=applied_scale,
+            screenshot_region=None if minimized else box,
+            screenshot_backend=self._window_backend(capture),
+            tree_state=tree_state,
+            capture_sec=time() - start_time,
+            window_list=matches,
+            captured_window=window,
+            capture_notes=notes,
+        )
+        if update_labels:
+            self.desktop_state = desktop_state
+        logger.info(f"Window capture took {desktop_state.capture_sec:.2f} seconds")
+        return desktop_state
+
+    def _window_backend(self, capture: "window_capture.WindowCapture | None") -> str | None:
+        if capture is None:
+            return None
+        if capture.from_screen:
+            return getattr(self, "_last_screenshot_backend", None)
+        return "printwindow"
 
     def get_window_status(self, control: uia.Control) -> Status:
         if uia.IsIconic(control.NativeWindowHandle):
@@ -761,12 +934,14 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by program or title. Returns (window, error_msg).
+        """Find a window by program, title, handle or process ID. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
         otherwise do so only when desktop_state is absent or empty.
         """
+        if win32_windows.is_window_id(name) and (window := self._find_unlisted_window(name)):
+            return window, ""
         if refresh_state or self.desktop_state is None or not self.desktop_state.windows:
             # Matching a title needs only the top-level windows. get_state() would also walk
             # the UI tree of every window, and one app that does not answer a UIA request
@@ -779,10 +954,14 @@ class Desktop:
                 if w is not None
             ]
         if not window_list:
+            if window := self._find_unlisted_window(name):
+                return window, ""
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
         window = self._match_window(name, window_list)
         if window is None:
+            if window := self._find_unlisted_window(name):
+                return window, ""
             titles = [window.name for window in window_list]
             message = f"Application {name.title()} not found."
             similar = process.extractBests(
@@ -894,6 +1073,43 @@ class Desktop:
         note = host_windows_note(count_host_windows(self.get_controls_handles()))
         return f" {note}" if note else ""
 
+    @staticmethod
+    def _find_win32_window(
+        name: str, windows: list[win32_windows.WindowInfo]
+    ) -> win32_windows.WindowInfo | None:
+        """Find a window by handle, process ID, process name or title in the Win32 list.
+
+        Titles follow the same rules as in _find_window_by_name(): a similar name is not enough,
+        since the caller wants to change the window. A number is never a part of a title: the
+        handle of a closed window must not hit "Report 200".
+        """
+        if win32_windows.is_window_id(name):
+            return next(iter(win32_windows.find_windows(name, windows)), None)
+        if found := win32_windows.windows_of_process(name, windows):
+            return found[0]
+        browsers = {w.title for w in windows if Browser.has_process(w.process_name)}
+        title = find_window_title(name, [w.title for w in windows if w.title], browsers)
+        return next((w for w in windows if title and w.title == title), None)
+
+    def _find_unlisted_window(self, name: str) -> "Window | None":
+        """Find a window that UI Automation does not list, such as a minimized Qt program.
+
+        The windows of the program that launched the server stay out, see is_host_window().
+        """
+        windows = [w for w in win32_windows.list_windows() if not is_host_window(w.handle)]
+        window = self._find_win32_window(name, windows)
+        if window is None:
+            return None
+        return Window(
+            name=window.title or window.process_name,
+            is_browser=Browser.has_process(window.process_name),
+            depth=window.z_order,
+            status=window.status,
+            bounding_box=window.bounding_box,
+            handle=window.handle,
+            process_id=window.process_id,
+        )
+
     def resize_app(
         self, name: str | None = None, size: tuple[int, int] = None, loc: tuple[int, int] = None
     ) -> tuple[str, int]:
@@ -904,7 +1120,7 @@ class Desktop:
         else:
             # No name: resize the window in front now. The last capture's active window
             # is out of date after a switch or launch, and before any capture or after a
-            # Screenshot (which does not list windows) there is none.
+            # Screenshot (which lists windows with Win32 only) there is none.
             target_window = self.get_active_window()
 
             if target_window is None:
@@ -932,9 +1148,73 @@ class Desktop:
             window_control.MoveWindow(x, y, width, height)
             return (f"{target_window.name} resized to {width}x{height} at {x},{y}.", 0)
 
+    def change_window_state(
+        self, mode: Literal["minimize", "maximize", "restore"], name: str | None = None
+    ) -> str:
+        """Minimize, maximize or restore a window.
+
+        Restore works like the button in the title bar: a minimized window comes back as it was
+        before, which may be maximized, and a maximized one becomes a normal window.
+
+        Args:
+            mode: What to do.
+            name: Title, process name, handle or process ID. None means the window in front.
+
+        Returns:
+            What the window is now.
+
+        Raises:
+            ValueError: If there is no such window or it did not change within a second.
+        """
+        windows = win32_windows.list_windows()
+        if name is not None:
+            window = self._find_win32_window(name, windows)
+            if window is None:
+                raise ValueError(f"No window found for {name!r}.")
+        else:
+            window = next((window for window in windows if window.is_foreground), None)
+            if window is None:
+                raise ValueError("No active window found")
+        handle, title = window.handle, window.title or window.process_name
+
+        def current() -> Status:
+            if not win32gui.IsWindow(handle):
+                raise ValueError(f"The window {title} has closed.")
+            if uia.IsIconic(handle):
+                return Status.MINIMIZED
+            return Status.MAXIMIZED if uia.IsZoomed(handle) else Status.NORMAL
+
+        before = current()
+        reached = {
+            "minimize": {Status.MINIMIZED},
+            "maximize": {Status.MAXIMIZED},
+            "restore": {Status.NORMAL, Status.MAXIMIZED} - {before},
+        }[mode]
+        if before in reached or (mode == "restore" and before == Status.NORMAL):
+            return f"{title} is already {before.value.lower()}."
+
+        command = {
+            "minimize": win32con.SW_MINIMIZE,
+            "maximize": win32con.SW_MAXIMIZE,
+            "restore": win32con.SW_RESTORE,
+        }[mode]
+        # ShowWindow waits for the program. The Async version only asks it, so a hung program
+        # cannot hold the call, and the state is read back instead.
+        if not ctypes.windll.user32.ShowWindowAsync(handle, command):
+            raise ValueError(f"Windows could not change the state of {title}.")
+        deadline = perf_counter() + 1.0
+        while (status := current()) not in reached:
+            if perf_counter() >= deadline:
+                raise ValueError(
+                    f"{title} is still {status.value.lower()} after 1 second. "
+                    "The program may be busy or not support this."
+                )
+            sleep(0.05)
+        return f"{title} is now {status.value.lower()}."
+
     def app(
         self,
-        mode: Literal["launch", "switch", "resize"],
+        mode: Literal["launch", "switch", "resize", "minimize", "maximize", "restore"],
         name: str | None = None,
         loc: tuple[int, int] | None = None,
         size: tuple[int, int] | None = None,
@@ -973,6 +1253,8 @@ class Desktop:
                     raise ValueError(response)
                 else:
                     return response
+            case "minimize" | "maximize" | "restore":
+                return self.change_window_state(mode, name)
 
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""
@@ -2602,8 +2884,10 @@ class Desktop:
         cursor_pos: tuple[int, int] | None = None,
         grid_lines: tuple[int, int] | None = None,
         capture_rect: uia.Rect | None = None,
+        screenshot: Image.Image | None = None,
     ) -> Image.Image:
-        screenshot = self.get_screenshot(capture_rect=capture_rect)
+        if screenshot is None:
+            screenshot = self.get_screenshot(capture_rect=capture_rect)
         annotated_screenshot = screenshot.copy()
         draw = ImageDraw.Draw(annotated_screenshot)
         image_width, image_height = annotated_screenshot.size
@@ -2895,10 +3179,13 @@ class Desktop:
         return filtered_windows
 
     def _filter_tree_node_to_region(
-        self, node: TreeElementNode, region: BoundingBox
+        self,
+        node: TreeElementNode,
+        region: BoundingBox,
+        is_reachable: Callable[[int, int], bool] | None = None,
     ) -> TreeElementNode | None:
         clipped_box = self._clip_bounding_box_to_region(node.bounding_box, region)
-        if clipped_box is None:
+        if clipped_box is None or not self._is_center_reachable(clipped_box, is_reachable):
             return None
         return TreeElementNode(
             name=node.name,
@@ -2909,9 +3196,21 @@ class Desktop:
             metadata=node.metadata,
         )
 
-    def _filter_scroll_node_to_region(self, node, region: BoundingBox):
+    @staticmethod
+    def _is_center_reachable(
+        box: BoundingBox, is_reachable: Callable[[int, int], bool] | None
+    ) -> bool:
+        center = box.get_center()
+        return is_reachable is None or is_reachable(center.x, center.y)
+
+    def _filter_scroll_node_to_region(
+        self,
+        node,
+        region: BoundingBox,
+        is_reachable: Callable[[int, int], bool] | None = None,
+    ):
         clipped_box = self._clip_bounding_box_to_region(node.bounding_box, region)
-        if clipped_box is None:
+        if clipped_box is None or not self._is_center_reachable(clipped_box, is_reachable):
             return None
         return node.__class__(
             name=node.name,
@@ -2945,6 +3244,9 @@ class Desktop:
 
         if node.element_type != "desktop" and clipped_box is None and not filtered_children:
             return None
+        if node.element is not None and id(node.element) not in clipped_elements:
+            if not filtered_children:
+                return None  # A click does not reach it, see is_reachable.
 
         filtered_node = SemanticNode(
             control_type=node.control_type,
@@ -2961,19 +3263,29 @@ class Desktop:
         filtered_node.children = filtered_children
         return filtered_node
 
-    def _filter_tree_state_to_region(self, tree_state, region: BoundingBox):
+    def _filter_tree_state_to_region(
+        self,
+        tree_state,
+        region: BoundingBox,
+        is_reachable: Callable[[int, int], bool] | None = None,
+    ):
+        """Keep the elements inside *region*, clipped to it.
+
+        With *is_reachable*, elements are also left out if it returns False for their center,
+        the point a click on their label goes to.
+        """
         # Each kept element's clipped copy, by the original's id(), for the filtered UI tree.
         clipped_elements = {}
         filtered_interactive_nodes = []
         for node in tree_state.interactive_nodes:
-            filtered_node = self._filter_tree_node_to_region(node, region)
+            filtered_node = self._filter_tree_node_to_region(node, region, is_reachable)
             if filtered_node is not None:
                 filtered_interactive_nodes.append(filtered_node)
                 clipped_elements[id(node)] = filtered_node
 
         filtered_scrollable_nodes = []
         for node in tree_state.scrollable_nodes:
-            filtered_node = self._filter_scroll_node_to_region(node, region)
+            filtered_node = self._filter_scroll_node_to_region(node, region, is_reachable)
             if filtered_node is not None:
                 filtered_scrollable_nodes.append(filtered_node)
                 clipped_elements[id(node)] = filtered_node

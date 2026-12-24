@@ -13,6 +13,7 @@ if sys.platform == "win32":
     from windows_mcp.desktop import service
     from windows_mcp.desktop.service import Desktop
     from windows_mcp.desktop.views import Status, Window
+    from windows_mcp.desktop.window_list import WindowInfo
     from windows_mcp.tree.views import BoundingBox
 else:
     pytestmark = pytest.mark.skip(reason="Desktop imports Windows-only pywin32 modules")
@@ -56,6 +57,20 @@ def switch(monkeypatch: pytest.MonkeyPatch):
             )
             for index, title in enumerate(titles)
         ]
+        # The Win32 list, which is searched when no title matches, must not be less strict.
+        win32_windows = [
+            WindowInfo(
+                handle=window.handle,
+                title=window.name,
+                class_name="AppClass",
+                process_id=window.process_id,
+                process_name="app.exe",
+                status=window.status,
+                bounding_box=box,
+            )
+            for window in windows
+        ]
+        monkeypatch.setattr(service.win32_windows, "list_windows", lambda: win32_windows)
         front: list[int] = []
         desktop = Desktop.__new__(Desktop)
         desktop.desktop_state = None
