@@ -73,6 +73,26 @@ def test_load_config_rejects_wrong_typed_fields(
         load_config(path)
 
 
+@pytest.mark.parametrize(
+    ("toml_text", "message"),
+    [
+        ('tools = ["PowerShell", "Registry"]\n', "[tools] must be a TOML table, not list"),
+        ('server = "streamable-http"\n', "[server] must be a TOML table, not str"),
+        ("server = 8000\n", "[server] must be a TOML table, not int"),
+        ('security = "10.0.0.0/8"\n', "[security] must be a TOML table, not str"),
+        ("control = false\n", "[control] must be a TOML table, not bool"),
+    ],
+)
+def test_load_config_rejects_a_section_that_is_not_a_table(
+    tmp_path: Path, toml_text: str, message: str
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(toml_text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        load_config(path)
+
+
 def test_valid_server_config_loads_and_round_trips(tmp_path: Path) -> None:
     text = '[server]\nhost = "127.0.0.1"\nport = 8080\nauth_key = "tok"\n'
     path = tmp_path / "config.toml"
