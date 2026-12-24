@@ -1304,9 +1304,10 @@ class Desktop:
         # Per-key SendKeys for short text (so escape sequences keep working);
         # clipboard paste for long text (so the scan-code queue can't race).
         has_control_chars = any(c in text for c in ("\n", "\t", "{", "}"))
+        pasted = None
         if len(text) >= self._LONG_TEXT_PASTE_THRESHOLD and not has_control_chars:
-            self._paste_text(text)
-        else:
+            pasted = self._paste_text(text, target, clear)
+        if pasted is None:
             # Bump interval from 0.02 → 0.04. Keeps short-text speed acceptable
             # while reducing key-loss; each character is a cancellation point.
             for ch in text:
@@ -1316,7 +1317,7 @@ class Desktop:
             if text:
                 sleep(0.05)
         if clear or text:
-            note, landed = self._read_back(target, text, clear, has_control_chars)
+            note, landed = pasted or self._read_back(target, text, clear, has_control_chars)
             notes.append(note)
             if not landed:
                 if press_enter:
@@ -1592,37 +1593,66 @@ class Desktop:
         """Lower-cased letters and digits of *text*, dropping spaces and punctuation."""
         return "".join(char for char in text.casefold() if char.isalnum())
 
-    def _paste_text(self, text: str):
-        """Stash text on the clipboard, Ctrl+V, restore prior clipboard.
+    # How long the app gets to paste if its field doesn't show when that is done.
+    _PASTE_SECONDS = 0.5
+
+    def _paste_text(
+        self, text: str, control: "uia.Control | None" = None, clear: bool = False
+    ) -> tuple[str, bool] | None:
+        """Stash text on the clipboard, Ctrl+V, read the field back, restore prior clipboard.
         Plain-text only — control chars (newlines, tabs, braces) need to
         route through SendKeys instead so escape sequences are honored.
+
+        The app reads the clipboard only when it gets to Ctrl+V. While it is busy, the
+        text has to stay there: the app would paste the prior clipboard instead.
 
         The prior clipboard is restored in every format held in memory, not
         just as text: an image or files copied in Explorer read as "" through
         GetClipboardText, so the user's clipboard was left holding empty text.
+
+        control and clear are for _read_back, and its answer is returned. None means
+        that nothing was typed, because another program was using the clipboard.
         """
-        prior = None
         owner = get_controller()
         owner.checkpoint_current()
+        field = self._focused_control() if control is None else control
+        before = self._read_value(field)
         try:
             prior = uia.GetClipboardSnapshot()
         except Exception:
-            pass
-        uia.SetClipboardText(text)
+            prior = None
+        if prior is None or not uia.SetClipboardText(text):
+            return None
         # Tiny pause so the OS clipboard write settles before Ctrl+V reads.
         sleep(0.05)
         try:
             owner.checkpoint_current()
             uia.SendKeys("{Ctrl}v", waitTime=0.05)
             owner.record_step_current()
+            self._wait_for_paste(field, before)
+            return self._read_back(control, text, clear, has_control_chars=False)
         finally:
             # Do not overwrite a clipboard value changed by the user.
-            if prior is not None:
-                try:
-                    if uia.GetClipboardText() == text:
-                        uia.SetClipboardSnapshot(prior)
-                except Exception:
-                    pass
+            try:
+                if uia.GetClipboardText() == text:
+                    uia.SetClipboardSnapshot(prior)
+            except Exception:
+                pass
+
+    def _wait_for_paste(self, field: "uia.Control | None", before: str | None) -> None:
+        """Wait until the field holds other text than before, or for _PASTE_SECONDS.
+
+        before is None if the field can't be read.
+        """
+        deadline = perf_counter() + self._PASTE_SECONDS
+        while True:
+            # Checked before the read: most apps answer that only when they are free, and
+            # they get to Ctrl+V after it.
+            late = perf_counter() >= deadline
+            value = self._read_value(field)
+            if late or (before is not None and value not in (None, before)):
+                return
+            sleep(0.05)
 
     def scroll(
         self,
