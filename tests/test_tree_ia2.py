@@ -249,6 +249,17 @@ class TestWalkerRecord:
 
         assert walker.interactive[0].metadata == {"has_focused": False, **shown}
 
+    @pytest.mark.parametrize("role", [ia2.ROLE_PUSHBUTTON, ia2.ROLE_CHECKBUTTON, ia2.ROLE_LINK])
+    def test_disabled_element_is_only_text(self, monkeypatch, role):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Save")
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: "")
+
+        walker._record(MagicMock(), role=role, state=0x1, location=(0, 0, 80, 20))
+
+        assert walker.interactive == []
+        assert [node.text for node in walker.informative] == ["Save"]
+
     def test_graphic_without_alt_is_skipped(self, monkeypatch):
         walker = self._build_walker()
         iacc = MagicMock()

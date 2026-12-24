@@ -102,6 +102,7 @@ ROLE_BUTTONDROPDOWN = 0x38
 ROLE_PAGETABLIST = 0x3C
 ROLE_SPLITBUTTON = 0x3E
 
+STATE_SYSTEM_UNAVAILABLE = 0x00000001
 STATE_SYSTEM_SELECTED = 0x00000002
 STATE_SYSTEM_FOCUSED = 0x00000004
 STATE_SYSTEM_PRESSED = 0x00000008
@@ -423,6 +424,11 @@ class _Walker:
             return
 
         if role_int in INTERACTIVE_MSAA_ROLES or (state & STATE_SYSTEM_LINKED):
+            # The UIA walk doesn't list disabled elements either, and WaitFor relies on that.
+            if state & STATE_SYSTEM_UNAVAILABLE:
+                if name:
+                    self._add_text(name, location)
+                return
             bbox = _bounding_box_from_location(location, self.dom_clip)
             if bbox.width <= 0 or bbox.height <= 0:
                 return
