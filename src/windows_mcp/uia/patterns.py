@@ -2250,7 +2250,7 @@ class WindowPattern:
         Return bool, True if succeed otherwise False.
         Refer https://docs.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationwindowpattern-waitforinputidle
         """
-        return self.pattern.WaitForInputIdle(milliseconds) == S_OK
+        return bool(self.pattern.WaitForInputIdle(milliseconds))
 
 
 PatternConstructors = {
