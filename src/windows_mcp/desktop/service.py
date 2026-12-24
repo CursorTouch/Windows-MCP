@@ -1745,14 +1745,16 @@ class Desktop:
         plain = self._letters_and_digits if self._letters_and_digits(text) else str.casefold
         whole = plain(text)
         start = whole[: self._START_LENGTH]
-        old = plain(before)
         started_at = None
 
         def done(value: str | None) -> bool:
             nonlocal started_at
             if value in (None, before):
                 return False
-            now = plain(value)
+            # Mostly the text arrives as it is, and a long document is searched quickly.
+            if value.count(text) > before.count(text):
+                return True
+            old, now = plain(before), plain(value)
             if now.count(whole) > old.count(whole):
                 return True
             if now.count(start) <= old.count(start):
