@@ -1,3 +1,5 @@
+import os
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -24,7 +26,7 @@ class _Folder:
 
 def _use_apps_folder(monkeypatch: pytest.MonkeyPatch, folder: "_Folder | None") -> None:
     shell_app = SimpleNamespace(NameSpace=lambda _: folder)
-    monkeypatch.setattr(service.win32com.client, "Dispatch", lambda _: shell_app)
+    monkeypatch.setattr(service, "_shell_application", lambda: shell_app)
 
 
 def _record_shell_execute(monkeypatch: pytest.MonkeyPatch, process_handle=None) -> list[dict]:
@@ -93,3 +95,68 @@ def test_a_refused_launch_is_reported_as_failed(monkeypatch: pytest.MonkeyPatch)
     response, status, pid = Desktop.__new__(Desktop).launch_app("Legacy App")
     assert (status, pid) == (1, 0)
     assert response == "Failed to launch Legacy App: This program is blocked."
+
+
+def test_a_launched_program_gets_the_home_folder_and_the_repaired_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_apps_folder(monkeypatch, _Folder({"Legacy App": r"C:\Legacy\legacy.exe"}))
+    names = ("PYTHONHOME", "WINDOWS_MCP_TEST_MISSING", "PATH")
+    monkeypatch.setenv("PYTHONHOME", r"C:\server\python")
+    monkeypatch.delenv("WINDOWS_MCP_TEST_MISSING", raising=False)
+    monkeypatch.setattr(
+        service,
+        "_prepare_env",
+        lambda: {
+            **{name: value for name, value in os.environ.items() if name != "PYTHONHOME"},
+            "Windows_MCP_Test_Missing": "from the registry",
+        },
+    )
+
+    def process_environment() -> list[str | None]:
+        return [service.win32api.GetEnvironmentVariable(name) for name in names]
+
+    during: list = []
+
+    def shell_execute_ex(**kwargs):
+        during.append((kwargs["lpDirectory"], process_environment(), dict(os.environ)))
+        raise service.pywintypes.error(1260, "ShellExecuteEx", "This program is blocked.")
+
+    monkeypatch.setattr(service.shell, "ShellExecuteEx", shell_execute_ex)
+    before = process_environment()
+    own = dict(os.environ)
+
+    assert Desktop.__new__(Desktop).launch_app("Legacy App")[1] == 1
+
+    # The launched program gets the repaired environment; the server keeps its own.
+    assert during == [
+        (os.path.expanduser("~"), [None, "from the registry", os.environ["PATH"]], own)
+    ]
+    assert process_environment() == before
+    assert before[:2] == [r"C:\server\python", None]
+
+
+def test_a_damaged_pywin32_cache_does_not_stop_the_server(tmp_path) -> None:
+    cache = tmp_path / "gen_py" / f"{sys.version_info.major}.{sys.version_info.minor}"
+    cache.mkdir(parents=True)
+    (cache / "dicts.dat").write_bytes(b"")
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import windows_mcp.desktop.service"],
+        env={**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+
+def test_the_real_appsfolder_is_read_without_powershell() -> None:
+    desktop = Desktop.__new__(Desktop)
+    apps = desktop._get_apps_folder_display_names()
+    app_ids = [app_id for app_id in apps.values() if "\\" not in app_id]
+
+    assert app_ids
+    assert desktop._check_app_exists(app_ids[0])
+    assert not desktop._check_app_exists("No.Such.App_1!App")

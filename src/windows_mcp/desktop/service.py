@@ -9,6 +9,7 @@ from windows_mcp.desktop.utils import (
     resolve_known_folder_guid_path,
 )
 from windows_mcp.powershell import PowerShellExecutor
+from windows_mcp.powershell.service import _prepare_env
 from windows_mcp.vdm.core import (
     get_all_desktops,
     get_current_desktop,
@@ -36,6 +37,8 @@ from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
+from collections.abc import Iterator
+from contextlib import contextmanager
 from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
@@ -44,7 +47,7 @@ from fuzzywuzzy import process
 from time import sleep, time, perf_counter
 from psutil import Process, pid_exists
 from win32com.shell import shell, shellcon
-import win32com.client
+import comtypes.client
 import pywintypes
 import math
 import win32process
@@ -278,6 +281,36 @@ class _PageConverter(MarkdownConverter):
 def markdownify(html: str) -> str:
     """Convert a web page to Markdown, leaving out the data of embedded files."""
     return _PageConverter().convert(html)
+
+
+def _shell_application():
+    """Return the Shell.Application COM object.
+
+    Not through win32com.client: importing that reads a cache in %TEMP%, and a damaged
+    one stops the import or prints to stdout, which stdio clients read as JSON-RPC.
+    """
+    return comtypes.client.CreateObject("Shell.Application", dynamic=True)
+
+
+@contextmanager
+def _repaired_process_environment() -> Iterator[None]:
+    """Let a program started by the shell inherit the environment a PowerShell command gets.
+
+    ShellExecuteEx takes no environment, it passes on that of this process. So the
+    process has the repaired one, without PYTHONHOME (#350), only while the call runs.
+    os.environ keeps its values: the server's own settings and libraries must not
+    suddenly see, for example, the proxy variables of the user.
+    """
+    repaired = _prepare_env()
+    inherited = {name: os.environ.get(name) for name in {*os.environ, *repaired}}
+    changed = [name for name, value in inherited.items() if repaired.get(name) != value]
+    try:
+        for name in changed:
+            win32api.SetEnvironmentVariable(name, repaired.get(name))
+        yield
+    finally:
+        for name in changed:
+            win32api.SetEnvironmentVariable(name, inherited[name])
 
 
 class Desktop:
@@ -635,7 +668,7 @@ class Desktop:
     def _get_apps_folder_display_names(self) -> dict[str, str]:
         """Return localized Start Menu display names mapped to AppUserModelIDs."""
         try:
-            folder = win32com.client.Dispatch("Shell.Application").NameSpace(
+            folder = _shell_application().NameSpace(
                 "shell:::{4234d49b-0245-4df3-b780-3893943456e1}"
             )
             return {
@@ -901,7 +934,7 @@ class Desktop:
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""
         try:
-            folder = win32com.client.Dispatch("Shell.Application").NameSpace("shell:AppsFolder")
+            folder = _shell_application().NameSpace("shell:AppsFolder")
             return folder is not None and folder.ParseName(app_id) is not None
         except Exception:
             return False
@@ -927,15 +960,17 @@ class Desktop:
             return (f"Invalid app identifier: {appid}", 1, 0)
 
         try:
-            info = shell.ShellExecuteEx(
-                # The UIA worker has no message loop, so the launch must finish
-                # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
-                fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
-                | shellcon.SEE_MASK_FLAG_NO_UI
-                | shellcon.SEE_MASK_FLAG_DDEWAIT,
-                lpFile=target,
-                nShow=win32con.SW_SHOWNORMAL,
-            )
+            with _repaired_process_environment():
+                info = shell.ShellExecuteEx(
+                    # The UIA worker has no message loop, so the launch must finish
+                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
+                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
+                    | shellcon.SEE_MASK_FLAG_NO_UI
+                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
+                    lpFile=target,
+                    lpDirectory=os.path.expanduser("~"),
+                    nShow=win32con.SW_SHOWNORMAL,
+                )
         except pywintypes.error as e:
             return (f"Failed to launch {name.title()}: {e.strerror}", 1, 0)
 
