@@ -2,8 +2,11 @@ from _ctypes import COMError
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from windows_mcp.tree.cache_utils import CachedControlHelper
-from windows_mcp.uia import ControlType, ListItemControl
+import pytest
+
+from windows_mcp.tree import cache_utils
+from windows_mcp.tree.cache_utils import CachedControlHelper, CacheRequestFactory
+from windows_mcp.uia import ControlType, ListItemControl, PropertyId
 
 
 UIA_E_ELEMENTNOTAVAILABLE = -2147220991
@@ -74,3 +77,38 @@ def test_children_are_listed_without_a_call_for_each_of_them():
 
     assert [child.Element for child in children] == rows
     assert all(isinstance(child, ListItemControl) for child in children)
+
+
+@pytest.mark.parametrize(
+    ("control_type", "is_control", "has_text_pattern", "is_offscreen", "expected"),
+    [
+        (ControlType.ButtonControl, True, False, False, True),
+        (ControlType.EditControl, True, True, True, True),
+        (ControlType.GroupControl, False, False, False, False),
+        (ControlType.TextControl, True, True, False, True),
+        (ControlType.TextControl, False, True, False, True),  # in a link or a list item
+        (ControlType.TextControl, True, True, True, False),
+        (ControlType.TextControl, True, False, False, False),  # a heading, which holds text
+    ],
+)
+def test_page_request_finds_controls_and_visible_text(
+    monkeypatch, control_type, is_control, has_text_pattern, is_offscreen, expected
+):
+    monkeypatch.setattr(
+        cache_utils,
+        "CreatePropertyCondition",
+        lambda property_id, value: lambda element: element[property_id] == value,
+    )
+    monkeypatch.setattr(cache_utils, "CreateNotCondition", lambda a: lambda e: not a(e))
+    monkeypatch.setattr(cache_utils, "CreateAndCondition", lambda a, b: lambda e: a(e) and b(e))
+    monkeypatch.setattr(cache_utils, "CreateOrCondition", lambda a, b: lambda e: a(e) or b(e))
+    control_view = MagicMock(TreeFilter=lambda e: e[PropertyId.IsControlElementProperty])
+    monkeypatch.setattr(cache_utils, "CacheRequest", lambda: control_view)
+    element = {
+        PropertyId.ControlTypeProperty: control_type,
+        PropertyId.IsControlElementProperty: is_control,
+        PropertyId.IsTextPatternAvailableProperty: has_text_pattern,
+        PropertyId.IsOffscreenProperty: is_offscreen,
+    }
+
+    assert CacheRequestFactory.create_page_traversal_cache().TreeFilter(element) is expected
