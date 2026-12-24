@@ -16,6 +16,14 @@ from windows_mcp import __main__ as wm
         (["--control"], "windows-mcp serve --control"),
         (["--control-policy", "strict"], "windows-mcp serve --control-policy strict"),
         (["--control-idle-timeout", "3"], "windows-mcp serve --control-idle-timeout 3"),
+        (
+            ["--oauth-public-url", "https://mcp.example.com"],
+            "windows-mcp serve --oauth-public-url https://mcp.example.com",
+        ),
+        (
+            ["--oauth-allowed-redirect-uris", "https://claude.ai/api/mcp/auth_callback"],
+            "windows-mcp serve --oauth-allowed-redirect-uris https://claude.ai/api/mcp/auth_callback",
+        ),
     ],
 )
 def test_legacy_serve_flags_at_group_level_get_migration_hint(args, suggestion):
