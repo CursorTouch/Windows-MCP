@@ -1001,6 +1001,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — ผู้สร้าง
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — ผู้ดูแล
+- [@CJstate](https://github.com/CJstate) — ผู้ดูแล
+- [@thirawat27](https://github.com/thirawat27) — ผู้ดูแล
 
 ## 👥 ผู้ร่วมพัฒนา
 
