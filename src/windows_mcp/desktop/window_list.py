@@ -415,7 +415,10 @@ def window_at(x: int, y: int) -> int:
 
 
 def is_fully_visible(window: WindowInfo) -> bool:
-    """Conservatively check the screen bounds and every potentially covering window."""
+    """Conservatively check the screen bounds and every potentially covering window.
+
+    Only the overlay of this server does not count: it is hidden while the screen is read.
+    """
     box = window.bounding_box
     if not any(
         display.rect.left <= box.left
@@ -430,6 +433,8 @@ def is_fully_visible(window: WindowInfo) -> bool:
             return get_frame_box(handle) == box and not win32gui.IsIconic(handle)
         try:
             if win32gui.IsWindowVisible(handle) and not win32gui.IsIconic(handle):
+                if win32gui.GetClassName(handle).startswith(_OVERLAY_CLASS_PREFIX):
+                    continue
                 if not _is_cloaked(handle) and _overlap_area(get_frame_box(handle), box):
                     return False
         except win32gui.error:

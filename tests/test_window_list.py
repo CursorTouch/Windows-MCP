@@ -385,3 +385,13 @@ def test_thin_overlap_prevents_screen_copy(desktop: FakeDesktop) -> None:
     target = next(window for window in list_windows() if window.handle == 10)
     assert target.visible_percent == 100
     assert not window_list.is_fully_visible(target)
+
+
+def test_the_overlay_of_the_server_does_not_prevent_screen_copy(desktop: FakeDesktop) -> None:
+    desktop.windows = [
+        FakeWindow(9, rect=(0, 0, 1920, 30), class_name="WindowsMCPControl_top_1a2b"),
+        FakeWindow(10, rect=(0, 0, 1600, 900)),
+    ]
+    target = next(window for window in list_windows() if window.handle == 10)
+
+    assert window_list.is_fully_visible(target)

@@ -1081,7 +1081,8 @@ Use the `AppID` value, not the app's display name. For example, if the list incl
 mistakes are fine, and if several windows match, the main window is captured and the others are named.
 
 - The window draws itself (`PrintWindow`), so it may be covered by other windows or minimized. A minimized window stays minimized. If it cannot render useful content, the tool reports this.
-- Open menus of the window are in the picture.
+- Open menus of the window are in the picture. A dialog is not: it is a window of its own. Find it in the window list
+  of `Screenshot`, where `Owner` names the window it belongs to, and pass its handle.
 - `Screenshot Region` is the window's position. The usual `Screenshot Origin` and `Screenshot Coordinate Scale`
   lines turn image pixels into click coordinates. A minimized window has none.
 - `Snapshot` lists the elements of this window only, and only those a click reaches: elements behind another
