@@ -15,7 +15,7 @@ from windows_mcp.filesystem.service import (
     search_files,
     get_file_info,
 )
-from windows_mcp.filesystem.views import MAX_READ_SIZE
+from windows_mcp.filesystem.views import MAX_READ_CHARS, MAX_READ_SIZE
 
 
 class TestReadFile:
@@ -144,26 +144,181 @@ class TestReadFile:
         lines = [f"{n:06d} " + "x" * 93 for n in range(first, last + 1)]
         assert result.splitlines()[1:] == [f"Lines {first}-{last} of 110000:", *lines]
 
-    def test_read_whole_file_over_size_limit_is_refused(self, large_file):
+    def test_read_whole_file_over_size_limit_is_capped(self, large_file):
         result = read_file(str(large_file))
-        assert result.startswith("Error: File too large (11,110,000 bytes).")
-        assert "or the PowerShell tool" in result
+
+        assert result.startswith(f"File: {large_file}\n")
+        assert "continue with offset=" in result
+        assert f"truncated at {MAX_READ_CHARS:,} characters" in result
+        assert len(result) < MAX_READ_CHARS + 500
 
     @pytest.mark.parametrize(
         "offset, limit", [(1, 110_000), (1, None)], ids=["limit", "offset-only"]
     )
-    def test_read_range_too_large_is_refused(self, large_file, offset, limit):
+    def test_read_range_over_the_cap_is_truncated(self, large_file, offset, limit):
         result = read_file(str(large_file), offset=offset, limit=limit)
-        assert result.startswith(
-            f"Error: The requested lines add up to more than {MAX_READ_SIZE:,} characters."
+
+        assert f"of 110000 (truncated at {MAX_READ_CHARS:,} characters):" in result
+        assert "continue with offset=" in result
+        assert len(result) < MAX_READ_CHARS + 500
+
+    def test_read_caps_output_and_the_note_resumes_it(self, tmp_path):
+        f = tmp_path / "many.txt"
+        f.write_text(
+            "".join(f"{n:05d} " + "y" * 90 + "\n" for n in range(1, 2001)), encoding="utf-8"
         )
 
-    def test_read_range_after_line_longer_than_size_limit(self, tmp_path):
-        # The first line is longer than MAX_READ_SIZE, so it is read in two pieces.
+        first = read_file(str(f))
+        assert f"[truncated at {MAX_READ_CHARS:,} characters; continue with offset=" in first
+        assert "02000 " not in first
+        next_offset = int(first.rsplit("offset=", 1)[1].split("]", 1)[0])
+
+        rest = read_file(str(f), offset=next_offset)
+        assert f"\n{next_offset:05d} " in rest
+        assert "00001 " not in rest
+
+    def test_read_at_the_cap_is_not_reported_as_truncated(self, tmp_path):
+        f = tmp_path / "exact.txt"
+        f.write_text("z" * MAX_READ_CHARS, encoding="utf-8")
+
+        result = read_file(str(f))
+
+        assert "truncated" not in result
+        assert result.endswith("z" * MAX_READ_CHARS)
+
+    def test_read_at_the_cap_with_a_line_break_is_not_reported_as_truncated(self, tmp_path):
+        f = tmp_path / "exact-newline.txt"
+        f.write_text("z" * MAX_READ_CHARS + "\n", encoding="utf-8")
+
+        result = read_file(str(f))
+
+        assert "truncated" not in result
+        assert "longer than the cap" not in result
+        assert result.endswith("z" * MAX_READ_CHARS + "\n")
+
+    def test_read_max_output_changes_the_cap_and_names_it(self, tmp_path):
+        f = tmp_path / "many.txt"
+        text = "".join(f"{n:05d} " + "z" * 90 + "\n" for n in range(1, 2001))
+        f.write_text(text, encoding="utf-8")
+
+        first = read_file(str(f), max_output=500)
+
+        assert "truncated at 500 characters" in first
+        assert "max_output" in first
+        assert "0 disables the cap" in first
+        next_offset = int(first.rsplit("offset=", 1)[1].split("]", 1)[0])
+        rest = read_file(str(f), offset=next_offset, max_output=500)
+        assert f"\n{next_offset:05d} " in rest
+
+    def test_read_long_line_note_names_max_output(self, tmp_path):
+        f = tmp_path / "one-line.txt"
+        f.write_text("x" * 1000 + "\n", encoding="utf-8")
+
+        result = read_file(str(f), max_output=100)
+
+        assert "truncated at 100 characters" in result
+        assert "line 1 is longer than the cap" in result
+        assert "max_output" in result
+
+    @pytest.mark.parametrize("max_output", [0, -1], ids=["zero", "negative"])
+    def test_read_max_output_zero_disables_the_cap(self, tmp_path, max_output):
+        text = "".join(f"{n:05d} " + "z" * 90 + "\n" for n in range(1, 1000))
+        f = tmp_path / "many.txt"
+        f.write_text(text, encoding="utf-8")
+
+        result = read_file(str(f), max_output=max_output)
+
+        assert result == f"File: {f}\n{text}"
+
+    @pytest.mark.parametrize("max_output", [0, 5000], ids=["zero", "above-max-read-size"])
+    def test_max_output_still_stops_at_max_read_size(self, tmp_path, monkeypatch, max_output):
+        from windows_mcp.filesystem import service
+
+        monkeypatch.setattr(service, "MAX_READ_SIZE", 1000)
+        text = "".join(f"{n:05d} " + "z" * 90 + "\n" for n in range(1, 30))
+        f = tmp_path / "many.txt"
+        f.write_text(text, encoding="utf-8")
+
+        result = read_file(str(f), max_output=max_output)
+
+        assert "truncated at 1,000 characters" in result
+        assert "continue with offset=" in result
+        assert "Raise max_output" not in result
+
+    @pytest.mark.parametrize("newline", ["", "\n"], ids=["no-newline", "newline"])
+    def test_read_a_single_long_line_does_not_point_past_the_end(self, tmp_path, newline):
+        f = tmp_path / "one-long-line.json"
+        f.write_text("x" * 349_000 + newline, encoding="utf-8")
+
+        result = read_file(str(f))
+
+        assert len(result) < MAX_READ_CHARS + 500
+        assert "line 1 is longer than the cap" in result
+        assert "offset=" not in result
+        assert "no lines in range" in read_file(str(f), offset=2)
+
+    def test_read_offset_past_the_end_is_reported(self, tmp_path):
+        f = tmp_path / "three.txt"
+        f.write_text("a\nb\nc\n", encoding="utf-8")
+
+        assert read_file(str(f), offset=99) == (
+            f"File: {f}\nLines 99-99 of 3 (no lines in range):\n"
+        )
+
+    def test_read_empty_file(self, tmp_path):
+        f = tmp_path / "empty.txt"
+        f.write_text("", encoding="utf-8")
+
+        assert read_file(str(f)) == f"File: {f}\n"
+
+    def test_read_range_after_a_line_longer_than_the_cap(self, tmp_path):
+        # The first line is far longer than the cap; the second line stays reachable
+        # by line offset, and the first says why it cannot be paged within.
         f = tmp_path / "long.txt"
         f.write_bytes(b"x" * (MAX_READ_SIZE + 1) + b"\nlast\n")
         assert read_file(str(f), offset=2, limit=1).endswith("\nLines 2-2 of 2:\nlast\n")
-        assert read_file(str(f), limit=1).startswith("Error: The requested lines add up to")
+        first = read_file(str(f), limit=1)
+        assert first.splitlines()[1].startswith(
+            f"Lines 1-1 of 2 (truncated at {MAX_READ_CHARS:,} characters):"
+        )
+        assert "line 1 is longer than the cap" in first
+        assert "continue with offset=2" in first
+
+    def test_read_caps_a_long_line_and_points_to_the_next_line(self, tmp_path):
+        # A 349 KB single-line JSON file: cap it without loading the line whole,
+        # and say the next line is reachable with offset=2.
+        f = tmp_path / "one-line.json"
+        f.write_text("x" * 349_000 + "\nlast\n", encoding="utf-8")
+
+        first = read_file(str(f))
+
+        assert len(first) < MAX_READ_CHARS + 500
+        assert "line 1 is longer than the cap" in first
+        assert "continue with offset=2" in first
+        assert read_file(str(f), offset=2).endswith("\nlast\n")
+
+    def test_read_stops_before_a_long_line_in_the_middle_of_a_page(self, tmp_path):
+        # With 38,999 characters already used, line 2 (41,000 characters) must not
+        # start with only the 1,001 characters that fit: resume at line 2 instead.
+        f = tmp_path / "mixed.txt"
+        f.write_text("a" * 38_999 + "\n" + "B" * 41_000 + "\ntail\n", encoding="utf-8")
+
+        first = read_file(str(f))
+
+        assert first.startswith(f"File: {f}\n")
+        assert "Lines " not in first
+        assert "BBBB" not in first
+        assert "continue with offset=2]" in first
+
+        second = read_file(str(f), offset=2)
+
+        assert second.startswith(
+            f"File: {f}\nLines 2-2 of 3 (truncated at {MAX_READ_CHARS:,} characters):\n"
+        )
+        assert "B" * MAX_READ_CHARS in second
+        assert "line 2 is longer than the cap" in second
+        assert "continue with offset=3" in second
+        assert read_file(str(f), offset=3).endswith("\ntail\n")
 
     def test_read_range_past_end_reports_empty_not_inverted_range(self, tmp_path):
         f = tmp_path / "lines.txt"

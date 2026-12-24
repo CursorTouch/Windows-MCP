@@ -984,6 +984,7 @@ Le client MCP peut accéder aux outils suivants pour interagir avec Windows :
 - `PowerShell` : exécuter des commandes PowerShell.
 - `FileSystem` : lire, écrire, copier, déplacer, supprimer, lister, rechercher et inspecter des fichiers et des dossiers.
 - `Scrape` : extraire les informations de toute une page web.
+  Une lecture renvoie au maximum `max_output` caractères (40 000 par défaut ; 0 désactive la limite) et indique l'offset de ligne qui la poursuit ; utilisez `offset`/`limit` pour parcourir un fichier plus volumineux par pages.
 - `MultiSelect` : sélectionner plusieurs éléments (fichiers, dossiers, cases à cocher), avec la touche Ctrl en option. Résout les labels en coordonnées en une seule fois lorsque des labels sont fournis.
 - `MultiEdit` : saisir du texte dans plusieurs champs de saisie aux coordonnées indiquées. Résout les labels en coordonnées en une seule fois lorsque des labels sont fournis.
 - `Clipboard` : lire ou définir le contenu du Presse-papiers Windows.

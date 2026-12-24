@@ -983,6 +983,7 @@ O cliente MCP pode acessar as seguintes ferramentas para interagir com o Windows
 - `PowerShell`: executa comandos do PowerShell.
 - `FileSystem`: lê, grava, copia, move, exclui, lista, pesquisa e inspeciona arquivos e diretórios.
 - `Scrape`: extrai informações de uma página da Web inteira.
+  Uma leitura retorna no máximo `max_output` caracteres (40.000 por padrão; 0 desativa o limite) e informa o offset de linha que a continua; use `offset`/`limit` para percorrer um arquivo maior em páginas.
 - `MultiSelect`: seleciona vários itens (arquivos, pastas, caixas de seleção), opcionalmente com a tecla Ctrl. Usa a resolução em lote de labels para coordenadas quando labels são fornecidos.
 - `MultiEdit`: insere texto em vários campos de entrada nas coordenadas especificadas. Usa a resolução em lote de labels para coordenadas quando labels são fornecidos.
 - `Clipboard`: lê ou define o conteúdo da Área de Transferência do Windows.
