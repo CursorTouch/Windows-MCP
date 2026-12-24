@@ -23,6 +23,7 @@ from windows_mcp.uia import (
     UIADeadElementError,
     UIATimeoutError,
     from_com_error,
+    is_dead_element_error,
     is_timeout_error,
     is_timeout_exception,
 )
@@ -63,6 +64,26 @@ def test_is_timeout_exception_accepts_raw_and_typed_errors():
     assert not is_timeout_exception(_com_error(UIAError.UIA_E_ELEMENTNOTAVAILABLE))
     assert not is_timeout_exception(UIADeadElementError(UIAError.UIA_E_ELEMENTNOTAVAILABLE))
     assert not is_timeout_exception(ValueError("not a COM error"))
+
+
+def test_com_hresult_codes_match_win32_definitions():
+    # Signed 32-bit values must match their documented WinError.h HRESULT hex codes.
+    assert UIAError.RPC_E_SYS_CALL_FAILED == -2147417856  # 0x80010100
+    assert UIAError.RPC_E_SYS_CALL_FAILED & 0xFFFFFFFF == 0x80010100
+    assert UIAError.RPC_E_ATTEMPTED_MULTITHREAD == -2147417854  # 0x80010102
+    assert UIAError.RPC_E_ATTEMPTED_MULTITHREAD.name == "RPC_E_ATTEMPTED_MULTITHREAD"
+    assert UIAError.RPC_E_DISCONNECTED == -2147417848  # 0x80010108
+    assert UIAError.RPC_E_DISCONNECTED & 0xFFFFFFFF == 0x80010108
+    assert UIAError.CO_E_NOTINITIALIZED == -2147221008  # 0x800401F0
+    assert UIAError.CO_E_NOTINITIALIZED & 0xFFFFFFFF == 0x800401F0
+
+
+def test_rpc_e_disconnected_maps_to_dead_element_error():
+    rpc_e_disconnected = -2147417848  # 0x80010108
+    assert is_dead_element_error(rpc_e_disconnected)
+    err = from_com_error(_com_error(rpc_e_disconnected))
+    assert isinstance(err, UIADeadElementError)
+    assert err.uia_error is UIAError.RPC_E_DISCONNECTED
 
 
 # --- timeout configuration -------------------------------------------------------------------
