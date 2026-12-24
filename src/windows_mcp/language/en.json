@@ -24,7 +24,7 @@
           "description": "Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label."
         },
         "Clipboard": {
-          "description": "Read or write the Windows clipboard text. Keywords: copy, paste, cut, clipboard. mode=\"get\" reads it, mode=\"set\" overwrites it for every application sharing the clipboard."
+          "description": "Read or write the Windows clipboard text. Keywords: copy, paste, cut, clipboard. mode=\"get\" reads it, or the paths of copied files if there is no text; mode=\"set\" overwrites it for every application sharing the clipboard."
         },
         "ControlStatus": {
           "description": "Report desktop control ownership: state, enabled, policy, idle_timeout_seconds, wait_seconds. idle_timeout_seconds is how long the user must be idle after taking the desktop back before AI may take it again; wait_seconds is the time left. release=true hands the desktop back, so call it when desktop work is done or before waiting on the user. state=\"disabled\" means control coordination is off, not that tools may not act. Settings are read at start-up from config.toml [control], --control* flags or WINDOWS_MCP_CONTROL* and cannot change at runtime."

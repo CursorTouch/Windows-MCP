@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import struct
 import sys
 import types
 from pathlib import Path
@@ -101,3 +102,66 @@ def test_set_writes_windows_line_ends(clipboard_module, monkeypatch, line_end):
     text = "Dear Ann,\nthe room is booked.\n\nTom\n".replace("\n", line_end)
     run(clipboard_module, monkeypatch, fake, {"mode": "set", "text": text})
     assert fake.state["text"] == "Dear Ann,\r\nthe room is booked.\r\n\r\nTom\r\n"
+
+
+CF_DIB, CF_HDROP, CELLS = 8, 15, 49_400
+OLE = {"DataObject": 49_161, "Ole Private Data": 49_171}
+FILES = ("C:\\Users\\Ann\\Report.pdf", "C:\\Users\\Ann\\Photos")
+
+
+@pytest.mark.parametrize(
+    ("data", "answer"),
+    [
+        ({}, "Clipboard is empty."),
+        (
+            {CF_HDROP: FILES},
+            "Clipboard has no text. Copied files and folders: 2\n" + "\n".join(FILES),
+        ),
+        (
+            {CF_DIB: struct.pack("<Iii", 40, 640, 480) + bytes(28)},
+            "Clipboard has no text, but an image of 640x480 pixels.",
+        ),
+        (
+            {CF_DIB: struct.pack("<Iii", 40, 640, -480) + bytes(28)},
+            "Clipboard has no text, but an image of 640x480 pixels.",
+        ),
+        ({CELLS: b"cells"}, "Clipboard has no text, but data of another kind."),
+        (
+            {OLE["DataObject"]: b"", CELLS: b"cells", OLE["Ole Private Data"]: b""},
+            "Clipboard has no text, but data of another kind.",
+        ),
+        (dict.fromkeys(OLE.values(), b""), "Clipboard is empty."),
+        ({13: "Hi Ann", CF_HDROP: FILES}, "Clipboard content:\nHi Ann"),
+    ],
+    ids=[
+        "empty",
+        "files",
+        "image",
+        "image from the top",
+        "other",
+        "other through OLE",
+        "cleared through OLE",
+        "text and files",
+    ],
+)
+def test_get_says_what_the_clipboard_holds(clipboard_module, monkeypatch, data, answer):
+    fake = make_fake_clipboard(fail_times=0)
+    fake.CF_DIB, fake.CF_HDROP = CF_DIB, CF_HDROP
+    fake.IsClipboardFormatAvailable = data.__contains__
+    fake.GetClipboardData = data.__getitem__
+    fake.EnumClipboardFormats = dict(zip([0, *data], [*data, 0])).__getitem__
+    fake.RegisterClipboardFormat = OLE.__getitem__
+    result = run(clipboard_module, monkeypatch, fake, {"mode": "get"})
+    assert result.content[0].text == answer
+    assert fake.state["closes"] == 1
+
+
+def test_get_lists_at_most_100_files(clipboard_module, monkeypatch):
+    fake = make_fake_clipboard(fail_times=0)
+    fake.CF_HDROP = CF_HDROP
+    fake.IsClipboardFormatAvailable = lambda fmt: fmt == CF_HDROP
+    fake.GetClipboardData = lambda fmt: tuple(f"C:\\{number}.jpg" for number in range(250))
+    lines = run(clipboard_module, monkeypatch, fake, {"mode": "get"}).content[0].text.split("\n")
+    assert lines[0] == "Clipboard has no text. Copied files and folders: 250"
+    assert lines[-2:] == ["C:\\99.jpg", "... and 150 more"]
+    assert len(lines) == 102

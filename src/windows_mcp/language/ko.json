@@ -24,7 +24,7 @@
           "description": "지정한 좌표 [x, y] 또는 전달한 UI 요소의 label/id 위치에서 마우스 클릭을 수행합니다. 지원하는 button 유형: 'left'(선택/활성화), 'right'(바로 가기 메뉴), 'middle'. 지원하는 clicks 값: 0=가리키기만 함(클릭 안 함), 1=한 번 클릭(선택/포커스), 2=두 번 클릭(열기/활성화). loc 또는 label 중 하나를 제공합니다."
         },
         "Clipboard": {
-          "description": "클립보드 복사/붙여넣기 작업. 키워드: copy, paste, cut, clipboard, text transfer, 복사, 붙여넣기, 잘라내기, 클립보드, 텍스트 전송. mode=\"get\"으로 현재 클립보드 내용을 읽고, mode=\"set\"으로 클립보드 텍스트를 설정합니다. 실제 Windows 클립보드이므로 set은 공유된 내용을 덮어씁니다. 단지 도구 간에 데이터를 전달하려고 사용하지 말고, 알려진 간섭은 사용자와 조율합니다."
+          "description": "클립보드 복사/붙여넣기 작업. 키워드: copy, paste, cut, clipboard, text transfer, 복사, 붙여넣기, 잘라내기, 클립보드, 텍스트 전송. mode=\"get\"으로 현재 클립보드 내용(텍스트가 없으면 복사한 파일의 경로)을 읽고, mode=\"set\"으로 클립보드 텍스트를 설정합니다. 실제 Windows 클립보드이므로 set은 공유된 내용을 덮어씁니다. 단지 도구 간에 데이터를 전달하려고 사용하지 말고, 알려진 간섭은 사용자와 조율합니다."
         },
         "ControlStatus": {
           "description": "바탕 화면 제어 소유자(state), enabled, policy, idle_timeout_seconds, wait_seconds를 가져옵니다. state=\"disabled\"(enabled=false)는 제어 조정 기능이 꺼져 있다는 뜻이며, AI가 작업할 수 없다는 뜻이 아닙니다. 목록에 있는 모든 도구(활성화된 경우 Click, Type, Shortcut 포함)는 그대로 작동하며, 소유권 제한, 동의 확인, 사용자 제어권 되찾기 감지가 없을 뿐이고 가져오거나 해제할 제어도 없습니다. AI 제어에는 시간 제한이 없습니다. AI가 바탕 화면을 넘겨받으면 사용자가 가져가거나 release=true로 돌려줄 때까지 유지하므로, 바탕 화면 작업이 끝났거나 사용자를 기다리기 전에 해제합니다. idle_timeout_seconds는 별개의 설정입니다. 사용자가 바탕 화면을 되찾은 후에는 사용자가 그 초 동안 유휴 상태였을 때에만 AI가 다시 가져올 수 있으며, wait_seconds는 남은 시간입니다. 이 설정은 서버 시작 시 읽히며 런타임에 변경할 수 없습니다. ~/.windows-mcp/config.toml의 [control] 테이블(enabled, policy, idle_timeout_seconds), serve 옵션 --control/--no-control, --control-policy, --control-idle-timeout, 또는 WINDOWS_MCP_CONTROL, WINDOWS_MCP_CONTROL_POLICY, WINDOWS_MCP_CONTROL_IDLE_TIMEOUT으로 설정한 다음 서버를 다시 시작합니다."

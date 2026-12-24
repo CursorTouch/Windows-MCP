@@ -25,7 +25,7 @@
           "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 执行鼠标点击。支持的鼠标按键类型：'left' 用于选择/激活，'right' 用于打开上下文菜单，'middle'。clicks 支持：0=仅悬停（不点击），1=单击（选择/聚焦），2=双击（打开/激活）。请提供 loc 或 label 之一。"
         },
         "Clipboard": {
-          "description": "剪贴板复制/粘贴操作。关键词：copy, paste, cut, clipboard, text transfer, 复制, 粘贴, 剪切, 剪贴板, 文本传输。使用 mode=\"get\" 读取当前剪贴板内容，使用 mode=\"set\" 设置剪贴板文本。这是真实的 Windows 剪贴板；set 会覆盖共享的内容。避免仅为在工具之间传递数据而使用它；已知会干扰用户时，请先与用户协调。"
+          "description": "剪贴板复制/粘贴操作。关键词：copy, paste, cut, clipboard, text transfer, 复制, 粘贴, 剪切, 剪贴板, 文本传输。使用 mode=\"get\" 读取当前剪贴板内容（没有文本时返回已复制文件的路径），使用 mode=\"set\" 设置剪贴板文本。这是真实的 Windows 剪贴板；set 会覆盖共享的内容。避免仅为在工具之间传递数据而使用它；已知会干扰用户时，请先与用户协调。"
         },
         "ControlStatus": {
           "description": "获取桌面控制权的持有者（state）、enabled、policy、idle_timeout_seconds 和 wait_seconds。state=\"disabled\"（enabled=false）表示控制权协调机制已关闭，而不是禁止 AI 操作：当前列出的所有工具（启用时包括 Click、Type 和 Shortcut）照常可用，只是没有控制权门控、同意提示和用户接管检测，也没有需要获取或释放的控制权。AI 控制没有时间限制：AI 一旦获得桌面，就会一直保持，直到用户接管或通过 release=true 将其交还，因此请在桌面操作完成时或在等待用户之前释放控制权。idle_timeout_seconds 是另一项设置：用户收回桌面后，只有在用户空闲达到该秒数之后，AI 才能再次获取桌面；wait_seconds 是剩余时间。这些设置在服务器启动时读取，无法在运行时更改：请在 ~/.windows-mcp/config.toml 的 [control] 表中设置（enabled、policy、idle_timeout_seconds），或使用 serve 选项 --control/--no-control、--control-policy 和 --control-idle-timeout，或使用 WINDOWS_MCP_CONTROL、WINDOWS_MCP_CONTROL_POLICY 和 WINDOWS_MCP_CONTROL_IDLE_TIMEOUT，然后重启服务器。"
@@ -113,7 +113,7 @@
           "description": "在指定座標 [x, y] 或透過傳入 UI 元素的 label/id 執行滑鼠點按。支援的按鈕類型：'left' 用於選取/啟用，'right' 用於開啟操作功能表，'middle'。clicks 支援：0=僅暫留（不點按），1=按一下（選取/取得焦點），2=按兩下（開啟/啟用）。請提供 loc 或 label 其中之一。"
         },
         "Clipboard": {
-          "description": "剪貼簿複製/貼上作業。關鍵字：copy, paste, cut, clipboard, text transfer, 複製, 貼上, 剪下, 剪貼簿, 文字傳輸。使用 mode=\"get\" 讀取目前的剪貼簿內容，使用 mode=\"set\" 設定剪貼簿文字。這是真實的 Windows 剪貼簿；set 會覆寫共用的內容。避免只為了在工具之間傳遞資料而使用它；已知會干擾使用者時，請先與使用者協調。"
+          "description": "剪貼簿複製/貼上作業。關鍵字：copy, paste, cut, clipboard, text transfer, 複製, 貼上, 剪下, 剪貼簿, 文字傳輸。使用 mode=\"get\" 讀取目前的剪貼簿內容（沒有文字時傳回已複製檔案的路徑），使用 mode=\"set\" 設定剪貼簿文字。這是真實的 Windows 剪貼簿；set 會覆寫共用的內容。避免只為了在工具之間傳遞資料而使用它；已知會干擾使用者時，請先與使用者協調。"
         },
         "ControlStatus": {
           "description": "取得桌面控制權的擁有者（state）、enabled、policy、idle_timeout_seconds 和 wait_seconds。state=\"disabled\"（enabled=false）表示控制權協調機制已關閉，而不是禁止 AI 操作：目前列出的所有工具（啟用時包括 Click、Type 和 Shortcut）照常可用，只是沒有擁有權閘控、同意提示和使用者接管偵測，也沒有需要取得或釋放的控制權。AI 控制權沒有時間限制：AI 一旦取得桌面，就會一直保有，直到使用者接手或以 release=true 交還，因此請在桌面工作完成時或等待使用者之前釋放控制權。idle_timeout_seconds 是另一項設定：使用者收回桌面後，必須等使用者閒置達該秒數，AI 才能再次取得桌面；wait_seconds 是剩餘時間。這些設定會在伺服器啟動時讀取，無法在執行階段變更：請在 ~/.windows-mcp/config.toml 的 [control] 表格中設定（enabled、policy、idle_timeout_seconds），或使用 serve 選項 --control/--no-control、--control-policy 和 --control-idle-timeout，或使用 WINDOWS_MCP_CONTROL、WINDOWS_MCP_CONTROL_POLICY 和 WINDOWS_MCP_CONTROL_IDLE_TIMEOUT，然後重新啟動伺服器。"
