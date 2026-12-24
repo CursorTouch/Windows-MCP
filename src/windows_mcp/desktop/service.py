@@ -1097,11 +1097,11 @@ class Desktop:
         except Exception:
             return None
 
-    def _refuse_if_blocked(self, x: int, y: int) -> None:
+    def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         popup = self._blocking_popup(x, y)
         if popup:
             raise RuntimeError(
-                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was {action}; "
                 "target the dialog instead."
             )
 
@@ -1117,6 +1117,8 @@ class Desktop:
             owner.checkpoint_current()
             uia.SetCursorPos(x, y)
             return ""
+        # A modal dialog has disabled the window, so Windows would drop the click (#690).
+        self._refuse_if_blocked(x, y, action="clicked")
         # Ask before clicking: a click that opens its own dialog must not look blocked.
         blocked = self._modal_dialog_warning(x, y)
         control_overlay.ripple(x, y)
@@ -1700,6 +1702,7 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y, action="clicked")
         try:
             if press_ctrl:
                 owner.input_ledger.press(
