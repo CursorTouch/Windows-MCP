@@ -140,6 +140,11 @@ _PROGRAM_FILES = {
     "winword": "word",
 }
 _COMPANIES = ("adobe", "google", "microsoft")
+# Many programs bring a file with such a name, or run in it, so it doesn't tell whose window it is.
+_SHARED_FILES = {
+    *("electron", "java", "javaw", "node", "python", "pythonw"),
+    *("helper", "installer", "launcher", "setup", "update", "updater"),
+}
 
 
 def _app_words(name: str) -> list[str]:
@@ -259,6 +264,11 @@ def is_program_file(file_name: str, name: str) -> bool:
     if len(wanted) > 1 and wanted[0] in _COMPANIES:
         wanted = wanted[1:]
     return bool(program) and "".join(program) == "".join(wanted)
+
+
+def is_shared_file(file_name: str) -> bool:
+    """Tell whether many programs have a file called *file_name*, such as "Update.exe"."""
+    return "".join(_program_words(re.sub(r"\d*\.exe$", "", file_name.casefold()))) in _SHARED_FILES
 
 
 def find_window_title(
