@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import quote
 
 import pytest
 
@@ -150,6 +151,28 @@ def test_scrape_validates_relative_redirect_against_current_url(monkeypatch) -> 
             Desktop.scrape(Desktop.__new__(Desktop), entry_url)
 
     assert seen == [entry_url, secret_url]
+
+
+def test_scrape_follows_redirect_to_non_ascii_address(monkeypatch) -> None:
+    """Some servers send such an address as raw UTF-8 instead of percent-encoding it."""
+    path = quote("/天气/café")
+
+    def site(request: BaseHTTPRequestHandler) -> None:
+        if request.path == "/start":
+            # send_header() writes Latin-1, so this puts the UTF-8 bytes on the wire.
+            _redirect("/天气/café".encode().decode("latin-1"))(request)
+        elif request.path == path:
+            _body("<html><body>allowed-content</body></html>")(request)
+        else:
+            request.send_error(404)
+
+    with _http_server(site) as base:
+        seen = _patch_validator(monkeypatch, blocked=set())
+
+        content = Desktop.scrape(Desktop.__new__(Desktop), f"{base}/start")
+
+    assert "allowed-content" in content
+    assert seen == [f"{base}/start", f"{base}{path}"]
 
 
 def test_scrape_stops_after_redirect_limit(monkeypatch) -> None:

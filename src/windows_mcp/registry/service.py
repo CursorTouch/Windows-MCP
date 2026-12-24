@@ -190,7 +190,10 @@ def _value_expression(value: str, reg_type: RegistryType) -> str:
     if reg_type == "Binary":
         return "([byte[]]@(" + ",".join(str(b) for b in _parse_binary(value)) + "))"
     if reg_type == "MultiString":
-        return "([string[]]@(" + ",".join(ps_quote(s) for s in value.splitlines()) + "))"
+        items = re.split(r"\r\n|[\r\n]", value)
+        if items[-1] == "":
+            items.pop()
+        return "([string[]]@(" + ",".join(ps_quote(s) for s in items) + "))"
     return ps_quote(value)
 
 

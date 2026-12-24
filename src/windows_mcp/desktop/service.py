@@ -1,6 +1,9 @@
 from windows_mcp.desktop.utils import (
     as_bool,
+    find_app_name,
+    find_window_title,
     normalize_window_title,
+    repair_surrogates,
     resolve_known_folder_guid_path,
 )
 from windows_mcp.powershell.utils import ps_quote
@@ -32,7 +35,6 @@ from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from urllib.parse import urljoin
 from locale import getpreferredencoding
 from typing import Literal
 from markdownify import MarkdownConverter
@@ -296,6 +298,7 @@ class Desktop:
         walk_tree: bool = True,  # False lists the windows without reading what is in them
         tree_deadline: float | None = None,  # a time.monotonic() value
         tree_window_name: str | None = None,
+        max_tree_elements: int | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -430,6 +433,7 @@ class Desktop:
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
                 deadline=tree_deadline,
                 use_dom=use_dom,
+                max_tree_elements=max_tree_elements,
             )
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
@@ -693,7 +697,7 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by fuzzy name match. Returns (window, error_msg).
+        """Find a window by program or title. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
@@ -713,12 +717,20 @@ class Desktop:
         if not window_list:
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        windows = {window.name: window for window in window_list}
-        matched_window = process.extractOne(name, list(windows.keys()), score_cutoff=70)
-        if matched_window is None:
-            return None, f"Application {name.title()} not found.{self._host_windows_suffix()}"
-        window_name, _ = matched_window
-        return windows.get(window_name), ""
+        titles = [window.name for window in window_list]
+        browser_titles = {window.name for window in window_list if window.is_browser}
+        title = find_window_title(name, titles, browser_titles)
+        if title is None:
+            message = f"Application {name.title()} not found."
+            similar = process.extractBests(
+                name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
+            )
+            if similar:
+                listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
+                message += f" Similar windows: {repair_surrogates(listed)}."
+            return None, message + self._host_windows_suffix()
+        # Windows can have the same title. The list is in z-order, so this is the front one.
+        return window_list[titles.index(title)], ""
 
     def _host_windows_suffix(self) -> str:
         """Return the "Not listed" note to add when a window could not be found by name.
@@ -831,10 +843,13 @@ class Desktop:
 
     def launch_app(self, name: str) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
-        matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
-        if matched_app is None:
-            return (f"{name.title()} not found in start menu.", 1, 0)
-        app_name, _ = matched_app
+        app_name = find_app_name(name, apps_map)
+        if app_name is None:
+            message = f"{name.title()} not found in start menu."
+            similar = process.extractBests(name, list(apps_map), score_cutoff=70, limit=3)
+            if similar:
+                message += f" Similar names: {', '.join(app for app, _ in similar)}."
+            return (message, 1, 0)
         appid = apps_map.get(app_name)
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
@@ -1087,11 +1102,11 @@ class Desktop:
         except Exception:
             return None
 
-    def _refuse_if_blocked(self, x: int, y: int) -> None:
+    def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         popup = self._blocking_popup(x, y)
         if popup:
             raise RuntimeError(
-                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was {action}; "
                 "target the dialog instead."
             )
 
@@ -1107,6 +1122,8 @@ class Desktop:
             owner.checkpoint_current()
             uia.SetCursorPos(x, y)
             return ""
+        # A modal dialog has disabled the window, so Windows would drop the click (#690).
+        self._refuse_if_blocked(x, y, action="clicked")
         # Ask before clicking: a click that opens its own dialog must not look blocked.
         blocked = self._modal_dialog_warning(x, y)
         control_overlay.ripple(x, y)
@@ -1690,6 +1707,7 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y, action="clicked")
         try:
             if press_ctrl:
                 owner.input_ledger.press(
@@ -1756,9 +1774,11 @@ class Desktop:
         try:
             for _ in range(5):
                 response = safe_get(current_url, timeout=10)
-                if not response.is_redirect:
+                if response.next is None:
                     break
-                current_url = urljoin(current_url, response.headers["Location"])
+                # Not the Location header itself: requests reads it as Latin-1, but servers
+                # send a non-ASCII address in it as UTF-8. The next request has it decoded.
+                current_url = response.next.url
             else:
                 raise ValueError("Too many redirects while fetching URL")
             response.raise_for_status()

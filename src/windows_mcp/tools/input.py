@@ -10,12 +10,13 @@ from typing import Annotated, Any, Literal
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
+    normalize_text,
     normalize_window_title,
     remove_private_use_chars,
     repair_surrogates,
 )
 from windows_mcp.infrastructure import with_analytics
-from windows_mcp.tree.views import format_failed_windows_list
+from windows_mcp.tree.views import ScrollElementNode, format_failed_windows_list
 from fastmcp import Context
 from pydantic import Field
 
@@ -87,11 +88,36 @@ def _text_matches(value: object | None, expected: str | None) -> bool:
         return True
     if value is None:
         return False
-    return expected.casefold() in str(value).casefold()
+    wanted = normalize_text(expected)
+    if not wanted.strip():
+        # Only whitespace or characters that normalize_text drops, such as one icon.
+        return expected in str(value)
+    return wanted in normalize_text(str(value))
 
 
 def _metadata_text_matches(metadata: dict[str, object], expected: str | None) -> bool:
     return any(_text_matches(value, expected) for value in metadata.values())
+
+
+# The metadata of a node that is text. The rest is its state (focus, toggle, scroll
+# position, slider range), where a wait for "off" or "100" found a match.
+_TEXT_METADATA = ("value", "selected_text", "selection", "help_text", "shortcut", "url")
+
+
+def _iter_node_text(node: Any) -> Iterator[object]:
+    """Yield the text of a node, without its control type and state."""
+    # The tree names a scroll area without a name after its type, such as "Pane" or "List".
+    unnamed = (
+        isinstance(node, ScrollElementNode) and node.name.casefold() == node.control_type.casefold()
+    )
+    if not unnamed:
+        yield node.name
+    metadata = getattr(node, "metadata", {})
+    for key in _TEXT_METADATA:
+        value = metadata.get(key)
+        # The tree writes "(empty)" for a field without text.
+        if value is not None and value != "(empty)":
+            yield value
 
 
 def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
@@ -134,11 +160,8 @@ def _iter_text_sources(desktop_state: Any, window_name: str | None = None) -> It
             getattr(node, "window_name", ""), window_name
         ):
             continue
-        yield node.name
-        yield node.control_type
+        yield from _iter_node_text(node)
         yield node.window_name
-        for value in getattr(node, "metadata", {}).values():
-            yield value
 
     # The tree capture walked the matching windows (get_state scopes it to
     # tree_window_name), so the DOM belongs to one of them. A scope that matched

@@ -103,6 +103,20 @@ def test_limit_one_lists_one_process(processes: list[FakeProcess]) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("name", "limit", "title"),
+    [
+        (None, 2, "Processes (2 of 3 shown, raise limit to see more):"),
+        (None, 3, "Processes (3 shown):"),
+        ("busy", 1, "Processes (1 shown):"),
+    ],
+)
+def test_title_says_when_the_limit_cut_the_list(
+    processes: list[FakeProcess], name: str | None, limit: int, title: str
+) -> None:
+    assert list_processes(name=name, limit=limit).splitlines()[0] == title
+
+
 def test_process_that_reused_a_pid_between_the_snapshots_is_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -135,7 +149,7 @@ def test_listing_does_not_query_processes_one_by_one(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(snapshot, "_query_buffer", lambda: calls.append(None) or query_buffer())
     monkeypatch.setattr(service, "CPU_SAMPLE_SECONDS", 0.001)
 
-    assert list_processes(limit=1).startswith("Processes (1 shown):")
+    assert list_processes(limit=1).startswith("Processes (1 of ")
     assert len(calls) == 2
 
 

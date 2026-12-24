@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+    English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -416,7 +416,7 @@ npm install -g @anthropic-ai/claude-code
   claude mcp add --transport stdio --env ANONYMIZED_TELEMETRY=false windows-mcp -- uvx windows-mcp serve
   ```
 
-  **Large results.** Claude Code warns when a tool result passes 10,000 tokens and caps it at 25,000 (`MAX_MCP_OUTPUT_TOKENS`); text over 50,000 characters is saved to a file instead, except `Snapshot`, which allows up to 100,000 characters inline. Prefer `Screenshot` over `Snapshot` when you only need to see the screen, pass `region` or `display` to capture less, and lower `WINDOWS_MCP_MAX_TREE_ELEMENTS` if UI trees are too large.
+  **Large results.** Claude Code warns when a tool result passes 10,000 tokens and caps it at 25,000 (`MAX_MCP_OUTPUT_TOKENS`); text over 50,000 characters is saved to a file instead, except `Snapshot`, which allows up to 100,000 characters inline. Prefer `Screenshot` over `Snapshot` when you only need to see the screen, pass `region` or `display` to capture less, and lower `WINDOWS_MCP_MAX_TREE_ELEMENTS` if UI trees are too large, or pass `max_tree_elements` to a single `Snapshot`.
 
   **WSL (Windows Subsystem for Linux)**
 
@@ -436,6 +436,27 @@ npm install -g @anthropic-ai/claude-code
 
   3. Restart Claude Code and verify with `/mcp`.
 </details>
+
+## Agent Skills / Plugin Marketplace
+
+This repository ships an agent-agnostic skills plugin named `windows-mcp` under `plugins/windows-mcp`, listed from the generic marketplace at `.agents/plugins/marketplace.json`. Claude Code and Codex are supported as examples; any agent that understands that marketplace layout can install the same plugin.
+
+### Claude Code
+
+Inside Claude Code, add this repository as a plugin marketplace, then install the `windows-mcp` plugin from `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+When this repository is your working directory, Codex also discovers `.agents/plugins/marketplace.json` automatically.
 
 ---
 
@@ -528,6 +549,7 @@ For MCP clients that use OAuth (e.g. Claude Desktop) instead of a static API key
 windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   --ssl-certfile ~/.windows-mcp/cert.pem \
   --ssl-keyfile  ~/.windows-mcp/key.pem \
+  --oauth-public-url "https://<host>:8000" \
   --oauth-client-id my-client \
   --oauth-client-secret my-secret
 ```
@@ -538,7 +560,7 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   "mcpServers": {
     "windows-mcp": {
       "type": "http",
-      "url": "https://<host>:8000/mcp/",
+      "url": "https://<host>:8000/mcp",
       "oauth": {
         "clientId": "my-client",
         "clientSecret": "my-secret"
@@ -549,12 +571,34 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
 ```
 
 The OAuth server exposes:
-- `GET /.well-known/oauth-authorization-server` — server metadata (RFC 8414)
+- `GET /.well-known/oauth-authorization-server` — authorization server metadata (RFC 8414)
+- With `--oauth-public-url`: `GET /.well-known/oauth-protected-resource` (plus transport path suffix such as `/mcp` or `/sse`) — protected resource metadata (RFC 9728), advertised via `WWW-Authenticate` on `401` responses
 - `GET /oauth/authorize` — Authorization Code + PKCE (`S256` required)
 - `POST /oauth/token` — token exchange (client secret required)
 - `POST /oauth/register` — disabled; clients must be pre-provisioned
 
-Dynamic client registration is disabled. Redirect URIs must be loopback `http(s)` only.
+Dynamic client registration is disabled. By default, redirect URIs must be loopback `http(s)` only.
+When running behind a TLS-terminating reverse proxy (e.g. Nginx, Caddy, Cloudflare Tunnel) or connecting hosted web MCP clients (e.g. ChatGPT, Claude.ai, Gemini):
+
+```shell
+windows-mcp serve --transport streamable-http --host 127.0.0.1 --port 8000 \
+  --oauth-client-id my-client \
+  --oauth-client-secret my-secret \
+  --oauth-public-url https://mcp.example.com \
+  --oauth-allowed-redirect-uris https://chatgpt.com/connector/oauth/example-callback-id
+```
+
+Stdio does not use OAuth. For HTTP transports, empty values alone do not enable OAuth. Any nonempty OAuth setting requires both a client ID and a secret. CLI values override environment variables, which override TOML, except that empty client ID and client secret environment variables count as unset. To clear extra callbacks, pass `--oauth-allowed-redirect-uris=`, set its environment variable to an empty string, or use `oauth_allowed_redirect_uris = []` in TOML. Unsetting a variable restores the TOML value. When OAuth is enabled, an explicitly empty public URL is invalid.
+
+Without a public URL, the server keeps legacy discovery for local clients. For RFC 9728 discovery, use the external HTTPS base URL including any port and proxy prefix, without the transport path. HTTP is allowed only for loopback testing. Use an ASCII hostname (Punycode for international domains) and literal ASCII paths without percent escapes, dot segments or repeated slashes.
+
+For a prefix such as `/team`, forward the root `/.well-known/` discovery routes unchanged and strip `/team` when forwarding `/team/mcp` and `/team/oauth/...`. Use `/mcp` without a trailing slash to avoid proxy redirects. Legacy SSE also needs its advertised message endpoint (default `/messages/`) routed to the same protected server.
+
+For ChatGPT, copy the **exact production redirect URI** from the MCP server management page. This server does not return `iss` in authorization responses, so new connections normally use `https://chatgpt.com/connector/oauth/{callback_id}`. Replace the example ID in the CLI and TOML snippets with the actual value. Older connections may show a stable URI. Allow only the URI shown for your connection. See [OpenAI authentication](https://developers.openai.com/plugins/build/auth) and [security considerations](SECURITY.md#oauth-access).
+
+- `--oauth-public-url` sets the public `issuer` and endpoint base URL returned in `.well-known` metadata and `WWW-Authenticate` headers, and allows that hostname in `Host` header validation when bound to a loopback interface.
+- `--oauth-allowed-redirect-uris` adds exact-match HTTPS redirect URIs alongside loopback `http(s)` URIs.
+
 Auth key and OAuth can coexist — both are accepted as valid Bearer tokens.
 
 ### Config File (`~/.windows-mcp/config.toml`)
@@ -596,8 +640,10 @@ ssl_keyfile  = "key.pem"
 [security]
 ip_allowlist        = ["192.168.1.0/24"]
 cors_origins        = ["https://my-client.example.com"]   # optional — browser CORS opt-in
-oauth_client_id     = "my-client"      # optional — enables OAuth 2.0 + PKCE
-oauth_client_secret = "my-secret"
+oauth_client_id             = "my-client"      # optional — enables OAuth 2.0 + PKCE
+oauth_client_secret         = "my-secret"
+oauth_public_url            = "https://mcp.example.com"  # optional — public base URL behind a reverse proxy
+oauth_allowed_redirect_uris = ["https://chatgpt.com/connector/oauth/example-callback-id"]  # optional — extra exact HTTPS redirect URIs
 
 [tools]
 exclude = ["PowerShell", "Registry"]   # disable specific tools
@@ -885,6 +931,8 @@ sampling filters transient readings but cannot distinguish persistent query fail
 | `WINDOWS_MCP_SSL_KEYFILE` | _(none)_ | Path to TLS private key file (.pem) for HTTPS. Must be provided with `WINDOWS_MCP_SSL_CERTFILE`. |
 | `WINDOWS_MCP_OAUTH_CLIENT_ID` | _(none)_ | OAuth client ID for HTTP transports. Must be provided with `WINDOWS_MCP_OAUTH_CLIENT_SECRET`. |
 | `WINDOWS_MCP_OAUTH_CLIENT_SECRET` | _(none)_ | OAuth client secret for HTTP transports. Must be provided with `WINDOWS_MCP_OAUTH_CLIENT_ID`. |
+| `WINDOWS_MCP_OAUTH_PUBLIC_URL` | _(none)_ | Public HTTPS base URL for OAuth discovery (HTTP only on loopback). Alternative to `--oauth-public-url` CLI flag. |
+| `WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS` | _(none)_ | Comma-separated list of additional exact-match HTTPS redirect URIs allowed for OAuth alongside loopback URIs. An empty value clears extra callbacks. Alternative to `--oauth-allowed-redirect-uris` CLI flag. |
 | `WINDOWS_MCP_STATELESS_HTTP` | `false` | Set to `1`, `true`, `yes`, or `on` to run `streamable-http` without `Mcp-Session-Id` connection state. Useful for reconnects after restarts and for horizontally scaled deployments. |
 
 ### Telemetry
@@ -969,7 +1017,7 @@ MCP Client can access the following tools to interact with Windows:
   Sessionless MCP 2026-07-28 clients cannot receive unsolicited control-state logs; they should query `ControlStatus` when they need the current owner.
 - `DisplayInventory`: Read display layout, work areas, effective DPI, and scale metadata.
 - `Screenshot`: Fast screenshot-first desktop capture with cursor position, active/open windows, and an image. Skips UI tree extraction for speed and should be the default first call when you mainly need visual context. Supports `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to capture just that rectangle instead of the whole screen — cheaper on tokens when you already know which area matters. `region` takes precedence over `display` when both are given; an invalid or out-of-bounds region raises an error. After capture, a brief orange-red glowing border is drawn inside the captured area as a visual confirmation (set `WINDOWS_MCP_DISABLE_FLASH=1` to disable).
-- `Snapshot`: Full desktop state capture for workflows that need interactive element ids, scrollable regions, or `use_dom=True` browser extraction. Supports `use_vision=True` for including screenshots, `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to inspect just that rectangle instead of the whole screen; `region` takes precedence over `display` when both are given, and an invalid or out-of-bounds region raises an error.
+- `Snapshot`: Full desktop state capture for workflows that need interactive element ids, scrollable regions, or `use_dom=True` browser extraction. Supports `use_vision=True` for including screenshots, `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to inspect just that rectangle instead of the whole screen; `region` takes precedence over `display` when both are given, and an invalid or out-of-bounds region raises an error. Set `max_tree_elements` to change the element cap for one capture (default 500, from `WINDOWS_MCP_MAX_TREE_ELEMENTS`).
 - `App`: Launch an application by Start Menu name or strictly by executable path with separated argv and optional cwd; resize, move, and switch between windows.
 - `PowerShell`: To execute PowerShell commands.
 - `FileSystem`: Read, write, copy, move, delete, list, search, and inspect files and directories.
