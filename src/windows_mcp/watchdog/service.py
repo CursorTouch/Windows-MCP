@@ -44,6 +44,10 @@ HEALTHY_RUN_SECONDS = 60.0
 # How often the focused element is polled.
 FOCUS_POLL_INTERVAL_SECONDS = 0.25
 
+# Monitor common properties if none specified:
+# 30005: Name, 30045: Value, 30093: LegacyIAccessibleVal, 30128: ToggleState
+DEFAULT_PROPERTY_IDS = (30005, 30045, 30093, 30128)
+
 
 class WatchDog:
     def __init__(self):
@@ -72,8 +76,10 @@ class WatchDog:
         # Internal state for tracking active handlers
         self._structure_handler = None
         self._active_structure_element = None
+        self._registered_structure_element = None
         self._property_handler = None
         self._active_property_element = None
+        self._registered_property_element = None
         self._active_property_ids = None
 
         # Consecutive-failure counters, reset on success or rebuild
@@ -213,7 +219,8 @@ class WatchDog:
 
             # --- Structure Monitoring ---
             # Check if we need to UNREGISTER because configuration changed or disabled
-            config_changed = self._structure_element != self._active_structure_element
+            desired_structure_element = self._structure_element
+            config_changed = desired_structure_element != self._registered_structure_element
 
             should_be_active = self._structure_callback is not None
             is_active = self._structure_handler is not None
@@ -230,28 +237,34 @@ class WatchDog:
                     logger.debug(f"Failed to remove structure handler: {e}")
                 self._structure_handler = None
                 self._active_structure_element = None
+                self._registered_structure_element = None
                 is_active = False
 
             if should_be_active and not is_active:
                 try:
                     target = (
-                        self._structure_element
-                        if self._structure_element
+                        desired_structure_element
+                        if desired_structure_element
                         else self.uia.GetRootElement()
                     )
                     scope = TreeScope.TreeScope_Subtree
 
-                    self._structure_handler = StructureChangedEventHandler(self)
-                    self.uia.AddStructureChangedEventHandler(
-                        target, scope, None, self._structure_handler
-                    )
+                    handler = StructureChangedEventHandler(self)
+                    self.uia.AddStructureChangedEventHandler(target, scope, None, handler)
+                    self._structure_handler = handler
                     self._active_structure_element = target
+                    self._registered_structure_element = desired_structure_element
                 except Exception as e:
                     logger.debug(f"Failed to add structure handler: {e}")
 
             # --- Property Monitoring ---
-            config_changed = (self._property_element != self._active_property_element) or (
-                self._property_ids != self._active_property_ids
+            desired_property_element = self._property_element
+            desired_property_ids = (
+                list(self._property_ids) if self._property_ids else list(DEFAULT_PROPERTY_IDS)
+            )
+            config_changed = (
+                desired_property_element != self._registered_property_element
+                or desired_property_ids != self._active_property_ids
             )
 
             should_be_active = self._property_callback is not None
@@ -269,31 +282,28 @@ class WatchDog:
                     logger.debug(f"Failed to remove property handler: {e}")
                 self._property_handler = None
                 self._active_property_element = None
+                self._registered_property_element = None
                 self._active_property_ids = None
                 is_active = False
 
             if should_be_active and not is_active:
                 try:
                     target = (
-                        self._property_element
-                        if self._property_element
+                        desired_property_element
+                        if desired_property_element
                         else self.uia.GetRootElement()
                     )
                     scope = TreeScope.TreeScope_Subtree
 
-                    # Monitor common properties if none specified
-                    # 30005: Name, 30045: Value, 30093: LegacyIAccessibleVal, 30128: ToggleState
-                    p_ids = (
-                        self._property_ids if self._property_ids else [30005, 30045, 30093, 30128]
-                    )
-
-                    self._property_handler = PropertyChangedEventHandler(self)
+                    handler = PropertyChangedEventHandler(self)
                     self.uia.AddPropertyChangedEventHandler(
-                        target, scope, None, self._property_handler, p_ids
+                        target, scope, None, handler, desired_property_ids
                     )
 
+                    self._property_handler = handler
                     self._active_property_element = target
-                    self._active_property_ids = p_ids
+                    self._registered_property_element = desired_property_element
+                    self._active_property_ids = desired_property_ids
                 except Exception as e:
                     logger.debug(f"Failed to add property handler: {e}")
 
@@ -324,6 +334,7 @@ class WatchDog:
                 pass
             self._structure_handler = None
             self._active_structure_element = None
+            self._registered_structure_element = None
 
         if self._property_handler:
             try:
@@ -337,6 +348,7 @@ class WatchDog:
                 pass
             self._property_handler = None
             self._active_property_element = None
+            self._registered_property_element = None
             self._active_property_ids = None
 
         self.uia = None
