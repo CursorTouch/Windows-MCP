@@ -5,7 +5,7 @@ Provides structured, safe file operations as an alternative to raw Shell command
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import codecs
 import fnmatch
@@ -858,6 +858,17 @@ def _strip_nt_prefix(path: str) -> str:
     return path
 
 
+def _local_time(timestamp: float) -> datetime:
+    """Return *timestamp* as local time, also when it is before 1970.
+
+    Windows refuses to convert those, but a file can have one: an empty date reads as 1601.
+    """
+    try:
+        return datetime.fromtimestamp(timestamp)
+    except OSError:
+        return datetime.fromtimestamp(0) + timedelta(seconds=timestamp)
+
+
 def get_file_info(path: str) -> str:
     """Get detailed metadata about a file or directory."""
     target = Path(path).absolute()
@@ -882,9 +893,9 @@ def get_file_info(path: str) -> str:
             type=file_type,
             # Windows gives a folder a size too, but only that of its list of names.
             size=None if file_type == 'Directory' else stat.st_size,
-            created=datetime.fromtimestamp(stat.st_ctime),
-            modified=datetime.fromtimestamp(stat.st_mtime),
-            accessed=datetime.fromtimestamp(stat.st_atime),
+            created=_local_time(stat.st_ctime),
+            modified=_local_time(stat.st_mtime),
+            accessed=_local_time(stat.st_atime),
             read_only=not os.access(target, os.W_OK),
         )
 
