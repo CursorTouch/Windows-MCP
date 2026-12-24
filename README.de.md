@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | Deutsch | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | Deutsch | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -439,6 +439,27 @@ npm install -g @anthropic-ai/claude-code
   3. Starten Sie Claude Code neu und prüfen Sie dies mit `/mcp`.
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+Dieses Repository liefert ein agentenunabhängiges Skills-Plugin namens `windows-mcp` unter `plugins/windows-mcp`, gelistet über den generischen Marketplace in `.agents/plugins/marketplace.json`. Claude Code und Codex sind unterstützte Beispiele; jeder Agent, der dieses Marketplace-Layout versteht, kann dasselbe Plugin installieren.
+
+### Claude Code
+
+Fügen Sie in Claude Code dieses Repository als Plugin-Marketplace hinzu und installieren Sie anschließend das Plugin `windows-mcp` über `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+Wenn dieses Repository Ihr Arbeitsverzeichnis ist, erkennt Codex `.agents/plugins/marketplace.json` außerdem automatisch.
+
 ---
 
 ## 🖥️ Windows-MCP ausführen
@@ -813,7 +834,7 @@ Sofern nicht anders angegeben, sind alle Variablen optional. Legen Sie sie über
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | Sekunden, die das Back-End `dxcam` die Aufnahmekamera einer Anzeige und ihr letztes Bild (6–25 MB pro Anzeige) nach dem letzten Screenshot dieser Anzeige behält. Direkt aufeinanderfolgende Screenshots innerhalb dieses Zeitfensters verwenden die Kamera wieder; danach werden beide freigegeben, und die nächste Aufnahme kostet einmalig ca. 0,1 s Einrichtungszeit. Ist die Variable nicht gesetzt oder leer, wird ohne Meldung der Standardwert verwendet. Eine Nicht-Zahl, `nan`/`inf` oder ein Wert `<= 0` protokolliert eine Warnung und verwendet den Standardwert. Ein Wert über dem Maximum des Plattformtimers (etwa 49,7 Tage) wird mit einer Warnung auf dieses Maximum begrenzt. Wird einmal beim Start gelesen. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | Setzen Sie den Wert auf `1`, `true`, `yes` oder `on`, um Zeitprotokolle pro Phase für Screenshot-/Snapshot-Aufrufe auszugeben. Nützlich zur Diagnose langsamer Aufnahmen. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | Setzen Sie den Wert auf `1`, `true`, `yes` oder `on`, um den orangeroten leuchtenden Rahmen zu unterdrücken, der nach jedem Screenshot kurz den aufgenommenen Bereich hervorhebt. Das Aufblitzen wird *nach* der Aufnahme in einem transparenten, immer im Vordergrund liegenden Fenster gezeichnet, sodass es nie im aufgenommenen Bild erscheint. |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | Setzen Sie den Wert auf `1`, `true`, `yes` oder `on`, um benachbarte `Word`-Blätter in derselben Textzeile zu einem Knoten zusammenzuführen. Electron-/Chromium-Apps können ein Wort pro Glyphe melden (jedes CJK-Zeichen wird zu einem eigenen Knoten), was die Ausgabe von `Snapshot` dominieren kann; das Zusammenführen behält einen anklickbaren Knoten pro Textabschnitt. Lassen Sie die Option deaktiviert, wenn Sie einzelne Wörter anklicken müssen. |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | für Chromium/Electron an | Führt benachbarte `Word`-Blätter in derselben Textzeile zu einem Knoten zusammen. Für Chromium- und Electron-Fenster ist das standardmäßig aktiv, erkannt an einem Top-Level-Klassennamen, der mit `Chrome_WidgetWin` beginnt oder `Chrome_RenderWidgetHostHWND` lautet (Chrome, Edge, VS Code, Cursor, Slack, Discord und ähnliche Apps). Diese Apps können ein Wort pro Glyphe melden (jedes CJK-Zeichen wird zu einem eigenen Knoten), was die Ausgabe von `Snapshot` dominieren kann; das Zusammenführen behält einen anklickbaren Knoten pro Textabschnitt. Andere Apps, darunter Firefox und Notepad, bleiben aus, damit einzelne Wörter weiter anklickbar sind. `1`, `true`, `yes` oder `on` führt in jedem Fenster zusammen, `0`, `false`, `no` oder `off` lässt jedes Wort getrennt. Ein nicht gesetzter, leerer oder unerkannter Wert behält diese Vorgabe. |
 
 ### Prozesse von der UI Automation-Durchquerung ausschließen
 
@@ -961,6 +982,7 @@ Der MCP-Client kann über die folgenden Tools mit Windows interagieren:
 - `PowerShell`: Führt PowerShell-Befehle aus.
 - `FileSystem`: Liest, schreibt, kopiert, verschiebt, löscht, listet, durchsucht und untersucht Dateien und Verzeichnisse.
 - `Scrape`: Liest die gesamte Webseite aus, um Informationen zu gewinnen.
+  Ein Lesevorgang liefert höchstens `max_output` Zeichen (standardmäßig 40.000; 0 schaltet die Grenze ab) und nennt den Zeilen-Offset, der ihn fortsetzt; mit `offset`/`limit` kann man eine größere Datei seitenweise lesen.
 - `MultiSelect`: Wählt mehrere Elemente (Dateien, Ordner, Kontrollkästchen) aus, optional mit gedrückter Strg-Taste. Löst Labels gesammelt in Koordinaten auf, wenn Labels angegeben werden.
 - `MultiEdit`: Gibt Text in mehrere Eingabefelder an den angegebenen Koordinaten ein. Löst Labels gesammelt in Koordinaten auf, wenn Labels angegeben werden.
 - `Clipboard`: Liest oder setzt den Inhalt der Windows-Zwischenablage.

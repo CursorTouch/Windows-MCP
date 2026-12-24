@@ -2250,7 +2250,7 @@ class WindowPattern:
         Return bool, True if succeed otherwise False.
         Refer https://docs.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationwindowpattern-waitforinputidle
         """
-        return self.pattern.WaitForInputIdle(milliseconds) == S_OK
+        return bool(self.pattern.WaitForInputIdle(milliseconds))
 
 
 PatternConstructors = {
@@ -2272,6 +2272,7 @@ PatternConstructors = {
     PatternId.ScrollPattern: ScrollPattern,
     PatternId.SelectionItemPattern: SelectionItemPattern,
     PatternId.SelectionPattern: SelectionPattern,
+    PatternId.SelectionPattern2: SelectionPattern2,
     PatternId.SpreadsheetItemPattern: SpreadsheetItemPattern,
     PatternId.SpreadsheetPattern: SpreadsheetPattern,
     PatternId.StylesPattern: StylesPattern,

@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | 日本語 | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | 日本語 | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -437,6 +437,27 @@ npm install -g @anthropic-ai/claude-code
   3. Claude Code を再起動し、`/mcp` で確認します。
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+このリポジトリは、エージェント非依存の skills プラグイン `windows-mcp` を `plugins/windows-mcp` に同梱し、汎用マーケットプレイス `.agents/plugins/marketplace.json` から公開します。Claude Code と Codex は利用例です。同じマーケットプレイス構成を理解するエージェントなら、同じプラグインをインストールできます。
+
+### Claude Code
+
+Claude Code 内で、このリポジトリをプラグイン マーケットプレイスとして追加し、`/plugin` から `windows-mcp` プラグインをインストールします。
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+このリポジトリが作業ディレクトリのとき、Codex は `.agents/plugins/marketplace.json` も自動検出します。
+
 ---
 
 ## 🖥️ Windows-MCP の実行
@@ -743,7 +764,7 @@ windows-mcp auth --transport streamable-http --host 0.0.0.0 --port 8000 --with-t
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | `dxcam` バックエンドが、ディスプレイで最後にスクリーンショットを撮った後、そのディスプレイのキャプチャ カメラと最後のフレーム (ディスプレイあたり 6 ～ 25 MB) を保持する秒数です。この時間内に続けて撮ったスクリーンショットはカメラを再利用します。この時間を過ぎると両方が解放され、次のキャプチャでは 1 回限り約 0.1 秒のセットアップが必要になります。未設定または空の場合は、何も通知せずに既定値を使用します。数値以外、`nan`/`inf`、または `<= 0` の値は警告をログに記録し、既定値を使用します。プラットフォームのタイマーの最大値 (約 49.7 日) を超える値は、警告とともにその最大値に切り詰められます。起動時に 1 回だけ読み取られます。 |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | `1`、`true`、`yes`、または `on` に設定すると、Screenshot/Snapshot の呼び出しについて、段階ごとのタイミング ログを出力します。キャプチャが遅い原因の診断に役立ちます。 |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | `1`、`true`、`yes`、または `on` に設定すると、スクリーンショットのたびにキャプチャした領域を短時間強調表示する、オレンジがかった赤色に光る枠を表示しません。このフラッシュはキャプチャの *後* に透明な最前面ウィンドウに描画されるため、キャプチャした画像に写り込むことはありません。 |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | `1`、`true`、`yes`、または `on` に設定すると、同じテキスト行にある隣接した `Word` のリーフを 1 つのノードに結合します。Electron/Chromium アプリはグリフごとに 1 つの単語を報告することがあり (CJK の各文字がそれぞれ個別のノードになります)、`Snapshot` の出力の大半を占めることがあります。結合すると、テキストのまとまりごとにクリック可能なノードが 1 つになります。個々の単語をクリックする必要がある場合はオフのままにしてください。 |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | Chromium/Electron はオン | 同じテキスト行にある隣接した `Word` のリーフを 1 つのノードに結合します。Chromium と Electron のウィンドウでは既定でオンです。最上位ウィンドウのクラス名が `Chrome_WidgetWin` で始まるか、`Chrome_RenderWidgetHostHWND` と一致する場合に該当します（Chrome、Edge、VS Code、Cursor、Slack、Discord など）。これらのアプリはグリフごとに 1 つの単語を報告することがあり（CJK の各文字がそれぞれ個別のノードになります）、`Snapshot` の出力の大半を占めることがあります。結合すると、テキストのまとまりごとにクリック可能なノードが 1 つになります。Firefox やメモ帳などの他のアプリでは既定でオフのままなので、個々の単語をクリックできます。`1`、`true`、`yes`、`on` を指定するとすべてのウィンドウで結合し、`0`、`false`、`no`、`off` を指定するとどのウィンドウでも結合しません。未設定、空、または認識できない値ではこの既定のままです。 |
 
 ### UI Automation の走査からプロセスを除外する
 
@@ -880,6 +901,7 @@ MCP クライアントは、Windows を操作するために次のツールに�
 - `PowerShell`: PowerShell コマンドを実行します。
 - `FileSystem`: ファイルとディレクトリの読み取り、書き込み、コピー、移動、削除、一覧表示、検索、情報の確認を行います。
 - `Scrape`: 情報を得るために Web ページ全体をスクレイピングします。
+  読み取りは最大 `max_output` 文字 (既定は 40,000、0 で上限を無効) を返し、続きの行オフセットを示します。大きなファイルは `offset`/`limit` でページごとに読み取ってください。
 - `MultiSelect`: 必要に応じて Ctrl キーを使い、複数の項目 (ファイル、フォルダー、チェック ボックス) を選択します。label を指定した場合は、label から座標への一括解決を使用します。
 - `MultiEdit`: 指定した座標にある複数の入力フィールドにテキストを入力します。label を指定した場合は、label から座標への一括解決を使用します。
 - `Clipboard`: Windows のクリップボードの内容を読み取るか、設定します。

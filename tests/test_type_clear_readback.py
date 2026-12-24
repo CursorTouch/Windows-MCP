@@ -14,6 +14,7 @@ from collections.abc import Callable
 import pytest
 
 from windows_mcp.desktop import service
+from windows_mcp.desktop.control import ControlBlocked
 from windows_mcp.desktop.service import Desktop
 from windows_mcp.tools.input import register
 
@@ -562,3 +563,149 @@ def test_type_tool_appends_the_desktop_note() -> None:
     result = asyncio.run(mcp.tools["Type"](text="EF", loc=[100, 100], clear=True))
 
     assert result == "Typed EF at (100,100). Field reads back 'EF'."
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [("", "Warning: low disk"), ("Warning: threshold", "30")],
+    ids=["typed-text", "field-name"],
+)
+def test_multi_edit_does_not_mark_the_word_warning_in_a_clean_field(
+    desktop: Desktop, focus: Callable[..., list[str]], name: str, text: str
+) -> None:
+    # The word also stands in the field's own text or name. Marking it there changed
+    # that text and made MultiEdit show the note of a clean field as a warning.
+    focus(FakeField("old", name=name))
+
+    [note] = desktop.multi_edit([(100, 200, text)])
+
+    label = f"EditControl '{name}'" if name else "EditControl"
+    assert note == f"Cleared {label} with Home, Shift+End, Backspace. Field reads back '{text}'."
+
+
+def test_multi_edit_marks_a_warning_first_and_after_the_clear_note(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    focus(FakeField("old ", backspace_clears=False, read_only=True))
+    [not_cleared] = desktop.multi_edit([(100, 200, "30")])
+    assert not_cleared.startswith("Warning at (100,200): EditControl still held text")
+    assert "Warning at (100,200): the field reads back 'old 30'" in not_cleared
+
+    focus(FakeField("old"), after_typing=FakeField(type_name="ButtonControl", name="OK"))
+    [moved] = desktop.multi_edit([(100, 240, "3")])
+    assert "Backspace. Warning at (100,240): focus moved to ButtonControl 'OK'" in moved
+
+
+@pytest.fixture
+def form(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, focus: Callable[..., list[str]]
+) -> dict[tuple[int, int], FakeField]:
+    """Three fields; a click moves the focus to the field at that point."""
+    zip_code = FakeField("old", name="Zip")
+    # Takes five characters, like an HTML input with maxlength=5.
+    zip_code.on_type = lambda key: key if len(zip_code.text) < 5 else ""
+    fields = {
+        (100, 100): FakeField("old", name="Name"),
+        (100, 200): zip_code,
+        (100, 300): FakeField("old", name="City"),
+    }
+    monkeypatch.setattr(service.uia, "Click", lambda x, y, **kwargs: focus(fields[x, y]))
+    return fields
+
+
+def test_multi_edit_says_which_fields_it_filled_when_one_fails(
+    desktop: Desktop, form: dict[tuple[int, int], FakeField]
+) -> None:
+    with pytest.raises(RuntimeError) as error:
+        desktop.multi_edit([(100, 100, "Ann"), (100, 200, "12345-6789"), (100, 300, "Boston")])
+
+    assert str(error.value) == (
+        "Filled 1 of 3 fields: (100,100).\n"
+        "Failed at (100,200): Cleared EditControl 'Zip' with Home, Shift+End, Backspace."
+        " The typed text did not arrive: the field reads back '12345'.\n"
+        "Not reached: (100,300)."
+    )
+    assert [field.text for field in form.values()] == ["Ann", "12345", "old"]
+
+
+def test_multi_edit_says_which_fields_it_filled_before_a_dialog_opened(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, form: dict[tuple[int, int], FakeField]
+) -> None:
+    # "Nothing was typed" is only true for the last field.
+    popup = "the modal dialog 'Unknown zip code'"
+    monkeypatch.setattr(
+        Desktop,
+        "_blocking_popup",
+        staticmethod(lambda x, y: popup if form[100, 200].text == "00000" else None),
+    )
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.multi_edit([(100, 100, "Ann"), (100, 200, "00000"), (100, 300, "Boston")])
+
+    assert str(error.value) == (
+        "Filled 2 of 3 fields: (100,100), (100,200).\n"
+        f"Failed at (100,300): The window at (100,300) is disabled by {popup}."
+        " Nothing was typed; target the dialog instead."
+    )
+
+
+def test_multi_edit_says_which_fields_it_filled_when_windows_refuses_a_click(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, form: dict[tuple[int, int], FakeField]
+) -> None:
+    # SetCursorPos fails like this while a UAC prompt or an elevated window is in front.
+    click = service.uia.Click
+
+    def click_until_refused(x: int, y: int, **kwargs: object) -> None:
+        if (x, y) == (100, 200):
+            raise PermissionError(5, "SetCursorPos failed")
+        click(x, y, **kwargs)
+
+    monkeypatch.setattr(service.uia, "Click", click_until_refused)
+
+    with pytest.raises(PermissionError) as error:
+        desktop.multi_edit([(100, 100, "Ann"), (100, 200, "12345"), (100, 300, "Boston")])
+
+    assert str(error.value) == (
+        "Filled 1 of 3 fields: (100,100).\n"
+        "Failed at (100,200): [Errno 5] SetCursorPos failed\n"
+        "Not reached: (100,300)."
+    )
+
+
+def test_multi_edit_keeps_the_warnings_of_filled_fields_when_a_later_one_fails(
+    desktop: Desktop, form: dict[tuple[int, int], FakeField]
+) -> None:
+    form[100, 100] = FakeField("old ", backspace_clears=False, read_only=True)
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.multi_edit([(100, 100, "30"), (100, 200, "12345-6789")])
+
+    lines = str(error.value).splitlines()
+    assert lines[0] == "Filled 1 of 2 fields: (100,100)."
+    assert lines[1].startswith("Warning at (100,100): EditControl still held text")
+    assert lines[2].startswith("Failed at (100,200): ")
+
+
+def test_multi_edit_leaves_the_error_of_a_single_field_alone(
+    desktop: Desktop, form: dict[tuple[int, int], FakeField]
+) -> None:
+    with pytest.raises(RuntimeError, match="^Cleared EditControl 'Zip' .* did not arrive"):
+        desktop.multi_edit([(100, 200, "12345-6789")])
+
+
+def test_multi_edit_passes_a_takeover_on_unchanged(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop
+) -> None:
+    taken = ControlBlocked("CONTROL_PREEMPTED", {"state": "human"})
+
+    def type_until_taken(loc: tuple[int, int], **kwargs: object) -> str:
+        if loc == (100, 200):
+            raise taken
+        return ""
+
+    monkeypatch.setattr(desktop, "type", type_until_taken)
+
+    with pytest.raises(ControlBlocked) as error:
+        desktop.multi_edit([(100, 100, "Ann"), (100, 200, "30")])
+
+    assert error.value is taken

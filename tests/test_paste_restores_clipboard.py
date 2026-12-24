@@ -60,6 +60,13 @@ def keep_user_clipboard_text() -> Iterator[None]:
         _put({win32clipboard.CF_UNICODETEXT: saved})
 
 
+@pytest.fixture(autouse=True)
+def no_focused_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Don't read the field that has the focus while the tests run, nor wait for it."""
+    monkeypatch.setattr(service.uia, "GetFocusedControl", lambda: None)
+    monkeypatch.setattr(Desktop, "_PASTE_SECONDS", 0)
+
+
 @pytest.fixture
 def pasted(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
     """Run Type's paste path; return the clipboard text each Ctrl+V saw."""

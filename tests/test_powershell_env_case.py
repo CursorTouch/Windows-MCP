@@ -21,15 +21,10 @@ NAME = "WinMcpCaseProbe"
 
 @pytest.fixture
 def registry_env(monkeypatch):
-    """Registry environment as _read_reg_env() returns it, mixed-case names and all."""
-    machine = {"WinMcpMachineOnly": "machine"}
-    user = {NAME: "registry"}
-
-    def read(hkey, subkey):
-        values = user if hkey == service.winreg.HKEY_CURRENT_USER else machine
-        return dict(values), "", ""
-
-    monkeypatch.setattr(service, "_read_reg_env", read)
+    """The user's environment as _user_env() returns it, mixed-case names and all."""
+    monkeypatch.setattr(
+        service, "_user_env", lambda: {"WinMcpMachineOnly": "machine", NAME: "registry"}
+    )
     monkeypatch.delenv(NAME, raising=False)
     monkeypatch.delenv("WinMcpMachineOnly", raising=False)
 

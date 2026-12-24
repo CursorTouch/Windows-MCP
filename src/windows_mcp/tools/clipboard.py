@@ -1,5 +1,6 @@
 """Clipboard tool — copy/paste clipboard operations."""
 
+import re
 import time
 from typing import Literal
 
@@ -38,7 +39,7 @@ def _open_clipboard(win32clipboard, *, attempts: int = OPEN_ATTEMPTS) -> None:
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="Clipboard",
-        description='Copy/paste clipboard operations. Keywords: copy, paste, cut, clipboard, text transfer. Use mode="get" to read current clipboard content, mode="set" to set clipboard text. This is the real Windows clipboard; set overwrites shared contents. Avoid using it merely to pass data between tools and coordinate known interference with the user.',
+        description='Read or write the Windows clipboard text. Keywords: copy, paste, cut, clipboard. mode="get" reads it, mode="set" overwrites it for every application sharing the clipboard.',
         annotations=ToolAnnotations(
             title="Clipboard",
             readOnlyHint=False,
@@ -69,10 +70,13 @@ def register(mcp, *, get_desktop, get_analytics):
             elif mode == "set":
                 if text is None:
                     return "Error: text parameter required for set mode."
+                # Text on the Windows clipboard has CR-LF line ends. Classic edit boxes and
+                # WinForms text boxes show a pasted text with lone LFs as a single line.
+                data = re.sub(r"\r\n|\r|\n", "\r\n", text)
                 _open_clipboard(win32clipboard)
                 try:
                     win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
+                    win32clipboard.SetClipboardText(data, win32clipboard.CF_UNICODETEXT)
                     return f"Clipboard set to: {text[:100]}{'...' if len(text) > 100 else ''}"
                 finally:
                     win32clipboard.CloseClipboard()

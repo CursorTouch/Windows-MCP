@@ -6,10 +6,12 @@ from windows_mcp.tree.cache_utils import (
     CacheRequestFactory,
     CachedControlHelper,
     is_uia_dead_element_error,
+    leave_out_offscreen,
 )
 from windows_mcp.tree.budget import TreeElementBudget, resolve_max_tree_elements
+from windows_mcp.tree.host_process import is_host_window
 from windows_mcp.tree.utils import random_point_within_bounding_box
-from windows_mcp.tree.word_runs import merge_word_nodes_enabled, merge_word_runs
+from windows_mcp.tree.word_runs import PageText, is_chromium_window, is_clickable_part, merge_word_nodes_enabled, merge_word_runs
 from windows_mcp.tree import ia2 as ia2_traversal
 from typing import TYPE_CHECKING,Optional,Any
 from time import sleep,perf_counter
@@ -106,23 +108,69 @@ class Tree:
         self.screen_size=desktop.get_screen_size()
         self.dom:Optional[Control]=None
         self.dom_bounding_box:BoundingBox=None
+        # The whole page. In a frame, dom_bounding_box is the part of the frame that it shows.
+        self.page_box:BoundingBox=None
         self.dom_is_ia2:bool=False
+        self._dom_node:Optional[ScrollElementNode]=None
+        self._has_uia_dom:bool=False
         self.screen_box=desktop.get_screen_box()
         self.tree_state=None
         self.element_budget=TreeElementBudget(resolve_max_tree_elements())
 
+    @staticmethod
+    def _build_dom_node(
+        dom_control: Control, dom_bounding_box: BoundingBox
+    ) -> Optional[ScrollElementNode]:
+        try:
+            scroll_pattern: ScrollPattern = dom_control.GetCachedPattern(
+                PatternId.ScrollPattern, True
+            )
+            metadata = {
+                'has_focused': dom_control.CachedHasKeyboardFocus,
+                'horizontal_scrollable': (
+                    scroll_pattern.HorizontallyScrollable if scroll_pattern else False
+                ),
+                'horizontal_scroll_percent': (
+                    round(scroll_pattern.HorizontalScrollPercent, 2)
+                    if scroll_pattern and scroll_pattern.HorizontallyScrollable
+                    else 0
+                ),
+                'vertical_scrollable': (
+                    scroll_pattern.VerticallyScrollable if scroll_pattern else False
+                ),
+                'vertical_scroll_percent': (
+                    round(scroll_pattern.VerticalScrollPercent, 2)
+                    if scroll_pattern and scroll_pattern.VerticallyScrollable
+                    else 0
+                ),
+            }
+            return ScrollElementNode(
+                name='DOM',
+                control_type='DocumentControl',
+                bounding_box=dom_bounding_box,
+                center=dom_bounding_box.get_center(),
+                window_name='DOM',
+                metadata=metadata,
+            )
+        except Exception as e:
+            logger.debug(f"Failed to get DOM scroll pattern: {e}")
+            return None
 
-    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False)->TreeState:
+    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None,deadline:float|None=None)->TreeState:
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
         self.dom_is_ia2 = False
+        self._dom_node = None
+        self._has_uia_dom = False
         # Clip to the virtual screen as it is now: it can change while the server runs
         # (a monitor plugged in or rearranged, an RDP reconnect at another size).
         self.screen_box = self.desktop.get_screen_box()
         # Fresh budget per capture — huge lists/grids (e.g. thousands of rows) must not
         # stall UI Automation or blow up the serialized response.
-        self.element_budget = TreeElementBudget(resolve_max_tree_elements())
+        self.element_budget = TreeElementBudget(
+            resolve_max_tree_elements(requested=max_tree_elements), deadline
+        )
         start_time = perf_counter()
         profile_enabled = _snapshot_profile_enabled()
 
@@ -133,57 +181,49 @@ class Tree:
         else:
             windows_handles=other_windows_handles
 
-        interactive_nodes,scrollable_nodes,dom_informative_nodes,failed_handles,window_sem_nodes=self.get_window_wise_nodes(windows_handles=windows_handles,active_window_flag=active_window_flag,use_dom=use_dom)
-        root_node=TreeElementNode(
-            name="Desktop",
-            control_type="PaneControl",
-            bounding_box=self.screen_box,
-            center=self.screen_box.get_center(),
-            window_name="Desktop",
-            metadata={}
-        )
-        if self.dom:
-            try:
-                scroll_pattern:ScrollPattern=self.dom.GetCachedPattern(PatternId.ScrollPattern, True)
-                metadata={
-                    'has_focused': self.dom.CachedHasKeyboardFocus if self.dom else False,
-                    'horizontal_scrollable':scroll_pattern.HorizontallyScrollable if scroll_pattern else False,
-                    'horizontal_scroll_percent':round(scroll_pattern.HorizontalScrollPercent,2) if scroll_pattern and scroll_pattern.HorizontallyScrollable else 0,
-                    'vertical_scrollable':scroll_pattern.VerticallyScrollable if scroll_pattern else False,
-                    'vertical_scroll_percent':round(scroll_pattern.VerticalScrollPercent,2) if scroll_pattern and scroll_pattern.VerticallyScrollable else 0,
-                }
+        try:
+            interactive_nodes,scrollable_nodes,dom_informative_nodes,failed_handles,window_sem_nodes=self.get_window_wise_nodes(windows_handles=windows_handles,active_window_flag=active_window_flag,use_dom=use_dom)
+            root_node=TreeElementNode(
+                name="Desktop",
+                control_type="PaneControl",
+                bounding_box=self.screen_box,
+                center=self.screen_box.get_center(),
+                window_name="Desktop",
+                metadata={}
+            )
+            if self.dom is not None:
+                dom_node = self._build_dom_node(self.dom, self.dom_bounding_box)
+            elif self._dom_node is not None:
+                dom_node = self._dom_node
+            elif self.dom_is_ia2 and self.dom_bounding_box is not None:
+                # Firefox / IA2 path — no UIA scroll pattern, so emit a stub ScrollElementNode.
+                # Downstream consumers (Scrape) only need a truthy dom_node and the bounding
+                # box. The scroll state is unknown, so vertical_scrollable is None: False
+                # would tell Scrape that the page fits on screen.
                 dom_node=ScrollElementNode(**{
                     'name':'DOM',
                     'control_type':'DocumentControl',
                     'bounding_box':self.dom_bounding_box,
                     'center':self.dom_bounding_box.get_center(),
                     'window_name':'DOM',
-                    'metadata':metadata
+                    'metadata':{
+                        'has_focused': False,
+                        'horizontal_scrollable': False,
+                        'horizontal_scroll_percent': 0,
+                        'vertical_scrollable': None,
+                        'vertical_scroll_percent': 0,
+                    }
                 })
-            except Exception as e:
-                logger.debug(f"Failed to get DOM scroll pattern: {e}")
+            else:
                 dom_node=None
-        elif self.dom_is_ia2 and self.dom_bounding_box is not None:
-            # Firefox / IA2 path — no UIA scroll pattern, so emit a stub ScrollElementNode.
-            # Downstream consumers (Scrape) only need a truthy dom_node and the bounding
-            # box. The scroll state is unknown, so vertical_scrollable is None: False
-            # would tell Scrape that the page fits on screen.
-            dom_node=ScrollElementNode(**{
-                'name':'DOM',
-                'control_type':'DocumentControl',
-                'bounding_box':self.dom_bounding_box,
-                'center':self.dom_bounding_box.get_center(),
-                'window_name':'DOM',
-                'metadata':{
-                    'has_focused': False,
-                    'horizontal_scrollable': False,
-                    'horizontal_scroll_percent': 0,
-                    'vertical_scrollable': None,
-                    'vertical_scroll_percent': 0,
-                }
-            })
-        else:
-            dom_node=None
+        finally:
+            # Drop transient DOM capture state so an idle server does not keep a live
+            # UIA COM element reference pinned on a browser window (#660).
+            self.dom = None
+            self._dom_node = None
+            self._has_uia_dom = False
+            self.dom_bounding_box = None
+            self.dom_is_ia2 = False
         # Build semantic tree: desktop → windows → structural/interactive/scrollable
         desktop_root = SemanticNode(control_type='Desktop', element_type='desktop', name='Desktop', window_name='Desktop')
         for win_node in window_sem_nodes:
@@ -227,6 +267,8 @@ class Tree:
             semantic_tree_root=desktop_root,
             truncated=self.element_budget.truncated,
             element_limit=self.element_budget.limit,
+            timed_out=self.element_budget.timed_out,
+            timed_out_window=self.element_budget.timed_out_window,
             failed_handles=list(dict.fromkeys(failed_handles)),
         )
 
@@ -242,6 +284,9 @@ class Tree:
         Windows whose owning process is listed in ``WINDOWS_MCP_EXCLUDE_PROCESSES``
         are skipped before any UIA call, so their accessibility providers are never
         entered. Skipped windows are neither traversed nor reported as failures.
+        The windows of the program that launched this server are skipped the same
+        way where that applies: by default on the stdio transport, and on any
+        transport as ``WINDOWS_MCP_EXCLUDE_HOST_PROCESS`` says.
 
         A window that closes after the window list was taken (a dialog, menu or
         notification going away) fails every UIA call. When a window's capture fails
@@ -251,14 +296,21 @@ class Tree:
         A window that still exists and fails with an error other than a timeout is
         retried up to ``THREAD_MAX_RETRIES`` times. The wait before a retry starts at
         0.5 seconds and doubles each time.
+
+        A capture with a deadline ends when the time is up, and a window is not retried
+        when the wait would last longer than that. Each window is looked up right before
+        its walk, so one that hangs can't use up the time of the windows in front of it.
         """
         interactive_nodes, scrollable_nodes, dom_informative_nodes = [], [], []
         failed_handles = []
         window_sem_nodes: list[SemanticNode] = []
 
         excluded_processes = _excluded_process_names()
-        task_inputs = []
+        retry_counts = {handle: 0 for handle in windows_handles}
         for handle in windows_handles:
+            if is_host_window(handle):
+                logger.debug("[Tree] Skipping UIA traversal for host window %s", handle)
+                continue
             if excluded_processes:
                 # Resolve the owning process before any UIA call: entering an
                 # excluded provider is the very thing this skip exists to avoid.
@@ -269,6 +321,9 @@ class Tree:
                         process_name,
                     )
                     continue
+            if self.element_budget.out_of_time():
+                logger.debug("[Tree] Out of time — skipping remaining windows")
+                break
             is_browser = False
             try:
                 temp_node = ControlFromHandle(handle)
@@ -287,17 +342,15 @@ class Tree:
                     # Closed since the window list was taken: nothing to walk, and not a failure.
                     logger.debug(f"Window handle {handle} has closed; skipping it for this capture")
                     continue
-            task_inputs.append((handle, is_browser))
-
-        retry_counts = {handle: 0 for handle in windows_handles}
-        for handle, is_browser in task_inputs:
             if self.element_budget.exhausted:
+                # The other windows are still looked up, to report those that don't answer.
                 logger.debug(
-                    "[Tree] Element budget exhausted (%d/%d) — skipping remaining windows",
+                    "[Tree] Element budget exhausted (%d/%d) — skipping window %s",
                     self.element_budget.count,
                     self.element_budget.limit,
+                    handle,
                 )
-                break
+                continue
             for attempt in range(THREAD_MAX_RETRIES + 1):
                 try:
                     result = self.get_nodes(handle, is_browser, use_dom=use_dom)
@@ -335,12 +388,12 @@ class Tree:
                         f"Error in processing window '{window_name}' (handle {handle}), "
                         f"retry attempt {retry_counts[handle]}/{THREAD_MAX_RETRIES}\nError: {e}"
                     )
-                    if attempt < THREAD_MAX_RETRIES:
-                        wait_time = 0.5 * (2 ** attempt)
+                    wait_time = 0.5 * (2 ** attempt)
+                    if attempt < THREAD_MAX_RETRIES and wait_time < self.element_budget.seconds_left:
                         logger.debug(f"Retrying window {handle} in {wait_time}s...")
                         sleep(wait_time)
                     else:
-                        logger.error(f"Task failed completely for handle {handle} after {THREAD_MAX_RETRIES} retries")
+                        logger.error(f"Task failed completely for handle {handle} after {attempt} retries")
                         failed_handles.append(handle)
                         break
 
@@ -360,9 +413,15 @@ class Tree:
         return BoundingBox(left=0, top=0, right=0, bottom=0, width=0, height=0)
 
     def _append_word_nodes(self, word_elements:list[tuple[str,Rect]], reference_box:Rect, window_name:str,
-                            target_nodes:list[TreeElementNode], current_semantic_node:'Optional[SemanticNode]'=None):
-        """Append one interactive `TreeElementNode` (control_type='Word') per (word, rect) pair."""
-        if merge_word_nodes_enabled():
+                            target_nodes:list[TreeElementNode], current_semantic_node:'Optional[SemanticNode]'=None,
+                            is_chromium:bool=False, index:Optional[int]=None):
+        """Append one interactive `TreeElementNode` (control_type='Word') per (word, rect) pair.
+
+        Adjacent words on one line are merged when this top-level window should
+        merge them (Chromium/Electron by default, or an explicit env override).
+        With `index`, they go to that place among the children of `current_semantic_node`.
+        """
+        if merge_word_nodes_enabled(is_chromium=is_chromium):
             word_elements = merge_word_runs(word_elements)
         for word, rect in word_elements:
             if not self.element_budget.try_consume():
@@ -381,7 +440,8 @@ class Tree:
             })
             target_nodes.append(word_node)
             if current_semantic_node is not None:
-                current_semantic_node.add_child(SemanticNode(
+                siblings = current_semantic_node.children
+                siblings.insert(len(siblings) if index is None else index, SemanticNode(
                     control_type='Word',
                     element_type='interactive',
                     name=word,
@@ -419,12 +479,36 @@ class Tree:
 
             if is_kb_focusable:
                 child=node
+                visited_rids: set[tuple[int, ...]] = set()
                 try:
-                    while child.GetFirstChildControl() is not None:
+                    rid = child.GetRuntimeId()
+                    if rid:
+                        visited_rids.add(tuple(rid))
+                except Exception:
+                    pass
+                max_dom_correction_depth = 128
+                try:
+                    for _ in range(max_dom_correction_depth):
+                        next_child = child.GetFirstChildControl()
+                        if next_child is None:
+                            break
                         # Children from GetFirstChildControl() are NOT cached — use live access
                         if child.ControlTypeName in INTERACTIVE_CONTROL_TYPE_NAMES:
                             return None
-                        child=child.GetFirstChildControl()
+                        try:
+                            next_rid = next_child.GetRuntimeId()
+                            next_rid_key = tuple(next_rid) if next_rid else None
+                        except Exception:
+                            next_rid_key = None
+                        if next_rid_key is not None:
+                            if next_rid_key in visited_rids:
+                                logger.warning("Cycle detected in _dom_correction first-child walk; aborting.")
+                                return None
+                            visited_rids.add(next_rid_key)
+                        child = next_child
+                    else:
+                        logger.warning("Depth cap (%d) exceeded in _dom_correction; aborting.", max_dom_correction_depth)
+                        return None
                 except Exception:
                     return None
                 if child.ControlTypeName!='TextControl':
@@ -488,13 +572,21 @@ class Tree:
                 dom_interactive_nodes.pop()
 
 
+    @staticmethod
+    def _scroll_area(dom_node: Optional[ScrollElementNode]) -> int:
+        """Return the size of the area that a document scrolls, 0 if it doesn't scroll."""
+        if dom_node is None or not dom_node.metadata['vertical_scrollable']:
+            return 0
+        return dom_node.bounding_box.width*dom_node.bounding_box.height
+
     def tree_traversal(self, node: Control, window_bounding_box:Rect, window_name:str, is_browser:bool,
                     interactive_nodes:Optional[list[TreeElementNode]]=None, scrollable_nodes:Optional[list[ScrollElementNode]]=None,
                     dom_interactive_nodes:Optional[list[TreeElementNode]]=None, dom_informative_nodes:Optional[list[TextElementNode]]=None,
                     is_dom:bool=False, is_dialog:bool=False,
                     element_cache_req:Optional[Any]=None, children_cache_req:Optional[Any]=None,
                     current_semantic_node:'Optional[SemanticNode]'=None,
-                    ancestor_runtime_ids:Optional[frozenset[tuple[int, ...]]]=None):
+                    ancestor_runtime_ids:Optional[frozenset[tuple[int, ...]]]=None,
+                    is_chromium:bool=False, page_text:Optional[PageText]=None, text_owners:tuple[Control, ...]=()):
         try:
             # Build cached control if caching is enabled
             if not hasattr(node, '_is_cached') and element_cache_req:
@@ -505,6 +597,12 @@ class Tree:
             control_type_name = node.CachedControlTypeName
             # class_name = node.CachedClassName
             semantic_added = False
+            is_interactive = False
+
+            if page_text is not None and control_type_name == "TextControl":
+                # A piece of the page's text. It has no children.
+                page_text.add(node, text_owners, current_semantic_node)
+                return
 
             # A provider can hand back a child whose RuntimeId equals one of its own
             # ancestors (seen with an expanded Edge <select>), which sends this recursion
@@ -525,8 +623,12 @@ class Tree:
                     return
                 ancestor_runtime_ids = (ancestor_runtime_ids or frozenset()) | {runtime_id}
 
+            # Patterns, words, selections and _dom_correction() need calls into the program.
+            # When the time is up, only what is in the cache is read.
+            may_call = not self.element_budget.out_of_time()
+
             # Scrollable check
-            if scrollable_nodes is not None:
+            if scrollable_nodes is not None and may_call:
                 if (control_type_name not in (INTERACTIVE_CONTROL_TYPE_NAMES|INFORMATIVE_CONTROL_TYPE_NAMES)) and not is_offscreen:
                     try:
                         scroll_pattern:ScrollPattern=node.GetCachedPattern(PatternId.ScrollPattern, True)
@@ -724,8 +826,8 @@ class Tree:
                                 try:
                                     value = node.GetCachedPropertyValue(PropertyId.LegacyIAccessibleValueProperty)
                                     metadata['value']=value.strip() if value else '(empty)'
-                                    if not is_password and not is_dom:
-                                        words=node.GetAllWordBoundingBoxes()
+                                    if may_call and not is_password and not is_dom and page_text is None:
+                                        words=node.GetAllWordBoundingBoxes(self.element_budget.out_of_time)
                                         for word,boxes in words:
                                             for box in boxes:
                                                 word_elements.append((word,box))
@@ -735,7 +837,7 @@ class Tree:
                                 # Selection state, reported only when there is a real (non-empty)
                                 # selection — a bare caret is the resting state of every focused
                                 # field and would be noise on every node.
-                                if not is_password:
+                                if may_call and not is_password:
                                     try:
                                         text_pattern = node.GetPattern(PatternId.TextPattern)
                                         if text_pattern is not None:
@@ -780,7 +882,7 @@ class Tree:
 
                                 try:
                                     can_select_multiple=node.GetCachedPropertyValue(PropertyId.SelectionCanSelectMultipleProperty)
-                                    metadata['is_selection_required']=can_select_multiple
+                                    metadata['can_select_multiple']=can_select_multiple
                                 except Exception:
                                     pass
 
@@ -790,14 +892,15 @@ class Tree:
                                 except Exception:
                                     pass
 
-                                try:
-                                    selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
-                                    selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
-                                    selected_names = [item.Name for item in selected_items if item.Name]
-                                    if selected_names:
-                                        metadata['selection'] = selected_names
-                                except Exception:
-                                    pass
+                                if may_call:
+                                    try:
+                                        selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
+                                        selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
+                                        selected_names = [item.Name for item in selected_items if item.Name]
+                                        if selected_names:
+                                            metadata['selection'] = selected_names
+                                    except Exception:
+                                        pass
 
                             if isinstance(node, SliderControl):
                                 try:
@@ -826,8 +929,11 @@ class Tree:
                                 })
                                 self.element_budget.try_consume()
                                 dom_interactive_nodes.append(tree_node)
-                                self._dom_correction(node, dom_interactive_nodes, window_name)
-                                self._append_word_nodes(word_elements, self.dom_bounding_box, window_name, dom_interactive_nodes)
+                                if may_call:
+                                    self._dom_correction(node, dom_interactive_nodes, window_name)
+                                elif not name:
+                                    dom_interactive_nodes.pop()
+                                self._append_word_nodes(word_elements, self.dom_bounding_box, window_name, dom_interactive_nodes, is_chromium=is_chromium)
                             else:
                                 bounding_box=self.iou_bounding_box(window_bounding_box,element_bounding_box)
                                 center = bounding_box.get_center()
@@ -854,7 +960,7 @@ class Tree:
                                             element=tree_node,
                                         ))
                                         semantic_added = True
-                                self._append_word_nodes(word_elements, window_bounding_box, window_name, interactive_nodes, current_semantic_node)
+                                self._append_word_nodes(word_elements, window_bounding_box, window_name, interactive_nodes, current_semantic_node, is_chromium=is_chromium)
 
                     # Informative Check
                     if dom_informative_nodes is not None:
@@ -883,6 +989,9 @@ class Tree:
                                  self.element_budget.try_consume()
                                  dom_informative_nodes.append(TextElementNode(
                                      text=name.strip(),
+                                     bounding_box=BoundingBox.from_bounding_rectangle(
+                                         node.CachedBoundingRectangle
+                                     ),
                                  ))
 
             # Semantic tree: promote named structural containers to tree nodes
@@ -904,7 +1013,19 @@ class Tree:
                     pass
 
             # Phase 3: Cached Children Retrieval
+            if self.element_budget.out_of_time():
+                # The callers go on with the children they have, which are in the cache: one slow
+                # call can bring hundreds of them and use up all the time.
+                return
             children = CachedControlHelper.get_cached_children(node, children_cache_req)
+
+            if page_text is not None:
+                if (is_interactive and not isinstance(node, DocumentControl)) or is_clickable_part(node, text_owners):
+                    text_owners = (*text_owners, node)
+                if is_visible and not is_offscreen and not children and control_type_name in INTERACTIVE_CONTROL_TYPE_NAMES and not node.CachedIsPassword:
+                    # Chromium has no elements for the text in most controls. What a field or a
+                    # disabled button says is in no name that is listed.
+                    page_text.add(node, text_owners, current_semantic_node)
 
             # Recursively traverse the tree the right to left for normal apps and for DOM traverse from left to right
             for child in (children if is_dom else reversed(children)):
@@ -917,18 +1038,47 @@ class Tree:
                     # Check if the child is a DOM element
                     if is_browser and child.CachedAutomationId=="RootWebArea":
                         bounding_box=child.CachedBoundingRectangle
-                        self.dom_bounding_box=BoundingBox(left=bounding_box.left,top=bounding_box.top,
-                        right=bounding_box.right,bottom=bounding_box.bottom,width=bounding_box.width(),
-                        height=bounding_box.height())
-                        self.dom=child
+                        if is_dom:
+                            # The document of a frame in the page has this id too. Clip what is in
+                            # it to the part of the frame that the page shows.
+                            outer_box=self.dom_bounding_box
+                            self.dom_bounding_box=self.iou_bounding_box(outer_box, bounding_box)
+                        else:
+                            self.dom_bounding_box=BoundingBox(left=bounding_box.left,top=bounding_box.top,
+                            right=bounding_box.right,bottom=bounding_box.bottom,width=bounding_box.width(),
+                            height=bounding_box.height())
+                            self.page_box=self.dom_bounding_box
+                        # Capture the plain ScrollElementNode immediately instead of keeping the
+                        # live UIA Control on self.dom, so no COM reference outlives the walk.
+                        dom_node=self._build_dom_node(child, self.dom_bounding_box)
+                        # The page's own scroll position counts. If the page doesn't scroll, a frame
+                        # that covers most of it stands in for it: a web app can run in one.
+                        most=max(self._scroll_area(self._dom_node), self.page_box.width*self.page_box.height//2)
+                        if not is_dom or self._scroll_area(dom_node)>most:
+                            self._dom_node=dom_node
+                        self._has_uia_dom=True
                         # enter DOM subtree
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=True, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=None, ancestor_runtime_ids=ancestor_runtime_ids)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=True, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=None, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium)
+                        if is_dom:
+                            # The page goes on after the frame
+                            self.dom_bounding_box=outer_box
+                    elif (is_chromium and page_text is None and child.CachedAutomationId=="RootWebArea"
+                            and merge_word_nodes_enabled(is_chromium=True)
+                            and (text_pattern:=child.GetPattern(PatternId.TextPattern))):
+                        # The page of an Electron app: its text comes from its elements
+                        app_text = PageText(text_pattern, self.element_budget.out_of_time)
+                        page_cache_req = CacheRequestFactory.create_page_traversal_cache()
+                        if getattr(children_cache_req, "leaves_out_offscreen", False) is True:
+                            leave_out_offscreen(page_cache_req, self.element_budget.out_of_time)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=page_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=app_text)
+                        for line in app_text.lines():
+                            self._append_word_nodes([(line.text, line.rect)], window_bounding_box, window_name, interactive_nodes, line.parent, index=line.index)
                     # Check if the child is a dialog
                     elif isinstance(child,WindowControl):
                         if not child.CachedIsOffscreen:
                             if is_dom:
                                 bounding_box=child.CachedBoundingRectangle
-                                if bounding_box.width() > 0.8*self.dom_bounding_box.width:
+                                if bounding_box.width() > 0.8*self.page_box.width:
                                     # Because this window element covers the majority of the screen
                                     dom_interactive_nodes.clear()
                             else:
@@ -942,10 +1092,10 @@ class Tree:
                                 if is_modal:
                                     interactive_nodes.clear()
                         # enter dialog subtree
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, text_owners=text_owners)
                     else:
                         # normal non-dialog children
-                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids)
+                        self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=is_dialog, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, text_owners=text_owners)
                 except TypeError as e:
                     if not _is_comtypes_variant_ord_typeerror(e):
                         raise
@@ -985,6 +1135,9 @@ class Tree:
                 return window_name
 
     def get_nodes(self, handle: int, is_browser:bool=False, wait_time:float=0, use_dom:bool=False) -> tuple[list[TreeElementNode],list[ScrollElementNode],list[TextElementNode],Optional[SemanticNode]]:
+        if use_dom and not is_browser:
+            logger.debug("[Tree] Skipping non-browser window %s in use_dom mode", handle)
+            return ([], [], [], None)
         if wait_time > 0:
             sleep(wait_time)
         try:
@@ -1015,12 +1168,18 @@ class Tree:
             # tree like any app's. use_dom=True leaves them out and keeps the page alone.
             traversal_parent = None if is_browser and use_dom else window_sem_node
 
-            self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent)
+            # Class name, not is_window_browser(): that helper matches Firefox and
+            # misses Electron apps such as VS Code, Cursor, Slack, and Discord.
+            is_chromium = is_chromium_window(node)
+            if is_chromium:
+                leave_out_offscreen(children_cache_req, self.element_budget.out_of_time)
+            self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no
-            # DOM, walk the IAccessible tree (MSAA / IA2) instead.
-            if is_browser and use_dom and self.dom is None:
+            # DOM, walk the IAccessible tree (MSAA / IA2) instead. A walk that ran out of
+            # time may just not have reached the DOM.
+            if is_browser and use_dom and not self.element_budget.timed_out and not getattr(self, '_has_uia_dom', False) and getattr(self, 'dom', None) is None:
                 try:
                     window_box = BoundingBox(
                         left=window_bounding_box.left,
@@ -1035,12 +1194,13 @@ class Tree:
                         hwnd=handle,
                         window_name=window_name,
                         window_bounding_box=window_box,
+                        out_of_time=self.element_budget.out_of_time,
                     )
                     ia2_ms = (perf_counter() - ia2_t0) * 1000
                     if ia2_result:
-                        # traverse_window() already walked the whole IAccessible tree before
-                        # returning, so this can't bound traversal time — but it still caps
-                        # how much of the result gets appended/serialized.
+                        # traverse_window() already walked the IAccessible tree, up to the
+                        # deadline if there is one, so this can't bound traversal time — but
+                        # it still caps how much of the result gets appended/serialized.
                         remaining = self.element_budget.remaining
                         capped_interactive = ia2_result.interactive_nodes[:remaining]
                         remaining_after_interactive = max(0, remaining - len(capped_interactive))
@@ -1068,6 +1228,9 @@ class Tree:
                         )
                 except Exception as e:
                     logger.warning("IA2 fallback failed for '%s' (handle %#x): %s", window_name, handle, e)
+
+            if self.element_budget.timed_out:
+                self.element_budget.timed_out_window = window_name
 
             logger.debug(f'Window name:{window_name}')
             logger.debug(f'Interactive nodes:{len(interactive_nodes)}')
@@ -1099,13 +1262,11 @@ class Tree:
                             element_type='informative',
                             name=text_node.text,
                             window_name=window_name,
+                            bounding_box=text_node.bounding_box,
                         ))
 
             if use_dom:
-                if is_browser:
-                    return (dom_interactive_nodes, scrollable_nodes, dom_informative_nodes, window_sem_node)
-                else:
-                    return ([], [], [], None)
+                return (dom_interactive_nodes, scrollable_nodes, dom_informative_nodes, window_sem_node)
             else:
                 interactive_nodes.extend(dom_interactive_nodes)
                 return (interactive_nodes, scrollable_nodes, dom_informative_nodes, window_sem_node)

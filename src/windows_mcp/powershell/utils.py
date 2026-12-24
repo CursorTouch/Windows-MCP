@@ -50,8 +50,17 @@ def ps_quote_for_xml(value: str) -> str:
 # write to the same handle in plain text, so their output can sit between the
 # "#< CLIXML" marker and the <Objs> document.
 _CLIXML_MARKER = "#< CLIXML"
+_CLIXML_MARKER_LINE = re.compile(
+    r"(?:^|(?<=</Objs>))" + re.escape(_CLIXML_MARKER) + r"(?:\r?\n|(?=<Objs)|\Z)",
+    re.MULTILINE,
+)
 _CLIXML_DOCUMENT = re.compile(r"<Objs\b.*?</Objs>", re.DOTALL)
 _CLIXML_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+# What a PowerShell console prints before the message of these records. Unlike
+# the lines of an error, their serialized text has neither this nor a line break.
+_CLIXML_LABELS = {"warning": "WARNING: ", "verbose": "VERBOSE: ", "debug": "DEBUG: "}
+# PowerShell 7 colors the errors it serializes even when NO_COLOR is set.
+_ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _clixml_unescape(text: str) -> str:
@@ -60,13 +69,21 @@ def _clixml_unescape(text: str) -> str:
     return repair_surrogates(_CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text))
 
 
+def _clixml_record(node: ElementTree.Element) -> str:
+    """Return a string record as a PowerShell console would print it, without colors."""
+    text = _ANSI_COLOR.sub("", _clixml_unescape(node.text or ""))
+    label = _CLIXML_LABELS.get(node.get("S", ""))
+    return f"{label}{text}\r\n" if label else text
+
+
 def decode_clixml(text: str) -> str:
     """Return the text of PowerShell stream records in *text* if it is CLIXML.
 
-    Keeps the string records (error, warning, verbose, debug) in order, drops
-    progress records such as "Preparing modules for first use.", and keeps any
-    plain text around the documents. Text that is not CLIXML, or a document
-    that does not parse, is returned unchanged.
+    Keeps the string records (error, warning, verbose, debug) in order, one per
+    line and labeled as in a console, drops progress records such as "Preparing
+    modules for first use.", and keeps any plain text around the documents.
+    Text that is not CLIXML, or a document that does not parse, is returned
+    unchanged.
     """
     if _CLIXML_MARKER not in text:
         return text
@@ -76,13 +93,9 @@ def decode_clixml(text: str) -> str:
             root = ElementTree.fromstring(match.group(0))
         except ElementTree.ParseError:
             return match.group(0)
-        return "".join(
-            _clixml_unescape(node.text or "")
-            for node in root
-            if node.tag.rpartition("}")[2] == "S"
-        )
+        return "".join(_clixml_record(node) for node in root if node.tag.rpartition("}")[2] == "S")
 
-    text = text.replace(_CLIXML_MARKER + "\r\n", "", 1).replace(_CLIXML_MARKER, "", 1)
+    text = _CLIXML_MARKER_LINE.sub("", text)
     return _CLIXML_DOCUMENT.sub(records, text)
 
 
@@ -411,15 +424,7 @@ def run_with_graceful_timeout(
 
             try:
                 process.wait(timeout=grace_period)
-                exc1.stdout, exc1.stderr = collect_output()
-                logger.debug("Process exited after CTRL_BREAK, re-raising original TimeoutExpired.")
-                exc1.add_note("Process exited after graceful CTRL_BREAK shutdown.")
-                raise exc1  # (1)
-            except subprocess.TimeoutExpired as exc2:
-                if exc2 is exc1:  # Raised from the previous attempt (1)
-                    # No need to try further shutdown
-                    raise exc2
-
+            except subprocess.TimeoutExpired:
                 # Kill the command and the console programs it runs as a last resort
                 logger.debug(
                     f"Process {process.pid} (exist: {check_pid_exists(process.pid)}) did not exit gracefully after {grace_period} seconds, killing it and the console programs it runs..."
@@ -431,12 +436,17 @@ def run_with_graceful_timeout(
                 except subprocess.TimeoutExpired:
                     # Do not replace the original timeout exception
                     pass
-                exc2.stdout, exc2.stderr = collect_output()
+                exc1.stdout, exc1.stderr = collect_output()
 
-                exc2.add_note(
+                exc1.add_note(
                     f"Process killed after failing to exit gracefully within {grace_period} seconds."
                 )
-                raise exc2
+                raise exc1 from None
+            else:
+                exc1.stdout, exc1.stderr = collect_output()
+                logger.debug("Process exited after CTRL_BREAK, re-raising original TimeoutExpired.")
+                exc1.add_note("Process exited after graceful CTRL_BREAK shutdown.")
+                raise exc1
 
         except BaseException:
             # Keep cleanup strategy consistent with timeout path

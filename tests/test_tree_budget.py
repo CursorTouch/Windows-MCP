@@ -1,5 +1,8 @@
+import pytest
+
 from windows_mcp.tree.budget import (
     DEFAULT_MAX_TREE_ELEMENTS,
+    MAX_TREE_ELEMENTS_CEILING,
     TreeElementBudget,
     resolve_max_tree_elements,
 )
@@ -79,3 +82,42 @@ class TestResolveMaxTreeElements:
 
     def test_negative_falls_back_to_default(self):
         assert resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "-5"}) == DEFAULT_MAX_TREE_ELEMENTS
+
+
+class TestPerCallOverride:
+    """Snapshot's max_tree_elements overrides one capture, within a ceiling."""
+
+    def test_requested_limit_wins_over_the_environment(self):
+        assert (
+            resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "150"}, requested=42) == 42
+        )
+
+    def test_requested_limit_wins_over_the_default(self):
+        assert resolve_max_tree_elements({}, requested=7) == 7
+
+    def test_requested_limit_is_capped_at_the_ceiling(self):
+        assert (
+            resolve_max_tree_elements({}, requested=1_000_000_000)
+            == MAX_TREE_ELEMENTS_CEILING
+        )
+
+    def test_higher_environment_value_is_the_ceiling(self):
+        assert (
+            resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "5000"}, requested=9000)
+            == 5000
+        )
+
+    def test_a_lowered_environment_value_is_not_raised_by_a_request(self):
+        assert (
+            resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "100"}, requested=500)
+            == 100
+        )
+
+    def test_none_keeps_the_environment(self, monkeypatch):
+        monkeypatch.setenv("WINDOWS_MCP_MAX_TREE_ELEMENTS", "12")
+        assert resolve_max_tree_elements(requested=None) == 12
+
+    @pytest.mark.parametrize("requested", [0, -1, True, "50", 2.5])
+    def test_a_bad_requested_limit_is_rejected(self, requested):
+        with pytest.raises(ValueError):
+            resolve_max_tree_elements({}, requested=requested)

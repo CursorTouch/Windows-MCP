@@ -209,6 +209,90 @@ def test_ack_timeout_does_not_leave_control_unavailable(monkeypatch):
         monkeypatch.setattr(control_overlay, "_instance", None)
 
 
+def test_change_raises_when_indicator_failed():
+    indicator = control_overlay._Indicator()
+    indicator.thread = Mock()
+    indicator.thread.is_alive.return_value = True
+    indicator.error = RuntimeError("renderer failed")
+    with pytest.raises(RuntimeError, match="AI control indicator failed"):
+        indicator.change(active=True)
+
+
+def test_change_after_stop_returns_not_applied(monkeypatch):
+    indicator = control_overlay._Indicator()
+    indicator.thread = Mock()
+    indicator.thread.is_alive.return_value = True
+    indicator.stopping = True
+    monkeypatch.setattr(control_overlay, "_instance", indicator)
+    assert control_overlay.set_active(True, generation=1) is False
+    assert control_overlay.set_pending(True, generation=1) is False
+    assert indicator.active is False and indicator.pending is False
+    assert indicator.version == 0
+
+
+def test_stale_epoch_updates_are_ignored(monkeypatch):
+    indicator = control_overlay._Indicator()
+    indicator.thread = Mock()
+    indicator.thread.is_alive.return_value = True
+    monkeypatch.setattr(control_overlay, "_instance", indicator)
+    stale_epoch = control_overlay.instance_epoch() - 1
+    assert control_overlay.set_active(True, generation=1, epoch=stale_epoch) is False
+    assert control_overlay.set_pending(True, generation=1, epoch=stale_epoch) is False
+    assert indicator.active is False and indicator.pending is False
+    assert indicator.version == 0
+
+
+def test_change_raises_when_indicator_thread_stopped(monkeypatch):
+    indicator = control_overlay._Indicator()
+    indicator.thread = Mock()
+    indicator.thread.is_alive.side_effect = [True, False]
+    monkeypatch.setattr(
+        threading.Condition, "wait_for", lambda self, predicate, timeout: predicate()
+    )
+    with pytest.raises(RuntimeError, match="AI control indicator stopped"):
+        indicator.change(active=True)
+
+
+def test_capture_refuses_when_indicator_is_stopping(monkeypatch):
+    calls = []
+
+    class StoppingIndicator:
+        def change(self, **kwargs):
+            calls.append(kwargs)
+            return False
+
+    monkeypatch.setattr(control_overlay, "_instance", StoppingIndicator())
+    with pytest.raises(RuntimeError, match="is stopping"):
+        with control_overlay.suspend_for_capture():
+            pytest.fail("capture must not run while indicator is stopping")
+    assert calls == [{"suspended": 1}]
+
+
+def test_stop_settles_pending_hide_without_error(monkeypatch):
+    script = _ScriptedAck()
+    script.start()
+    monkeypatch.setattr(control_overlay, "_instance", script.indicator)
+    outcome = []
+    worker = threading.Thread(
+        target=lambda: outcome.append(control_overlay.set_active(False, generation=1))
+    )
+    try:
+        worker.start()
+        deadline = time.monotonic() + 1
+        while script.indicator.version == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert script.indicator.version == 1
+        control_overlay.stop()
+        worker.join(timeout=1)
+        assert not worker.is_alive()
+        assert outcome == [False]
+        assert script.indicator.error is None
+        assert script.indicator.missed_ack is False
+    finally:
+        _stop_scripted(script)
+        monkeypatch.setattr(control_overlay, "_instance", None)
+
+
 def test_set_active_succeeds_after_ack_timeout(monkeypatch):
     """After a timeout, a later show can arm control once the thread acks."""
     monkeypatch.setattr(control_overlay, "_ACK_TIMEOUT_SECONDS", 0.2)

@@ -18,7 +18,7 @@ def _as_loc(value: list | str | None) -> list | None:
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="MultiSelect",
-        description="Selects multiple items such as files, folders, or checkboxes if press_ctrl=True, or performs multiple clicks if False. Pass locs (list of coordinates) or labels (list of UI element labels/ids).",
+        description='Select several items in one call: labels (or locs) with press_ctrl=True for a multi-selection, False for successive clicks.',
         annotations=ToolAnnotations(
             title="MultiSelect",
             readOnlyHint=False,
@@ -56,7 +56,7 @@ def register(mcp, *, get_desktop, get_analytics):
 
     @mcp.tool(
         name="MultiEdit",
-        description="Enters text into multiple input fields at specified coordinates locs=[[x,y,text], ...] or using labels=[[label,text], ...]. Provide either locs or labels.",
+        description='Fill several fields in one call from labels=[[label,text], ...] or locs=[[x,y,text], ...].',
         annotations=ToolAnnotations(
             title="MultiEdit",
             readOnlyHint=False,
@@ -101,6 +101,8 @@ def register(mcp, *, get_desktop, get_analytics):
 
         notes = desktop.multi_edit(locs)
         elements_str = ", ".join([f"({e[0]},{e[1]}) with text '{e[2]}'" for e in locs])
-        warnings = [n for n in notes or [] if isinstance(n, str) and n.startswith("Warning")]
+        # A field's note starts with how it was cleared ("Cleared EditControl ..."), so its
+        # warning sits further in; Desktop.multi_edit marks each one "Warning at (x,y):".
+        warnings = [n for n in notes or [] if isinstance(n, str) and "Warning at (" in n]
         result = f"Multi-edited elements at: {elements_str}"
         return "\n".join([result, *warnings])

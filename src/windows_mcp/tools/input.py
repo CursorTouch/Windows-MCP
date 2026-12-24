@@ -10,11 +10,14 @@ from typing import Annotated, Any, Literal
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import (
     as_bool as _as_bool,
+    normalize_text,
+    normalize_window_title,
     remove_private_use_chars,
     repair_surrogates,
 )
 from windows_mcp.infrastructure import with_analytics
-from windows_mcp.tree.views import format_failed_windows_list
+from windows_mcp.tree.host_process import host_exclusion_enabled
+from windows_mcp.tree.views import ScrollElementNode, format_failed_windows_list
 from fastmcp import Context
 from pydantic import Field
 
@@ -22,10 +25,16 @@ from pydantic import Field
 WaitForCondition = Literal[
     "text_exists",
     "active_window",
+    "window_exists",
+    "window_closed",
     "element_exists",
     "element_enabled",
     "focused_element",
 ]
+
+# Conditions answered from the titles of the visible top-level windows alone,
+# without capturing the UI tree.
+_WINDOW_TITLE_CONDITIONS = {"window_exists", "window_closed"}
 
 
 def _resolve_label(desktop: Any, label: int) -> list[int]:
@@ -86,11 +95,36 @@ def _text_matches(value: object | None, expected: str | None) -> bool:
         return True
     if value is None:
         return False
-    return expected.casefold() in str(value).casefold()
+    wanted = normalize_text(expected)
+    if not wanted.strip():
+        # Only whitespace or characters that normalize_text drops, such as one icon.
+        return expected in str(value)
+    return wanted in normalize_text(str(value))
 
 
 def _metadata_text_matches(metadata: dict[str, object], expected: str | None) -> bool:
     return any(_text_matches(value, expected) for value in metadata.values())
+
+
+# The metadata of a node that is text. The rest is its state (focus, toggle, scroll
+# position, slider range), where a wait for "off" or "100" found a match.
+_TEXT_METADATA = ("value", "selected_text", "selection", "help_text", "shortcut", "url")
+
+
+def _iter_node_text(node: Any) -> Iterator[object]:
+    """Yield the text of a node, without its control type and state."""
+    # The tree names a scroll area without a name after its type, such as "Pane" or "List".
+    unnamed = (
+        isinstance(node, ScrollElementNode) and node.name.casefold() == node.control_type.casefold()
+    )
+    if not unnamed:
+        yield node.name
+    metadata = getattr(node, "metadata", {})
+    for key in _TEXT_METADATA:
+        value = metadata.get(key)
+        # The tree writes "(empty)" for a field without text.
+        if value is not None and value != "(empty)":
+            yield value
 
 
 def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
@@ -101,12 +135,27 @@ def _iter_nodes(desktop_state: Any) -> Iterator[Any]:
     yield from getattr(tree_state, "scrollable_nodes", [])
 
 
-def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
-    active_window = getattr(desktop_state, "active_window", None)
-    if active_window is not None:
-        yield active_window.name
+def _iter_text_sources(desktop_state: Any, window_name: str | None = None) -> Iterator[object]:
+    """Yield the strings a text_exists condition may match.
 
-    for window in getattr(desktop_state, "windows", []):
+    With window_name, the search is scoped to that window: its title and the nodes
+    it owns. Without it, every title and node is a source, as before. The scope
+    matters because the default tree walk only covers the focused window, so a
+    text_exists aimed at a background window could not otherwise match its nodes.
+    """
+    active_window = getattr(desktop_state, "active_window", None)
+    windows = [
+        window
+        for window in [active_window, *getattr(desktop_state, "windows", [])]
+        if window is not None
+    ]
+    matching_windows = [
+        window
+        for window in windows
+        if window_name is None or _window_name_matches(window.name, window_name)
+    ]
+
+    for window in matching_windows:
         yield window.name
 
     tree_state = getattr(desktop_state, "tree_state", None)
@@ -114,14 +163,28 @@ def _iter_text_sources(desktop_state: Any) -> Iterator[object]:
         return
 
     for node in _iter_nodes(desktop_state):
-        yield node.name
-        yield node.control_type
+        if window_name is not None and not _window_name_matches(
+            getattr(node, "window_name", ""), window_name
+        ):
+            continue
+        yield from _iter_node_text(node)
         yield node.window_name
-        for value in getattr(node, "metadata", {}).values():
-            yield value
 
+    # The tree capture walked the matching windows (get_state scopes it to
+    # tree_window_name), so the DOM belongs to one of them. A scope that matched
+    # no window must not be satisfied by the default walk's browser page text.
+    if window_name is not None and not matching_windows:
+        return
     for node in getattr(tree_state, "dom_informative_nodes", []):
         yield getattr(node, "text", "")
+
+
+def _window_name_matches(actual: object | None, expected: str | None) -> bool:
+    if expected is None:
+        return True
+    if actual is None:
+        return False
+    return normalize_window_title(expected) in normalize_window_title(str(actual))
 
 
 def _node_matches(node: Any, text: str | None, window_name: str | None) -> bool:
@@ -130,7 +193,7 @@ def _node_matches(node: Any, text: str | None, window_name: str | None) -> bool:
         _text_matches(getattr(node, "name", ""), text)
         or _text_matches(getattr(node, "control_type", ""), text)
         or _metadata_text_matches(metadata, text)
-    ) and _text_matches(getattr(node, "window_name", ""), window_name)
+    ) and _window_name_matches(getattr(node, "window_name", ""), window_name)
 
 
 def _matches_wait_condition(
@@ -140,7 +203,7 @@ def _matches_wait_condition(
     window_name: str | None,
 ) -> tuple[bool, str]:
     if condition == "text_exists":
-        for source in _iter_text_sources(desktop_state):
+        for source in _iter_text_sources(desktop_state, window_name):
             if _text_matches(source, text):
                 return True, f"text {text!r} appeared"
         return False, f"text {text!r} was absent"
@@ -148,8 +211,12 @@ def _matches_wait_condition(
     if condition == "active_window":
         expected = window_name or text
         active_window = getattr(desktop_state, "active_window", None)
+        if active_window is None and getattr(desktop_state, "active_window_is_host", False) is True:
+            return False, (
+                "active window was not listed: it belongs to the program that launched this server"
+            )
         active_name = active_window.name if active_window else ""
-        if _text_matches(active_name, expected):
+        if _window_name_matches(active_name, expected):
             return True, f"active window matched {active_name!r}"
         return False, f"active window was {active_name!r}"
 
@@ -169,6 +236,25 @@ def _matches_wait_condition(
     raise ValueError(f"Unsupported WaitFor condition: {condition}")
 
 
+def _matches_window_title_condition(
+    titles: list[str], condition: WaitForCondition, expected: str
+) -> tuple[bool, str]:
+    matching = [title for title in titles if _window_name_matches(title, expected)]
+    # The title list leaves these windows out, so the answer must not deny them.
+    host_note = (
+        " (the windows of the program that launched this server are not checked)"
+        if host_exclusion_enabled()
+        else ""
+    )
+    if condition == "window_exists":
+        if matching:
+            return True, f"window {matching[0]!r} is open"
+        return False, f"no window titled {expected!r} was open{host_note}"
+    if not matching:
+        return True, f"no window titled {expected!r} is open{host_note}"
+    return False, f"window {matching[0]!r} was still open"
+
+
 def _validate_wait_for_args(
     condition: str,
     text: str | None,
@@ -183,6 +269,8 @@ def _validate_wait_for_args(
     aliases = {
         "text": "text_exists",
         "window": "active_window",
+        "window_open": "window_exists",
+        "window_gone": "window_closed",
         "element": "element_exists",
         "enabled": "element_enabled",
         "focused": "focused_element",
@@ -191,14 +279,16 @@ def _validate_wait_for_args(
     valid_conditions = {
         "text_exists",
         "active_window",
+        "window_exists",
+        "window_closed",
         "element_exists",
         "element_enabled",
         "focused_element",
     }
     if normalized not in valid_conditions:
         raise ValueError(
-            "condition must be one of: text_exists, active_window, element_exists, "
-            "element_enabled, focused_element"
+            "condition must be one of: text_exists, active_window, window_exists, "
+            "window_closed, element_exists, element_enabled, focused_element"
         )
 
     if timeout <= 0 or timeout > 120:
@@ -210,6 +300,8 @@ def _validate_wait_for_args(
         raise ValueError("text is required when condition is text_exists")
     if normalized == "active_window" and not (text or window_name):
         raise ValueError("text or window_name is required when condition is active_window")
+    if normalized in _WINDOW_TITLE_CONDITIONS and not (text or window_name):
+        raise ValueError(f"text or window_name is required when condition is {normalized}")
     if normalized in {"element_exists", "element_enabled"} and not (text or window_name):
         raise ValueError(
             "text or window_name is required when condition is element_exists or element_enabled"
@@ -227,10 +319,7 @@ def register(
     @mcp.tool(
         name="Click",
         description=(
-            "Performs mouse clicks at specified coordinates [x, y] or passing a UI element's label/id. "
-            "Supports button types: 'left' for selection/activation, 'right' for context menus, 'middle'. "
-            "Supports clicks: 0=hover only (no click), 1=single click (select/focus), 2=double click (open/activate). "
-            "Provide either loc or label."
+            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label.'
         ),
         annotations=ToolAnnotations(
             title="Click",
@@ -269,7 +358,7 @@ def register(
 
     @mcp.tool(
         name="Type",
-        description="Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first (Home, Shift+End, Backspace; never Ctrl+A, which many apps treat as 'mark every record'), False to append. The answer says how the field was cleared and what it reads back when the field exposes its text, and warns when focus moved away while typing (e.g. a message box took the keystrokes). If the field reads back without the typed text (wrong characters or nothing arrived), Type fails with an error and does not press Enter. Set press_enter=True to submit after typing. Set caret_position to 'start' or 'end' to type at the beginning or end of the field (Home/End; Ctrl+Home/Ctrl+End when the clicked field is a document or a native multi-line edit box, so the whole text rather than the clicked line), or 'idle' (default) to type where the click put the caret. Provide either loc or label. clear and press_enter accept only true or false. An empty text types nothing, so combine it with clear=True to just empty a field.",
+        description='Type text at coordinates [x, y] or a UI element label. clear=True empties the field first (an empty text with clear=True just empties it); caret_position is start, end or idle; press_enter submits afterwards. The call fails instead of pressing Enter when the field does not read back the typed text.',
         annotations=ToolAnnotations(
             title="Type",
             readOnlyHint=False,
@@ -311,7 +400,7 @@ def register(
 
     @mcp.tool(
         name="Scroll",
-        description="Scrolls at coordinates [x, y], a UI element's label/id, or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls amount (1 wheel ≈ 3-5 lines). Use for navigating long content, lists, and web pages.",
+        description='Scrolls at coordinates, a UI element label, or the current pointer. type is vertical or horizontal, direction up, down, left or right, wheel_times the amount (one wheel is roughly 3-5 lines).',
         annotations=ToolAnnotations(
             title="Scroll",
             readOnlyHint=False,
@@ -344,16 +433,7 @@ def register(
     @mcp.tool(
         name="Move",
         description=(
-            "Moves mouse cursor to coordinates [x, y] or passing a UI element's label/id. "
-            "Set drag=True to perform a drag-and-drop operation from the current mouse position "
-            "to the target coordinates, or provide from_loc=[x, y] to make the drag explicit-start "
-            "and atomic in one tool call. Optional duration controls bounded intermediate movement. "
-            "Default (drag=False) is a simple cursor move (hover). "
-            "Drag uses synthesized mouse input, which XAML shell surfaces such as Start menu "
-            "tiles and pinned taskbar buttons ignore: there the drag does nothing even though "
-            "the call succeeds, so use their context-menu commands (for example Move to front) "
-            "instead and check the result with a Screenshot. "
-            "Provide either loc or label."
+            'Move the pointer to loc=[x, y] or a UI element label, or drag: drag=True drags from the current position, from_loc=[x, y] makes the start explicit, duration sets how long the drag takes. XAML shell surfaces such as Start menu tiles and pinned taskbar buttons ignore synthesized drags; use their context-menu commands instead and verify with a Screenshot.'
         ),
         annotations=ToolAnnotations(
             title="Move",
@@ -418,7 +498,7 @@ def register(
 
     @mcp.tool(
         name="Shortcut",
-        description='Executes keyboard shortcuts using key combinations separated by +. Examples: "ctrl+c" (copy), "ctrl+v" (paste), "alt+tab" (switch apps), "win+r" (Run dialog), "win" (Start menu), "ctrl+shift+esc" (Task Manager). Use for quick actions and system commands.',
+        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command.',
         annotations=ToolAnnotations(
             title="Shortcut",
             readOnlyHint=False,
@@ -434,7 +514,7 @@ def register(
 
     @mcp.tool(
         name="Wait",
-        description="Pauses execution for a non-negative duration in seconds, including fractional seconds. Use when waiting for: applications to launch/load, UI animations to complete, page content to render, dialogs to appear, or between rapid actions. Helps ensure UI is ready before next interaction.",
+        description='Pause for a number of seconds, fractional values allowed, before the next action.',
         annotations=ToolAnnotations(
             title="Wait",
             readOnlyHint=True,
@@ -454,10 +534,7 @@ def register(
     @mcp.tool(
         name="WaitFor",
         description=(
-            "Waits until a UI condition is satisfied, polling the Windows accessibility tree "
-            "inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, "
-            "active_window, element_exists, element_enabled, focused_element. Provide text "
-            "and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+            "Poll the accessibility tree until a condition holds: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled or focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True for the text of a web page. Prefer this over repeated Snapshot calls while waiting."
         ),
         annotations=ToolAnnotations(
             title="WaitFor",
@@ -490,21 +567,39 @@ def register(
         deadline = started_at + timeout
         attempts = 0
         last_detail = "condition was not evaluated"
+        # The window-title conditions capture no tree, so a timeout has no failed windows to name.
+        desktop_state = None
 
         while True:
             attempts += 1
-            desktop_state = desktop.get_state(
-                use_vision=False,
-                use_dom=use_dom_bool,
-                use_ui_tree=True,
-                use_annotation=False,
-            )
-            matched, last_detail = _matches_wait_condition(
-                desktop_state=desktop_state,
-                condition=normalized,
-                text=text,
-                window_name=window_name,
-            )
+            if normalized in _WINDOW_TITLE_CONDITIONS:
+                matched, last_detail = _matches_window_title_condition(
+                    desktop.visible_window_titles(), normalized, window_name or text
+                )
+            else:
+                scope_window_name = None
+                if window_name and normalized in {
+                    "text_exists",
+                    "element_exists",
+                    "element_enabled",
+                    "focused_element",
+                }:
+                    scope_window_name = window_name
+                desktop_state = desktop.get_state(
+                    use_vision=False,
+                    use_dom=use_dom_bool,
+                    use_ui_tree=True,
+                    use_annotation=False,
+                    walk_tree=normalized != "active_window",
+                    tree_deadline=deadline,
+                    tree_window_name=scope_window_name,
+                )
+                matched, last_detail = _matches_wait_condition(
+                    desktop_state=desktop_state,
+                    condition=normalized,
+                    text=text,
+                    window_name=window_name,
+                )
             if matched:
                 elapsed = time.monotonic() - started_at
                 return (
@@ -515,6 +610,13 @@ def register(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 tree_state = getattr(desktop_state, "tree_state", None)
+                if getattr(tree_state, "timed_out", False):
+                    window = tree_state.timed_out_window
+                    in_window = f" in window {window!r}" if window else ""
+                    last_detail += (
+                        " in the part of the UI that the last capture could read before time "
+                        f"ran out{in_window}; try a longer timeout"
+                    )
                 failed_handles = getattr(tree_state, "failed_handles", None) or []
                 failed_suffix = ""
                 if failed_handles:

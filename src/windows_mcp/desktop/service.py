@@ -1,9 +1,15 @@
 from windows_mcp.desktop.utils import (
     as_bool,
+    find_app_name,
+    find_window_title,
+    is_program_file,
+    is_shared_file,
+    normalize_window_title,
+    repair_surrogates,
     resolve_known_folder_guid_path,
 )
-from windows_mcp.powershell.utils import ps_quote
 from windows_mcp.powershell import PowerShellExecutor
+from windows_mcp.powershell.service import _prepare_env
 from windows_mcp.vdm.core import (
     get_all_desktops,
     get_current_desktop,
@@ -19,27 +25,42 @@ from windows_mcp.tree.views import (
 )
 from PIL import ImageFont, ImageDraw, Image
 from windows_mcp.tree.service import Tree, _excluded_process_names, _window_process_name
+from windows_mcp.tree.host_process import (
+    FOCUSED_HOST_WINDOW_NOTE,
+    count_host_windows,
+    host_exclusion_enabled,
+    host_windows_note,
+    is_host_window,
+)
 from windows_mcp.desktop import screenshot as screenshot_capture
-from windows_mcp.desktop.control import get_controller
+from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from urllib.parse import urljoin
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
-from markdownify import markdownify
+from markdownify import MarkdownConverter
 from fuzzywuzzy import process
 from time import sleep, time, perf_counter
-from psutil import Process
+from psutil import Process, pid_exists
+from win32com.shell import shell, shellcon
+import comtypes.client
+import pywintypes
 import math
 import win32process
+import win32api
 import win32gui
 import win32con
 import requests
 import logging
 import random
 import ctypes
-import csv
+import ctypes.wintypes
+import codecs
 import re
 import os
 import io
@@ -82,8 +103,24 @@ _KEY_ALIASES = {
     "quote": "'",
 }
 
-# Scrape converts only these to Markdown; any other body is returned as fetched.
+# Scrape converts only these to Markdown; any other text is returned as fetched.
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# A NUL among this many leading characters marks a body as binary, as it does for Git.
+_BINARY_CHECK_CHARS = 8000
+
+
+def _is_binary(text: str) -> bool:
+    """Return whether a fetched body, decoded to *text*, is a binary file.
+
+    The body decides, not its Content-Type: text files are often served as
+    application/octet-stream, those on GitHub release pages for example. Images,
+    archives, Office files and programs have NUL bytes near the start. Text has none
+    once it is decoded with the right charset, UTF-16 included, except that some text
+    files, such as the RTF licenses in Windows, end with one. A PDF may have none, so its
+    signature counts.
+    """
+    return text.startswith("%PDF-") or "\0" in text[:_BINARY_CHECK_CHARS].rstrip("\0")
 
 
 # Modifier names accepted in shortcut() input, mapped to their left-hand VKs.
@@ -113,17 +150,25 @@ _EXTENDED_VKS = frozenset(
 )
 
 
+# The symbols that need Shift on a US keyboard, and the character on the same key without it.
+_US_SHIFTED = dict(zip('~!@#$%^&*()_{}|:"<>?', "`1234567890-[]\\;',./"))
+
+
 def _char_shortcut_vks(char: str) -> tuple[int, list[int]]:
     """Resolve a single character to its VK plus any modifiers it needs.
 
     CharacterCodes covers the unshifted US layout. Characters that need Shift
     (``(`` is Shift+9) go through VkKeyScanW, whose high byte reports the
-    modifiers the layout requires.
+    modifiers the layout requires. A layout without Latin letters (Thai, Russian,
+    Greek) has these symbols on other keys or not at all, so the US key is used there.
     """
     vk = uia.CharacterCodes.get(char)
     if vk is not None:
         return vk, []
-    res = ctypes.windll.user32.VkKeyScanW(ctypes.c_short(ord(char)))
+    key_scan = ctypes.windll.user32.VkKeyScanW
+    if char in _US_SHIFTED and key_scan(ctypes.c_short(ord("a"))) == -1:
+        return uia.CharacterCodes[_US_SHIFTED[char]], [uia.Keys.VK_SHIFT]
+    res = key_scan(ctypes.c_short(ord(char)))
     if res == -1:
         raise ValueError(f"Character {char!r} cannot be typed as a shortcut key")
     modifiers = []
@@ -218,6 +263,66 @@ def _escape_text_for_sendkeys(text: str) -> str:
     return "".join(result)
 
 
+# A data: URL. The part before the comma names the type, as in "data:image/png;base64".
+_DATA_URL = re.compile(r"^\s*(data:[^,]{0,100}).*", re.IGNORECASE | re.DOTALL)
+
+# A link's data can be a short text to read, as in "data:text/plain,Hello". Up to this
+# many characters the URL is kept.
+_MAX_DATA_LINK = 200
+
+
+class _PageConverter(MarkdownConverter):
+    """Converts a web page to Markdown without the data of embedded files.
+
+    A page can hold an image, a video or a download as text, in a ``data:`` URL. The
+    charts of one Jupyter notebook come to hundreds of thousands of characters, which
+    no model can read.
+    """
+
+    def convert_soup(self, soup):
+        for attribute in ("src", "poster", "href"):
+            for element in soup.find_all(attrs={attribute: _DATA_URL}):
+                url = element[attribute]
+                if attribute != "href" or len(url) > _MAX_DATA_LINK:
+                    element[attribute] = _DATA_URL.sub(r"\1,...", url)
+        return super().convert_soup(soup)
+
+
+def markdownify(html: str) -> str:
+    """Convert a web page to Markdown, leaving out the data of embedded files."""
+    return _PageConverter().convert(html)
+
+
+def _shell_application():
+    """Return the Shell.Application COM object.
+
+    Not through win32com.client: importing that reads a cache in %TEMP%, and a damaged
+    one stops the import or prints to stdout, which stdio clients read as JSON-RPC.
+    """
+    return comtypes.client.CreateObject("Shell.Application", dynamic=True)
+
+
+@contextmanager
+def _repaired_process_environment() -> Iterator[None]:
+    """Let a program started by the shell inherit the environment a PowerShell command gets.
+
+    ShellExecuteEx takes no environment, it passes on that of this process. So the
+    process has the repaired one, without PYTHONHOME (#350), only while the call runs.
+    os.environ keeps its values: the server's own settings and libraries must not
+    suddenly see, for example, the proxy variables of the user.
+    """
+    repaired = _prepare_env()
+    inherited = {name: os.environ.get(name) for name in {*os.environ, *repaired}}
+    changed = [name for name, value in inherited.items() if repaired.get(name) != value]
+    try:
+        for name in changed:
+            win32api.SetEnvironmentVariable(name, repaired.get(name))
+        yield
+    finally:
+        for name in changed:
+            win32api.SetEnvironmentVariable(name, inherited[name])
+
+
 class Desktop:
     def __init__(self):
         self.encoding = getpreferredencoding()
@@ -237,6 +342,10 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        walk_tree: bool = True,  # False lists the windows without reading what is in them
+        tree_deadline: float | None = None,  # a time.monotonic() value
+        tree_window_name: str | None = None,
+        max_tree_elements: int | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -281,14 +390,27 @@ class Desktop:
         if use_ui_tree:
             controls_handles = self.get_controls_handles()  # Taskbar,Program Manager,Apps, Dialogs
             windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
+            slow_browsers = self._slow_browser_windows(controls_handles, windows_handles)
+            if slow_browsers:
+                windows = sorted([*windows, *slow_browsers], key=lambda window: window.depth)
+                windows_handles = windows_handles | {window.handle for window in slow_browsers}
             active_window = self.get_active_window(windows=windows)  # Active Window
             active_window_handle = active_window.handle if active_window else None
+            # Host windows are left out on purpose. Say so, or the lists read as if the
+            # windows were not there: the one in front under the focused window, the
+            # others with the window list.
+            host_handles = [handle for handle in controls_handles if is_host_window(handle)]
+            focused_host_handle = (
+                self.get_foreground_host_window() if active_window is None else None
+            )
         else:
             controls_handles = []
             windows = []
             windows_handles = set()
             active_window = None
             active_window_handle = None
+            host_handles = []
+            focused_host_handle = None
 
         try:
             active_desktop = get_current_desktop()
@@ -313,11 +435,13 @@ class Desktop:
         logger.debug(f"Active window: {active_window or 'No Active Window Found'}")
         logger.debug(f"Windows: {windows}")
 
-        if use_ui_tree:
+        if use_ui_tree and walk_tree:
             other_windows_handles = set(controls_handles) - windows_handles
             if active_window_handle is not None:
                 other_windows_handles.discard(active_window_handle)
             tree_active_window_handle = active_window_handle
+            covered_windows: dict[int, str] = {}
+            background_browsers: dict[int, str] = {}
             if screenshot_region:
                 active_window_in_region = (
                     self._filter_window_to_region(active_window, screenshot_region) is not None
@@ -325,19 +449,82 @@ class Desktop:
                 tree_active_window_handle = (
                     active_window_handle if active_window_in_region else None
                 )
-                other_windows_handles.update(
-                    window.handle
+                listed_windows = windows if active_window is None else [active_window, *windows]
+                window_boxes = {window.handle: window.bounding_box for window in listed_windows}
+                window_boxes.update(self._window_boxes(host_handles))
+                for window in windows:
+                    clipped_window = self._filter_window_to_region(window, screenshot_region)
+                    if clipped_window is None:
+                        continue
+                    if self._is_window_covered(clipped_window, window_boxes):
+                        covered_windows[window.handle] = window.name
+                    elif window.is_browser and not use_dom:
+                        background_browsers[window.handle] = window.name
+                    else:
+                        other_windows_handles.add(window.handle)
+                # A focused window that isn't listed as an app, such as a dialog, is still read.
+                if (
+                    active_window_in_region
+                    and active_window.is_browser
+                    and active_window_handle in windows_handles
+                    and not use_dom
+                ):
+                    background_browsers[active_window_handle] = active_window.name
+                    tree_active_window_handle = None
+                if background_browsers:
+                    # Reading a browser keeps it slower until it is restarted (#660), so read
+                    # only one that is in front in an area the call asks for.
+                    app_windows = [w for w in listed_windows if w.handle in windows_handles]
+                    for area in self._capture_areas(
+                        capture_rect, None if region_rect else display_indices, displays
+                    ):
+                        front = self._front_window(app_windows, area, covered_windows)
+                        if front is None or front.handle not in background_browsers:
+                            continue
+                        del background_browsers[front.handle]
+                        if front.handle == active_window_handle:
+                            tree_active_window_handle = front.handle
+                        else:
+                            other_windows_handles.add(front.handle)
+            if tree_window_name is not None:
+                # Walk the windows the caller asked about rather than the focused one.
+                # WaitFor uses this so a condition can match a background window, which
+                # the default walk (active window plus non-application handles) omits.
+                # Every window whose title contains the name is walked, active first:
+                # two windows with similar titles can both be candidates, and the same
+                # substring rule WaitFor uses on a node's window_name applies here.
+                needle = normalize_window_title(tree_window_name)
+                matching_windows = []
+                if active_window is not None and needle in normalize_window_title(
+                    active_window.name
+                ):
+                    matching_windows.append(active_window)
+                matching_windows.extend(
+                    window
                     for window in windows
-                    if self._filter_window_to_region(window, screenshot_region) is not None
+                    if needle in normalize_window_title(window.name)
                 )
+                for window in matching_windows:
+                    covered_windows.pop(window.handle, None)
+                    background_browsers.pop(window.handle, None)
+                if matching_windows:
+                    primary = matching_windows[0]
+                    tree_active_window_handle = primary.handle
+                    other_windows_handles.discard(primary.handle)
+                    for window in matching_windows[1:]:
+                        other_windows_handles.add(window.handle)
             # controls_handles is in z-order, front first. Keep that order: the tree walks the
             # windows in the order given and skips the rest once the element limit is reached.
             z_order = {handle: index for index, handle in enumerate(controls_handles)}
             tree_state = self.tree.get_state(
                 tree_active_window_handle,
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
+                deadline=tree_deadline,
                 use_dom=use_dom,
+                max_tree_elements=max_tree_elements,
             )
+            tree_state.covered_windows = covered_windows
+            tree_state.background_browsers = background_browsers
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
                 failed_set = set(tree_state.failed_handles)
@@ -367,6 +554,16 @@ class Desktop:
         if screenshot_region:
             active_window = self._filter_window_to_region(active_window, screenshot_region)
             windows = self._filter_windows_to_region(windows, screenshot_region)
+            # Outside the region a host window would not be listed either way.
+            host_handles = [
+                handle
+                for handle in host_handles
+                if self._window_handle_in_region(handle, screenshot_region)
+            ]
+            if focused_host_handle is not None and not self._window_handle_in_region(
+                focused_host_handle, screenshot_region
+            ):
+                focused_host_handle = None
             if use_ui_tree:
                 tree_state = self._filter_tree_state_to_region(tree_state, screenshot_region)
 
@@ -456,6 +653,10 @@ class Desktop:
             if use_vision
             else None,
             capture_sec=time() - start_time,
+            host_windows_not_listed=sum(
+                1 for handle in host_handles if handle != focused_host_handle
+            ),
+            active_window_is_host=focused_host_handle is not None,
         )
         if update_labels:
             # Click, Type, Scroll, Move and the Multi tools resolve label=<id> against the
@@ -499,55 +700,29 @@ class Desktop:
         return uia.GetCursorPos()
 
     def get_apps_from_start_menu(self) -> dict[str, str]:
-        """Get installed apps. Tries Get-StartApps first, falls back to shortcut scanning."""
-        command = "Get-StartApps | ConvertTo-Csv -NoTypeInformation"
-        apps_info, status = PowerShellExecutor.execute_command(command)
-
-        apps: dict[str, str] = {}
-        if status == 0 and apps_info and apps_info.strip():
-            try:
-                reader = csv.DictReader(io.StringIO(apps_info.strip()))
-                apps = {
-                    row.get("Name", "").lower(): row.get("AppID", "")
-                    for row in reader
-                    if row.get("Name") and row.get("AppID")
-                }
-            except Exception as e:
-                logger.warning(f"Error parsing Get-StartApps output: {e}")
-
+        """Get installed apps from the AppsFolder, falling back to shortcut scanning."""
+        apps = self._get_apps_folder_display_names()
         if not apps:
             # Fallback: scan Start Menu shortcut folders (works on all Windows versions)
-            logger.info("Get-StartApps unavailable, falling back to Start Menu folder scan")
+            logger.info("AppsFolder unavailable, falling back to Start Menu folder scan")
             apps = self._get_apps_from_shortcuts()
-
-        # AppsFolder supplies the display name rendered for the current Windows locale.
-        for name, appid in self._get_apps_folder_display_names().items():
-            apps.setdefault(name, appid)
         return apps
 
     def _get_apps_folder_display_names(self) -> dict[str, str]:
         """Return localized Start Menu display names mapped to AppUserModelIDs."""
-        command = (
-            "(New-Object -ComObject Shell.Application)."
-            "NameSpace('shell:::{4234d49b-0245-4df3-b780-3893943456e1}').Items() "
-            "| Select-Object Name,@{n='AppID';e={$_.Path}} | ConvertTo-Csv -NoTypeInformation"
-        )
-        apps_info, status = PowerShellExecutor.execute_command(command)
-
-        if status == 0 and apps_info and apps_info.strip():
-            try:
-                reader = csv.DictReader(io.StringIO(apps_info.strip()))
-                return {
-                    row.get("Name", "").lower(): row.get("AppID", "")
-                    for row in reader
-                    if row.get("Name") and row.get("AppID")
-                }
-            except Exception as e:
-                logger.warning(f"Error parsing AppsFolder display names: {e}")
+        try:
+            folder = _shell_application().NameSpace(
+                "shell:::{4234d49b-0245-4df3-b780-3893943456e1}"
+            )
+            return {
+                item.Name.lower(): item.Path for item in folder.Items() if item.Name and item.Path
+            }
+        except Exception as e:
+            logger.warning(f"Error reading AppsFolder display names: {e}")
         return {}
 
     def _get_apps_from_shortcuts(self) -> dict[str, str]:
-        """Scan Start Menu folders for .lnk shortcuts as a fallback for Get-StartApps."""
+        """Scan Start Menu folders for .lnk shortcuts as a fallback for the AppsFolder."""
         import glob
 
         apps = {}
@@ -586,7 +761,7 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by fuzzy name match. Returns (window, error_msg).
+        """Find a window by program or title. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
@@ -604,14 +779,120 @@ class Desktop:
                 if w is not None
             ]
         if not window_list:
-            return None, "No windows found on the desktop."
+            return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        windows = {window.name: window for window in window_list}
-        matched_window = process.extractOne(name, list(windows.keys()), score_cutoff=70)
-        if matched_window is None:
-            return None, f"Application {name.title()} not found."
-        window_name, _ = matched_window
-        return windows.get(window_name), ""
+        window = self._match_window(name, window_list)
+        if window is None:
+            titles = [window.name for window in window_list]
+            message = f"Application {name.title()} not found."
+            similar = process.extractBests(
+                name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
+            )
+            if similar:
+                listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
+                message += f" Similar windows: {repair_surrogates(listed)}."
+            return None, message + self._host_windows_suffix()
+        return window, ""
+
+    @staticmethod
+    def _match_window(
+        name: str, windows: list[Window], program_only: bool = False
+    ) -> Window | None:
+        """Return the window that *name* means, as find_window_title decides, or None."""
+        titles = [window.name for window in windows]
+        browser_titles = {window.name for window in windows if window.is_browser}
+        title = find_window_title(name, titles, browser_titles, program_only)
+        # Windows can have the same title. The list is in z-order, so this is the front one.
+        return None if title is None else windows[titles.index(title)]
+
+    @staticmethod
+    def _is_window_of(window: Window, name: str) -> bool:
+        """Tell by its process whether *window* is a main window of the program *name*.
+
+        A loading screen is not: it usually has neither a title bar nor a border to resize it.
+        """
+        file_name = _window_process_name(window.handle) or ""
+        if not window.name or not is_program_file(file_name, name) or is_shared_file(file_name):
+            return False
+        style = uia.GetWindowLong(window.handle, win32con.GWL_STYLE)
+        has_title_bar = style & win32con.WS_CAPTION == win32con.WS_CAPTION
+        return bool(has_title_bar or style & win32con.WS_THICKFRAME)
+
+    def _wait_for_launched_window(
+        self,
+        name: str,
+        pid: int,
+        open_before: set[int],
+        front_before: int,
+        new_window_time: float = 3.0,
+        timeout: float = 10.0,
+    ) -> int | None:
+        """Return the handle of the window that launching *name* opened or brought back.
+
+        Args:
+            name: The program that was launched.
+            pid: The process that the launch started, or 0 if it is not known.
+            open_before: The handles of the windows open before the launch.
+            front_before: The handle of the window in front before the launch, or 0.
+            new_window_time: Seconds to wait for a new window before one that the program
+                had open already counts.
+            timeout: Seconds to wait for any window.
+        """
+        start = perf_counter()
+        while True:
+            waited = perf_counter() - start
+            windows, _ = self.get_windows()
+            for window in windows:
+                if pid and window.process_id == pid:
+                    return window.handle
+
+            # Store apps have no process ID here, and some programs hand over to another
+            # process: look for the window by its title.
+            front = win32gui.GetForegroundWindow()
+            changed = [
+                window
+                for window in windows
+                if window.handle not in open_before
+                or (window.handle == front and front_before and front != front_before)
+            ]
+            window = self._match_window(name, changed)
+            # A program that is open already can still open a second window, and one whose
+            # process is running has yet to open its own.
+            if window is None and (
+                waited >= timeout or (waited >= new_window_time and not (pid and pid_exists(pid)))
+            ):
+                # A window that was there already only counts if it is one of the program: a
+                # page or a file with the name in its title says nothing about the launch. The
+                # process tells for titles that go on after the name, such as "Adobe Photoshop
+                # 2026".
+                window = self._match_window(name, windows, program_only=True) or self._match_window(
+                    name,
+                    [
+                        w
+                        for w in windows
+                        if is_program_file(_window_process_name(w.handle) or "", name)
+                    ],
+                )
+                if window is None:
+                    # Some titles never have the name, such as "Band - Song" of Spotify. Then the
+                    # process is enough for a window that this launch opened or brought back.
+                    window = next((w for w in changed if self._is_window_of(w, name)), None)
+            if window is not None:
+                return window.handle
+            if waited >= timeout:
+                return None
+            sleep(0.25)
+
+    def _host_windows_suffix(self) -> str:
+        """Return the "Not listed" note to add when a window could not be found by name.
+
+        The name may be the launching program's own window, which is in no window list.
+        Empty when no such window is open.
+        """
+        if not host_exclusion_enabled():
+            return ""
+        note = host_windows_note(count_host_windows(self.get_controls_handles()))
+        return f" {note}" if note else ""
 
     def resize_app(
         self, name: str | None = None, size: tuple[int, int] = None, loc: tuple[int, int] = None
@@ -627,6 +908,8 @@ class Desktop:
             target_window = self.get_active_window()
 
             if target_window is None:
+                if self.get_foreground_host_window() is not None:
+                    return f"No active window found. {FOCUSED_HOST_WINDOW_NOTE}", 1
                 return "No active window found", 1
 
         # target_window is guaranteed to be non-None here
@@ -658,29 +941,21 @@ class Desktop:
     ):
         match mode:
             case "launch":
+                open_before = set(self.get_controls_handles())
+                front_before = win32gui.GetForegroundWindow()
                 response, status, pid = self.launch_app(name)
                 if status != 0:
                     return response
 
-                # Smart wait using UIA Exists (avoids manual Python loops)
-                window = None
-                if pid > 0:
-                    by_pid = uia.WindowControl(ProcessId=pid)
-                    if by_pid.Exists(maxSearchSeconds=10):
-                        window = by_pid
-
-                if window is None:
-                    # Fallback: Regex search for the window title
-                    safe_name = re.escape(name)
-                    by_name = uia.WindowControl(RegexName=f"(?i).*{safe_name}.*")
-                    if by_name.Exists(maxSearchSeconds=10):
-                        window = by_name
-
-                if window is None:
-                    return f"Launching {name.title()} sent, but window not detected yet."
+                handle = self._wait_for_launched_window(name, pid, open_before, front_before)
+                if handle is None:
+                    return (
+                        f"Launching {name.title()} sent, but window not detected yet."
+                        f"{self._host_windows_suffix()}"
+                    )
                 # Windows may open the new window behind the current foreground window. Say so:
                 # the next Click or Type would otherwise reach whatever is in front of it.
-                if not self._wait_until_foreground(window.NativeWindowHandle):
+                if not self._wait_until_foreground(handle):
                     return (
                         f"{name.title()} launched, but its window is not in the foreground. "
                         f'Use App(mode="switch", name="{name}") before typing or clicking.'
@@ -701,41 +976,52 @@ class Desktop:
 
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""
-        safe_app_id = ps_quote(app_id)
-        command = (
-            f"$folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder'); "
-            f"if ($folder) {{ [bool]$folder.ParseName({safe_app_id}) }} else {{ $false }}"
-        )
-        response, status = PowerShellExecutor.execute_command(command)
-        return status == 0 and response.strip().lower() == "true"
+        try:
+            folder = _shell_application().NameSpace("shell:AppsFolder")
+            return folder is not None and folder.ParseName(app_id) is not None
+        except Exception:
+            return False
 
     def launch_app(self, name: str) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
-        matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
-        if matched_app is None:
-            return (f"{name.title()} not found in start menu.", 1, 0)
-        app_name, _ = matched_app
+        app_name = find_app_name(name, apps_map)
+        if app_name is None:
+            message = f"{name.title()} not found in start menu."
+            similar = process.extractBests(name, list(apps_map), score_cutoff=70, limit=3)
+            if similar:
+                message += f" Similar names: {', '.join(app for app, _ in similar)}."
+            return (message, 1, 0)
         appid = apps_map.get(app_name)
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
 
-        pid = 0
         if os.path.exists(appid) or "\\" in appid:
-            exe_path = resolve_known_folder_guid_path(appid)
-            safe_exe_path = ps_quote(exe_path)
-            command = f"Start-Process {safe_exe_path} -PassThru | Select-Object -ExpandProperty Id"
-            response, status = PowerShellExecutor.execute_command(command)
-            if status == 0 and response.strip().isdigit():
-                pid = int(response.strip())
+            target = resolve_known_folder_guid_path(appid)
+        elif self._check_app_exists(appid):
+            target = f"shell:AppsFolder\\{appid}"
         else:
-            if not self._check_app_exists(appid):
-                return (f"Invalid app identifier: {appid}", 1, 0)
+            return (f"Invalid app identifier: {appid}", 1, 0)
 
-            safe = ps_quote(f"shell:AppsFolder\\{appid}")
-            command = f"Start-Process {safe}"
-            response, status = PowerShellExecutor.execute_command(command)
+        try:
+            with _repaired_process_environment():
+                info = shell.ShellExecuteEx(
+                    # The UIA worker has no message loop, so the launch must finish
+                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
+                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
+                    | shellcon.SEE_MASK_FLAG_NO_UI
+                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
+                    lpFile=target,
+                    lpDirectory=os.path.expanduser("~"),
+                    nShow=win32con.SW_SHOWNORMAL,
+                )
+        except pywintypes.error as e:
+            return (f"Failed to launch {name.title()}: {e.strerror}", 1, 0)
 
-        return response, status, pid
+        pid = 0
+        if info["hProcess"]:
+            pid = win32process.GetProcessId(info["hProcess"])
+            info["hProcess"].Close()
+        return ("", 0, pid)
 
     @staticmethod
     def _window_pid(handle: int) -> int:
@@ -920,7 +1206,7 @@ class Desktop:
         its legitimate negative coordinates.
 
         Raises:
-            ValueError: If (x, y) falls outside the virtual desktop.
+            ValueError: If (x, y) is not on any monitor.
         """
         left, top, width, height = uia.GetVirtualScreenRect()
         right = left + width - 1
@@ -930,6 +1216,9 @@ class Desktop:
                 f"Coordinates ({x},{y}) are outside the desktop bounds "
                 f"x={left}..{right}, y={top}..{bottom}"
             )
+        # The virtual screen is a bounding rectangle. Offset monitors leave gaps inside it.
+        if win32api.MonitorFromPoint((x, y), win32con.MONITOR_DEFAULTTONULL) is None:
+            raise ValueError(f"Coordinates ({x},{y}) are not on any monitor")
 
     @staticmethod
     def _modal_dialog_warning(x: int, y: int) -> str:
@@ -964,11 +1253,11 @@ class Desktop:
         except Exception:
             return None
 
-    def _refuse_if_blocked(self, x: int, y: int) -> None:
+    def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         popup = self._blocking_popup(x, y)
         if popup:
             raise RuntimeError(
-                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was {action}; "
                 "target the dialog instead."
             )
 
@@ -984,6 +1273,8 @@ class Desktop:
             owner.checkpoint_current()
             uia.SetCursorPos(x, y)
             return ""
+        # A modal dialog has disabled the window, so Windows would drop the click (#690).
+        self._refuse_if_blocked(x, y, action="clicked")
         # Ask before clicking: a click that opens its own dialog must not look blocked.
         blocked = self._modal_dialog_warning(x, y)
         control_overlay.ripple(x, y)
@@ -1072,17 +1363,20 @@ class Desktop:
         # Per-key SendKeys for short text (so escape sequences keep working);
         # clipboard paste for long text (so the scan-code queue can't race).
         has_control_chars = any(c in text for c in ("\n", "\t", "{", "}"))
+        pasted = None
         if len(text) >= self._LONG_TEXT_PASTE_THRESHOLD and not has_control_chars:
-            self._paste_text(text)
-        else:
+            pasted = self._paste_text(text, target, clear)
+        if pasted is None:
             # Bump interval from 0.02 → 0.04. Keeps short-text speed acceptable
             # while reducing key-loss; each character is a cancellation point.
             for ch in text:
                 owner.checkpoint_current()
-                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0.05)
+                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=self._KEY_SECONDS, waitTime=0)
                 owner.record_step_current()
+            if text:
+                sleep(0.05)
         if clear or text:
-            note, landed = self._read_back(target, text, clear, has_control_chars)
+            note, landed = pasted or self._read_back(target, text, clear, has_control_chars)
             notes.append(note)
             if not landed:
                 if press_enter:
@@ -1098,6 +1392,8 @@ class Desktop:
     _ES_MULTILINE = 0x0004
     _ES_PASSWORD = 0x0020
     _READ_BACK_LIMIT = 200
+    # A slow app can still be working through the keys when the last one is sent.
+    _LATE_TEXT_SECONDS = 1.0
 
     @staticmethod
     def _focused_control():
@@ -1235,25 +1531,33 @@ class Desktop:
         else:
             keys = ("{Home}", "{Shift}{End}", "{Back}")
             how = "Home, Shift+End, Backspace"
+        before = self._read_value(control)
         for key in keys:
             owner.checkpoint_current()
             uia.SendKeys(key, waitTime=0.05)
             owner.record_step_current()
         if control is None:
             return f"Cleared with {how} (focused element unknown)."
-        remaining = self._read_value(control)
-        if remaining:
+        # A busy app gets to the keys later. Until then the field still holds its text, and
+        # setting the value as well would delete what is typed next.
+        remaining = self._wait_for_value(
+            control, lambda value: value != before, self._BUSY_SECONDS if before else 0
+        )
+        # An empty rich text field can still have a line break
+        if remaining and remaining.strip("\r\n"):
             try:
                 pattern = control.GetPattern(uia.PatternId.ValuePattern)
                 if pattern is not None and not pattern.IsReadOnly:
                     owner.checkpoint_current()
                     pattern.SetValue("", waitTime=0.05)
                     owner.record_step_current()
-                    remaining = self._read_value(control)
+                    remaining = self._wait_for_value(
+                        control, lambda value: not (value or "").strip("\r\n"), self._BUSY_SECONDS
+                    )
                     how += ", then UIA ValuePattern"
             except Exception:
                 pass
-        if remaining:
+        if remaining and remaining.strip("\r\n"):
             return f"Warning: {self._describe(control)} still held text after clearing ({how})."
         return f"Cleared {self._describe(control)} with {how}."
 
@@ -1315,18 +1619,22 @@ class Desktop:
                 f"Could not read the text back: the focused element is {self._describe(control)}.",
                 True,
             )
+        deadline = perf_counter() + self._LATE_TEXT_SECONDS
+        while not has_control_chars:
+            landed = self._holds(value, text)
+            # In a cleared field, only the start of the text means the rest is on its way.
+            partial = clear and value != text and text.startswith(value)
+            if (landed and not partial) or perf_counter() >= deadline:
+                break
+            sleep(0.05)
+            later = self._read_value(control)
+            if later is None:
+                break
+            value = later
         limit = self._READ_BACK_LIMIT
         shown = value if len(value) <= limit else value[:limit] + "…"
         if has_control_chars:
             return f"Field reads back '{shown}'.", True
-        wanted = self._letters_and_digits(text)
-        # Text with no letter or digit (only symbols) has nothing left to compare, so
-        # it is compared as typed, ignoring case.
-        landed = (
-            wanted in self._letters_and_digits(value)
-            if wanted
-            else text.casefold() in value.casefold()
-        )
         if not landed:
             note = f"The typed text did not arrive: the field reads back '{shown}'."
             if self._ime_composition_pending(control):
@@ -1345,37 +1653,109 @@ class Desktop:
         """Lower-cased letters and digits of *text*, dropping spaces and punctuation."""
         return "".join(char for char in text.casefold() if char.isalnum())
 
-    def _paste_text(self, text: str):
-        """Stash text on the clipboard, Ctrl+V, restore prior clipboard.
+    def _holds(self, value: str, text: str) -> bool:
+        """Whether the typed text is in the value of a field."""
+        if text in value:
+            return True
+        wanted = self._letters_and_digits(text)
+        # Text with no letter or digit (only symbols) has nothing left to compare, so it is
+        # compared as typed, ignoring case.
+        return (
+            wanted in self._letters_and_digits(value)
+            if wanted
+            else text.casefold() in value.casefold()
+        )
+
+    # How long the app gets to paste if its field doesn't show when that is done.
+    _PASTE_SECONDS = 0.5
+    # How long a busy app gets to show in its field that it got to the keys.
+    _BUSY_SECONDS = 3.0
+    # The pause after each character that is typed key by key.
+    _KEY_SECONDS = 0.04
+
+    def _wait_for_value(
+        self, control: "uia.Control | None", done: Callable[[str | None], bool], seconds: float
+    ) -> str | None:
+        """Read a field until done accepts its text, for at most seconds. Return the last text."""
+        deadline = perf_counter() + seconds
+        while True:
+            # Checked before the read: most apps answer that only when they are free, and
+            # they get to the keys before it.
+            late = perf_counter() >= deadline
+            value = self._read_value(control)
+            if late or done(value):
+                return value
+            sleep(0.05)
+
+    def _paste_text(
+        self, text: str, control: "uia.Control | None" = None, clear: bool = False
+    ) -> tuple[str, bool] | None:
+        """Stash text on the clipboard, Ctrl+V, read the field back, restore prior clipboard.
         Plain-text only — control chars (newlines, tabs, braces) need to
         route through SendKeys instead so escape sequences are honored.
+
+        The app reads the clipboard only when it gets to Ctrl+V. While it is busy, the
+        text has to stay there: the app would paste the prior clipboard instead.
 
         The prior clipboard is restored in every format held in memory, not
         just as text: an image or files copied in Explorer read as "" through
         GetClipboardText, so the user's clipboard was left holding empty text.
+
+        control and clear are for _read_back, and its answer is returned. None means
+        that nothing was typed, because another program was using the clipboard.
         """
-        prior = None
         owner = get_controller()
-        owner.checkpoint_current()
-        try:
-            prior = uia.GetClipboardSnapshot()
-        except Exception:
-            pass
-        uia.SetClipboardText(text)
+        field = self._focused_control() if control is None else control
+        before = self._read_value(field)
+        # Another program can use the clipboard for a moment. Typing a long text key by key
+        # takes much longer than that.
+        deadline = perf_counter() + min(self._KEY_SECONDS * len(text), self._BUSY_SECONDS)
+        while True:
+            owner.checkpoint_current()
+            try:
+                prior = uia.GetClipboardSnapshot()
+            except Exception:
+                prior = None
+            if prior is not None and uia.SetClipboardText(text):
+                break
+            if perf_counter() >= deadline:
+                return None
+            sleep(0.05)
         # Tiny pause so the OS clipboard write settles before Ctrl+V reads.
         sleep(0.05)
         try:
             owner.checkpoint_current()
             uia.SendKeys("{Ctrl}v", waitTime=0.05)
             owner.record_step_current()
+            self._wait_for_paste(field, before, text)
+            return self._read_back(control, text, clear, has_control_chars=False)
         finally:
             # Do not overwrite a clipboard value changed by the user.
-            if prior is not None:
-                try:
-                    if uia.GetClipboardText() == text:
-                        uia.SetClipboardSnapshot(prior)
-                except Exception:
-                    pass
+            try:
+                if uia.GetClipboardText() == text:
+                    uia.SetClipboardSnapshot(prior)
+            except Exception:
+                pass
+
+    def _wait_for_paste(self, field: "uia.Control | None", before: str | None, text: str) -> None:
+        """Wait until the field shows the pasted text.
+
+        _PASTE_SECONDS are enough for a field that can't be read, and after a change without the
+        text: a field can shorten it, or belong to a document that changes by itself.
+        """
+        changed_at = None
+
+        def done(value: str | None) -> bool:
+            nonlocal changed_at
+            if value in (None, before):
+                return False
+            if changed_at is None:
+                changed_at = perf_counter()
+            late = perf_counter() >= changed_at + self._PASTE_SECONDS
+            return late or self._holds(value, text)
+
+        shows_it = before is not None and text not in before
+        self._wait_for_value(field, done, self._BUSY_SECONDS if shows_it else self._PASTE_SECONDS)
 
     def scroll(
         self,
@@ -1399,49 +1779,27 @@ class Desktop:
             raise ValueError("wheel_times must be 1 or more")
         if loc:
             self.move(loc)
+        def _wheel_steps(wheel_fn) -> None:
+            for i in range(wheel_times):
+                owner.checkpoint_current()
+                wheel_fn(1, waitTime=0.0 if i < wheel_times - 1 else uia.OPERATION_WAIT_TIME)
+                owner.record_step_current()
+
         match type:
             case "vertical":
-                match direction:
-                    case "up":
-                        for _ in range(wheel_times):
-                            owner.checkpoint_current()
-                            uia.WheelUp(1)
-                            owner.record_step_current()
-                    case "down":
-                        for _ in range(wheel_times):
-                            owner.checkpoint_current()
-                            uia.WheelDown(1)
-                            owner.record_step_current()
+                _wheel_steps(uia.WheelUp if direction == "up" else uia.WheelDown)
             case "horizontal":
-                match direction:
-                    case "left":
-                        try:
-                            owner.input_ledger.press(
-                                "key:shift",
-                                lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
-                            )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelUp(1)
-                                owner.record_step_current()
-                        finally:
-                            owner.input_ledger.release("key:shift")
-                    case "right":
-                        try:
-                            owner.input_ledger.press(
-                                "key:shift",
-                                lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
-                                lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
-                            )
-                            for _ in range(wheel_times):
-                                owner.checkpoint_current()
-                                uia.WheelDown(1)
-                                owner.record_step_current()
-                        finally:
-                            owner.input_ledger.release("key:shift")
+                wheel_fn = uia.WheelUp if direction == "left" else uia.WheelDown
+                try:
+                    owner.input_ledger.press(
+                        "key:shift",
+                        lambda: uia.PressKey(uia.Keys.VK_SHIFT, waitTime=0.05),
+                        lambda: uia.ReleaseKey(uia.Keys.VK_SHIFT, waitTime=0.05),
+                        lambda: owner.physical_key_down(uia.Keys.VK_SHIFT),
+                    )
+                    _wheel_steps(wheel_fn)
+                finally:
+                    owner.input_ledger.release("key:shift")
 
     def _normalize_drag_duration(self, duration: float | int | str | None) -> float | None:
         if duration is None:
@@ -1574,6 +1932,7 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y, action="clicked")
         try:
             if press_ctrl:
                 owner.input_ledger.press(
@@ -1604,18 +1963,47 @@ class Desktop:
         for loc in locs:
             get_controller().checkpoint_current()
             x, y, text = loc
-            note = self.type((x, y), text=text, clear=True)
-            notes.append(note.replace("Warning:", f"Warning at ({x},{y}):"))
+            try:
+                note = self.type((x, y), text=text, clear=True)
+            except ControlBlocked:
+                raise  # The person took over. The control guard reports that.
+            except (RuntimeError, OSError) as e:  # OSError: Windows refused the click
+                if len(locs) == 1:
+                    raise
+                raise type(e)(self._describe_partial_edit(locs, notes, e)) from e
+            # Type's own warnings start a sentence; elsewhere the word is the field's text or name.
+            notes.append(re.sub(r"(?:^|(?<=\. ))Warning:", f"Warning at ({x},{y}):", note))
         return notes
+
+    @staticmethod
+    def _describe_partial_edit(
+        locs: list[tuple[int, int, str]], notes: list[str], error: Exception
+    ) -> str:
+        """Say which fields MultiEdit had filled when Type failed at the next one.
+
+        Type's message is about its own field, so "Nothing was typed" would read as if no
+        field had changed.
+        """
+        points = [f"({x},{y})" for x, y, _ in locs]
+        filled = len(notes)
+        done = f": {', '.join(points[:filled])}" if filled else ""
+        lines = [f"Filled {filled} of {len(locs)} fields{done}."]
+        lines += [note for note in notes if "Warning at (" in note]
+        lines.append(f"Failed at {points[filled]}: {error}")
+        if points[filled + 1 :]:
+            lines.append(f"Not reached: {', '.join(points[filled + 1 :])}.")
+        return "\n".join(lines)
 
     def scrape(self, url: str) -> str:
         current_url = url
         try:
             for _ in range(5):
                 response = safe_get(current_url, timeout=10)
-                if not response.is_redirect:
+                if response.next is None:
                     break
-                current_url = urljoin(current_url, response.headers["Location"])
+                # Not the Location header itself: requests reads it as Latin-1, but servers
+                # send a non-ASCII address in it as UTF-8. The next request has it decoded.
+                current_url = response.next.url
             else:
                 raise ValueError("Too many redirects while fetching URL")
             response.raise_for_status()
@@ -1631,13 +2019,25 @@ class Desktop:
             # (RFC 2616) and ignores the in-document ``<meta charset>``, so
             # non-ASCII pages come back as mojibake. Sniff the body instead.
             response.encoding = response.apparent_encoding or "utf-8"
+        body = response.content
+        if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) and not body.startswith(
+            codecs.BOM_UTF32_LE  # begins with the same two bytes
+        ):
+            # As in a browser, a byte order mark wins over the charset the server declares.
+            response.encoding = "utf-16"
         # markdownify reads any other body as one HTML text node: it collapses
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.
         media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        text = response.text
+        if media_type not in _HTML_MEDIA_TYPES and _is_binary(text):
+            raise ValueError(
+                "This URL is a binary file such as a PDF or an image, which Scrape cannot read. "
+                "Open it in a browser, or download it, for example with Invoke-WebRequest -OutFile."
+            )
         if media_type and media_type not in _HTML_MEDIA_TYPES:
-            return response.text
-        return markdownify(html=response.text)
+            return text
+        return markdownify(html=text)
 
     def is_overlay_window(self, element: uia.Control) -> bool:
         """Return True if the window is a decorative overlay rather than a real app window.
@@ -1647,11 +2047,81 @@ class Desktop:
         Python — every window looks childless, and treating that as an overlay
         filters out the entire desktop and leaves the caller blind. A real app
         window always has a title, so require both signals.
+
+        The word "Overlay" in the title is not enough either: "CSS Overlay - Google Chrome"
+        is an app window. It has a title bar, which the overlays of NVIDIA or Steam lack.
         """
         name = element.Name.strip()
         if "Overlay" in name:
-            return True
+            return not self._has_title_bar(element.NativeWindowHandle)
         return not name and len(element.GetChildren()) == 0
+
+    @staticmethod
+    def _has_title_bar(hwnd: int) -> bool:
+        """Whether the window has the title bar style, also if it draws the bar itself."""
+        try:
+            style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        except win32gui.error:
+            return False
+        return style & win32con.WS_CAPTION == win32con.WS_CAPTION
+
+    @staticmethod
+    def _whole_window_title(hwnd: int) -> str:
+        user32 = ctypes.windll.user32
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buffer, length + 1)
+        return buffer.value
+
+    @staticmethod
+    def _is_cloaked(hwnd: int) -> bool:
+        """Whether Windows keeps the window off the screen although it is visible."""
+        DWMWA_CLOAKED = 14
+        cloaked = ctypes.c_int(0)
+        result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            ctypes.c_void_p(hwnd), DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+        )
+        return result == 0 and cloaked.value != 0
+
+    @staticmethod
+    def visible_window_titles() -> list[str]:
+        """Titles of the visible top-level windows, on any virtual desktop.
+
+        Read with EnumWindows rather than the UI tree, so dialogs and message
+        boxes count even where get_windows leaves them out, and no tree capture
+        is needed. A window missed here reads as closed, so only these are left
+        out: this server's own overlays, the windows of the program that launched
+        it (a terminal title can quote the title waited for), and windows that are
+        cloaked on the current desktop, such as Windows Input Experience. A window
+        on another virtual desktop is cloaked too, but it is open, so a cloaked
+        window whose desktop is unknown stays in the list. The desktop alone
+        decides nothing, as it can answer false for a window just opened.
+        Each title is read whole (pywin32's GetWindowText stops at 511 characters).
+        """
+        titles: list[str] = []
+        own_pid = os.getpid()
+
+        def callback(hwnd, _):
+            try:
+                if (
+                    win32gui.IsWindowVisible(hwnd)
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] != own_pid
+                    and not is_host_window(hwnd)
+                    and not (
+                        Desktop._is_cloaked(hwnd)
+                        and is_window_on_current_desktop(hwnd, default=False)
+                    )
+                    and (title := Desktop._whole_window_title(hwnd))
+                ):
+                    titles.append(title)
+            except Exception:
+                pass
+            return True
+
+        win32gui.EnumWindows(callback, None)
+        return titles
 
     def get_controls_handles(self, optimized: bool = False) -> list[int]:
         handles = []
@@ -1719,6 +2189,10 @@ class Desktop:
                     windows, _ = self.get_windows()
                 active_window = self.get_foreground_window()
                 if active_window is None:
+                    if self.get_foreground_host_window() is not None:
+                        # Left out on purpose, not a transient NULL: a retry
+                        # would only wait and find the same window.
+                        return None
                     # NULL foreground — retry, this often clears on the
                     # next pass once whatever was transitioning settles.
                     sleep(self._UIA_RETRY_SLEEP_MS / 1000.0)
@@ -1762,6 +2236,12 @@ class Desktop:
                 continue
         if last_error is not None:
             logger.error(f"Error in get_active_window after {attempt + 1} attempt(s): {last_error}")
+            # A browser in front that doesn't answer in time is still the window to read. If that
+            # fails too, the capture says so.
+            handle = uia.GetForegroundWindow()
+            for window in windows or []:
+                if window.is_browser and window.handle == handle:
+                    return window
         return None
 
     def get_foreground_window(self) -> uia.Control | None:
@@ -1770,6 +2250,8 @@ class Desktop:
         # don't pass that into ControlFromHandle, which would raise.
         if not handle:
             return None
+        if is_host_window(handle):
+            return None
         excluded_processes = _excluded_process_names()
         if excluded_processes:
             process_name = _window_process_name(handle)
@@ -1777,15 +2259,161 @@ class Desktop:
                 return None
         return self.get_window_from_element_handle(handle)
 
-    def get_window_from_element_handle(self, element_handle: int) -> uia.Control:
-        current = uia.ControlFromHandle(element_handle)
-        root_handle = uia.GetRootControl().NativeWindowHandle
+    def get_foreground_host_window(self) -> int | None:
+        """Return the foreground window's handle if the program that launched this server owns it.
 
-        while True:
+        Such a window is kept out of UI Automation, so `get_foreground_window` reports
+        None for it, as it does when nothing is in front.
+        """
+        handle = uia.GetForegroundWindow()
+        if handle and is_host_window(handle):
+            return handle
+        return None
+
+    def get_window_from_element_handle(self, element_handle: int) -> uia.Control:
+        starting_control = uia.ControlFromHandle(element_handle)
+        current = starting_control
+        root_handle = uia.GetRootControl().NativeWindowHandle
+        visited_rids: set[tuple[int, ...]] = set()
+        visited_handles: set[int] = set()
+
+        def _record(ctrl: uia.Control) -> bool:
+            try:
+                rid = ctrl.GetRuntimeId()
+                if rid:
+                    key = tuple(rid)
+                    if key in visited_rids:
+                        return False
+                    visited_rids.add(key)
+                    return True
+            except Exception:
+                pass
+            try:
+                hwnd = ctrl.NativeWindowHandle
+                if hwnd:
+                    if hwnd in visited_handles:
+                        return False
+                    visited_handles.add(hwnd)
+            except Exception:
+                pass
+            return True
+
+        _record(current)
+        max_parent_walk_depth = 256
+        for _ in range(max_parent_walk_depth):
             parent = current.GetParentControl()
             if parent is None or parent.NativeWindowHandle == root_handle:
                 return current
+            if not _record(parent):
+                logger.warning(
+                    "Cycle detected in get_window_from_element_handle; returning starting control."
+                )
+                return starting_control
             current = parent
+        logger.warning(
+            "Depth cap (%d) exceeded in get_window_from_element_handle; returning starting control.",
+            max_parent_walk_depth,
+        )
+        return starting_control
+
+    def _read_window(self, hwnd: int, depth: int) -> Window | None:
+        """Read a window through UI Automation, or return None if it is not an app window."""
+        child = uia.ControlFromHandle(hwnd)
+
+        # Filter out Overlays (e.g. NVIDIA, Steam)
+        if self.is_overlay_window(child):
+            return None
+
+        if not isinstance(child, (uia.WindowControl, uia.PaneControl)):
+            return None
+
+        if child.GetPattern(uia.PatternId.WindowPattern) is None:
+            return None
+
+        status = self.get_window_status(child)
+
+        bounding_rect = child.BoundingRectangle
+        if bounding_rect.isempty() and status != Status.MINIMIZED:
+            return None
+
+        return Window(
+            name=child.Name,
+            depth=depth,
+            status=status,
+            bounding_box=BoundingBox(
+                left=bounding_rect.left,
+                top=bounding_rect.top,
+                right=bounding_rect.right,
+                bottom=bounding_rect.bottom,
+                width=bounding_rect.width(),
+                height=bounding_rect.height(),
+            ),
+            handle=child.NativeWindowHandle,
+            process_id=child.ProcessId,
+            is_browser=self.is_window_browser(child),
+        )
+
+    def _slow_browser_window(self, hwnd: int, depth: int) -> Window | None:
+        """Return the main window of a browser that UI Automation didn't report as an app window.
+
+        A browser that answers too slowly looks like that. The tree walk reads every window that
+        isn't listed as an app, which would keep the browser slow until it is restarted (#660).
+        Windows knows the title and the place without asking the browser. A menu, a popup or a
+        dialog has no title or has an owner window, and stays unlisted.
+        """
+        try:
+            title = self._whole_window_title(hwnd)
+            if not title.strip() or win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+                return None
+            if not Browser.has_process(_window_process_name(hwnd) or ""):
+                return None
+            if win32gui.GetClassName(hwnd) == "#32770":  # A message box can lack an owner.
+                return None
+            if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
+                return None
+            if self._is_cloaked(hwnd):
+                return None
+            box = self._window_boxes([hwnd])[hwnd]
+            if box.width <= 0 or box.height <= 0:
+                return None
+            _, process_id = win32process.GetWindowThreadProcessId(hwnd)
+            if uia.IsIconic(hwnd):
+                status = Status.MINIMIZED
+            else:
+                status = Status.MAXIMIZED if uia.IsZoomed(hwnd) else Status.NORMAL
+        except Exception:
+            logger.debug("Could not read window %s with Win32", hwnd, exc_info=True)
+            return None
+        return Window(
+            name=title,
+            depth=depth,
+            status=status,
+            bounding_box=box,
+            handle=hwnd,
+            process_id=process_id,
+            is_browser=True,
+        )
+
+    def _slow_browser_windows(
+        self, controls_handles: list[int], listed_handles: set[int]
+    ) -> list[Window]:
+        """Return the browser windows that get_windows() should have listed.
+
+        It doesn't list them itself because of the App tool: to switch to a browser that doesn't
+        answer at all takes until it answers again.
+        """
+        excluded_processes = _excluded_process_names()
+        found = []
+        for depth, hwnd in enumerate(controls_handles):
+            if hwnd in listed_handles or is_host_window(hwnd):
+                continue
+            window = self._slow_browser_window(hwnd, depth)
+            if window is None:
+                continue
+            if (_window_process_name(hwnd) or "").casefold() in excluded_processes:
+                continue
+            found.append(window)
+        return found
 
     def get_windows(
         self, controls_handles: list[int] | None = None
@@ -1797,51 +2425,21 @@ class Desktop:
                 controls_handles = self.get_controls_handles()
             excluded_processes = _excluded_process_names()
             for depth, hwnd in enumerate(controls_handles):
+                if is_host_window(hwnd):
+                    continue
                 if excluded_processes:
                     process_name = _window_process_name(hwnd)
                     if process_name and process_name.casefold() in excluded_processes:
                         continue
                 try:
-                    child = uia.ControlFromHandle(hwnd)
-                except Exception:
+                    window = self._read_window(hwnd, depth)
+                except Exception as ex:
+                    # It may have closed since it was listed. The other windows still count.
+                    logger.debug("Skipping window %s that could not be read: %s", hwnd, ex)
                     continue
-
-                # Filter out Overlays (e.g. NVIDIA, Steam)
-                if self.is_overlay_window(child):
-                    continue
-
-                if isinstance(child, (uia.WindowControl, uia.PaneControl)):
-                    window_pattern = child.GetPattern(uia.PatternId.WindowPattern)
-                    if window_pattern is None:
-                        continue
-
-                    status = self.get_window_status(child)
-
-                    bounding_rect = child.BoundingRectangle
-                    if bounding_rect.isempty() and status != Status.MINIMIZED:
-                        continue
-
-                    windows.append(
-                        Window(
-                            **{
-                                "name": child.Name,
-                                "depth": depth,
-                                "status": status,
-                                "bounding_box": BoundingBox(
-                                    left=bounding_rect.left,
-                                    top=bounding_rect.top,
-                                    right=bounding_rect.right,
-                                    bottom=bounding_rect.bottom,
-                                    width=bounding_rect.width(),
-                                    height=bounding_rect.height(),
-                                ),
-                                "handle": child.NativeWindowHandle,
-                                "process_id": child.ProcessId,
-                                "is_browser": self.is_window_browser(child),
-                            }
-                        )
-                    )
-                    window_handles.add(child.NativeWindowHandle)
+                if window is not None:
+                    windows.append(window)
+                    window_handles.add(window.handle)
         except Exception as ex:
             logger.error(f"Error in get_windows: {ex}")
             windows = []
@@ -2114,6 +2712,21 @@ class Desktop:
         return region.left <= x < region.right and region.top <= y < region.bottom
 
     @staticmethod
+    def _window_handle_in_region(handle: int, region: BoundingBox) -> bool:
+        """Return whether the window overlaps `region`, asking Win32 only.
+
+        For a window that UI Automation must not be asked about. A window whose
+        rectangle cannot be read counts as inside.
+        """
+        try:
+            left, top, right, bottom = win32gui.GetWindowRect(handle)
+        except Exception:
+            return True
+        overlaps_across = min(right, region.right) > max(left, region.left)
+        overlaps_down = min(bottom, region.bottom) > max(top, region.top)
+        return overlaps_across and overlaps_down
+
+    @staticmethod
     def _clip_bounding_box_to_region(
         box: BoundingBox | None, region: BoundingBox
     ) -> BoundingBox | None:
@@ -2149,6 +2762,129 @@ class Desktop:
             handle=window.handle,
             process_id=window.process_id,
         )
+
+    @staticmethod
+    def _window_boxes(handles: list[int]) -> dict[int, BoundingBox]:
+        """Read where windows are without asking UI Automation, which host windows must not be."""
+        boxes: dict[int, BoundingBox] = {}
+        for handle in handles:
+            try:
+                left, top, right, bottom = win32gui.GetWindowRect(handle)
+            except Exception:
+                continue
+            boxes[handle] = BoundingBox(
+                left=left,
+                top=top,
+                right=right,
+                bottom=bottom,
+                width=right - left,
+                height=bottom - top,
+            )
+        return boxes
+
+    @staticmethod
+    def _is_window_covered(window: Window, window_boxes: dict[int, BoundingBox]) -> bool:
+        """Return True if other windows hide the window's bounding box completely.
+
+        A click there would hit one of the others, so the elements of a hidden window can't
+        be used. In a hidden browser, reading them also turns on accessibility (#660).
+
+        The edges of the other windows divide the box into cells that are covered as a whole
+        or not at all, so one point in each is enough. Windows is asked which window is there
+        rather than comparing rectangles, because it looks through transparent overlays like
+        a click does. Anything but one of ``window_boxes`` counts as not covering.
+        """
+        box = window.bounding_box
+        others = {handle: b for handle, b in window_boxes.items() if handle != window.handle}
+        xs = {box.left, box.right}
+        ys = {box.top, box.bottom}
+        for other in others.values():
+            xs.update(x for x in (other.left, other.right) if box.left < x < box.right)
+            ys.update(y for y in (other.top, other.bottom) if box.top < y < box.bottom)
+        try:
+            for left, right in pairwise(sorted(xs)):
+                for top, bottom in pairwise(sorted(ys)):
+                    point = ((left + right) // 2, (top + bottom) // 2)
+                    hit = win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT)
+                    if hit not in others:
+                        return False
+        except Exception:
+            logger.debug("Could not check whether a window is covered", exc_info=True)
+            return False
+        return True
+
+    @classmethod
+    def _capture_areas(
+        cls,
+        capture_rect: uia.Rect,
+        display_indices: list[int] | None,
+        displays: list[uia.DisplayInfo],
+    ) -> list[BoundingBox]:
+        """Return the part of the captured rectangle on each display.
+
+        ``display_indices`` leaves out a display that only lies between two selected ones.
+        """
+        capture_box = cls._rect_to_bounding_box(capture_rect)
+        areas = [
+            cls._clip_bounding_box_to_region(cls._rect_to_bounding_box(display.rect), capture_box)
+            for display in displays
+            if display_indices is None or display.index in display_indices
+        ]
+        return [area for area in areas if area is not None] or [capture_box]
+
+    def _front_window(
+        self, windows: list[Window], area: BoundingBox, covered_windows: dict[int, str]
+    ) -> Window | None:
+        """Return the topmost of ``windows`` in ``area``, except for the covered ones.
+
+        Only ``windows`` can hide each other here, not the taskbar or a host window.
+        """
+        window_boxes = {window.handle: window.bounding_box for window in windows}
+        for window in sorted(windows, key=lambda window: window.depth):
+            if window.handle in covered_windows:
+                continue
+            frame = self._visible_frame(window)
+            visible = None if frame is None else self._clip_bounding_box_to_region(frame, area)
+            if visible is None:
+                continue
+            if not self._is_window_covered(replace(window, bounding_box=visible), window_boxes):
+                return window
+        return None
+
+    @staticmethod
+    def _visible_frame(window: Window) -> BoundingBox | None:
+        """Return where the window is drawn, or None if it isn't.
+
+        The bounding box also has the invisible borders to resize the window. Those of a
+        maximized window reach into the next display.
+        """
+        try:
+            if Desktop._is_cloaked(window.handle):
+                return None
+            if win32gui.GetWindowLong(window.handle, win32con.GWL_EXSTYLE) & (
+                win32con.WS_EX_TRANSPARENT
+            ):
+                return None  # An overlay that clicks go through.
+            DWMWA_EXTENDED_FRAME_BOUNDS = 9
+            rect = ctypes.wintypes.RECT()
+            result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                ctypes.c_void_p(window.handle),
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                ctypes.byref(rect),
+                ctypes.sizeof(rect),
+            )
+            if result == 0 and rect.right > rect.left and rect.bottom > rect.top:
+                return BoundingBox(
+                    left=rect.left,
+                    top=rect.top,
+                    right=rect.right,
+                    bottom=rect.bottom,
+                    width=rect.right - rect.left,
+                    height=rect.bottom - rect.top,
+                )
+        except Exception:
+            logger.debug("Could not read where window %s is drawn", window.handle, exc_info=True)
+        return window.bounding_box
 
     def _filter_windows_to_region(self, windows: list[Window], region: BoundingBox) -> list[Window]:
         filtered_windows: list[Window] = []
@@ -2246,6 +2982,12 @@ class Desktop:
         if tree_state.dom_node is not None:
             filtered_dom_node = self._filter_scroll_node_to_region(tree_state.dom_node, region)
 
+        filtered_texts = [
+            node
+            for node in tree_state.dom_informative_nodes
+            if self._clip_bounding_box_to_region(node.bounding_box, region) is not None
+        ]
+
         filtered_semantic_root = self._filter_semantic_node_to_region(
             tree_state.semantic_tree_root,
             region,
@@ -2268,11 +3010,15 @@ class Desktop:
             dom_node=filtered_dom_node,
             interactive_nodes=filtered_interactive_nodes,
             scrollable_nodes=filtered_scrollable_nodes,
-            dom_informative_nodes=tree_state.dom_informative_nodes if filtered_dom_node else [],
+            dom_informative_nodes=filtered_texts,
             capture_sec=tree_state.capture_sec,
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,
             element_limit=tree_state.element_limit,
+            timed_out=tree_state.timed_out,
+            timed_out_window=tree_state.timed_out_window,
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
+            covered_windows=dict(tree_state.covered_windows),
+            background_browsers=dict(tree_state.background_browsers),
         )

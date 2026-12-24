@@ -7,12 +7,15 @@ program (which gets a console of its own). Only PowerShell and the console
 programs it was running, with their descendants, end now.
 """
 
+import io
 import os
+import signal
 import subprocess
 import sys
 import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import psutil
 import pytest
@@ -40,24 +43,35 @@ def _tagged(tag: str) -> list[psutil.Process]:
     return found
 
 
-@pytest.fixture
-def tag() -> Iterator[str]:
-    """A marker to find the test's processes by command line, and clean them up."""
-    marker = f"wmcp584-{uuid.uuid4().hex}"
-    yield marker
-    for process in _tagged(marker):
+def _kill_tagged(tag: str) -> None:
+    for process in _tagged(tag):
         try:
             process.kill()
         except psutil.Error:
             pass
 
 
-def _sleeper(tag: str, name: str, ignore_break: bool = False) -> str:
-    """Python code that sleeps 60 s and carries a findable marker."""
+@pytest.fixture
+def tag() -> Iterator[str]:
+    """A marker to find the test's processes by command line, and clean them up."""
+    marker = f"wmcp584-{uuid.uuid4().hex}"
+    yield marker
+    _kill_tagged(marker)
+
+
+def _sleeper(tag: str, name: str, ignore_break: bool = False, ready: Path | None = None) -> str:
+    """Python code that sleeps and carries a findable marker.
+
+    It sleeps for longer than any test takes, also on a busy machine, where one
+    look for the marker can take half a minute. The ``tag`` fixture ends it.
+    ``ready`` is a file it creates once it runs.
+    """
     code = "import signal, time; "
     if ignore_break:
         code += "signal.signal(signal.SIGBREAK, signal.SIG_IGN); "
-    return code + f"time.sleep(60)  # {tag}-{name}"
+    if ready is not None:
+        code += f"open({str(ready)!r}, 'w').close(); "
+    return code + f"time.sleep(600)  # {tag}-{name}"
 
 
 def _alive(tag: str, name: str) -> bool:
@@ -79,26 +93,37 @@ def test_gui_programs_are_told_apart_from_console_programs() -> None:
 
 
 @needs_pythonw
-def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str) -> None:
+def test_timeout_keeps_programs_started_to_run_on_their_own(tag: str, tmp_path: Path) -> None:
     # PowerShell keeps waiting for the program that ignores CTRL_BREAK, so the
     # force kill after the 2 s grace period runs.
     detached = _sleeper(tag, "start-process")
     gui = _sleeper(tag, "gui")
-    waited = _sleeper(tag, "waited", ignore_break=True)
+    ready = tmp_path / "ready"
+    waited = _sleeper(tag, "waited", ignore_break=True, ready=ready)
     command = (
         f"Start-Process '{PYTHON}' -ArgumentList '-c', '\"{detached}\"' -WindowStyle Hidden; "
         f"& '{PYTHONW}' -c '{gui}'; "
         f"Start-Sleep -Milliseconds 500; "
-        f"& '{PYTHON}' -c '{waited}'"
+        f"& '{PYTHON}' -c {utils.ps_quote(waited)}"
     )
 
-    started = time.monotonic()
-    output, status = PowerShellExecutor.execute_command(command, timeout=3)
-    elapsed = time.monotonic() - started
+    # On a busy machine the script may need longer than the timeout to get to the
+    # last program (#820). Nothing was tested then, so try again with more time.
+    for timeout in (3, 15, 45):
+        ready.unlink(missing_ok=True)
+        timeout_at = time.time() + timeout
+        started = time.monotonic()
+        output, status = PowerShellExecutor.execute_command(command, timeout=timeout)
+        elapsed = time.monotonic() - started
+        if ready.exists() and ready.stat().st_mtime < timeout_at:
+            break
+        _kill_tagged(tag)
+    else:
+        pytest.fail(f"PowerShell did not start the programs in time: {output}")
     time.sleep(0.5)
 
     assert "timed out" in output, output
-    if elapsed < 3 + 2:
+    if elapsed < timeout + 2:
         pytest.skip("PowerShell ended on CTRL_BREAK, so the force kill did not run")
     assert _alive(tag, "start-process"), "Start-Process program was ended"
     assert _alive(tag, "gui"), "GUI program was ended"
@@ -138,3 +163,105 @@ def test_missing_process_is_ignored() -> None:
     finished = subprocess.Popen([PYTHON, "-c", "pass"], creationflags=subprocess.CREATE_NO_WINDOW)
     finished.wait()
     utils.kill_command_tree(finished.pid)
+
+
+@pytest.mark.parametrize("post_kill_times_out", [False, True])
+def test_force_kill_preserves_original_timeout_exception(
+    monkeypatch: pytest.MonkeyPatch, post_kill_times_out: bool
+) -> None:
+    cmd = ["pwsh", "-Command", "Start-Sleep 60"]
+    killed_pids: list[int] = []
+    signals: list[int] = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs) -> None:
+            self.args = args
+            self.pid = 424242
+            self.stdin = None
+            self.stdout = io.BytesIO(b"partial stdout")
+            self.stderr = io.BytesIO(b"partial stderr")
+            self._wait_calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def send_signal(self, sig: int) -> None:
+            signals.append(sig)
+
+        def wait(self, timeout: float | None = None) -> int:
+            self._wait_calls += 1
+            if self._wait_calls in (1, 2):
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            if post_kill_times_out:
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            return 1
+
+    monkeypatch.setattr(utils.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(utils, "kill_command_tree", killed_pids.append)
+    monkeypatch.setattr(utils, "check_pid_exists", lambda pid: True)
+
+    with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+        utils.run_with_graceful_timeout(cmd, capture_output=True, timeout=12.5, grace_period=0.5)
+
+    exc = exc_info.value
+    assert exc.cmd == cmd
+    assert exc.timeout == 12.5
+    assert exc.stdout == b"partial stdout"
+    assert exc.stderr == b"partial stderr"
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
+    assert any(
+        "killed after failing to exit gracefully within 0.5 seconds" in n for n in exc.__notes__
+    )
+    assert signals == [signal.CTRL_BREAK_EVENT]
+    assert killed_pids == [424242]
+
+
+def test_graceful_ctrl_break_preserves_original_timeout_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cmd = ["pwsh", "-Command", "Start-Sleep 60"]
+    killed_pids: list[int] = []
+    signals: list[int] = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs) -> None:
+            self.args = args
+            self.pid = 424243
+            self.stdin = None
+            self.stdout = io.BytesIO(b"graceful stdout")
+            self.stderr = io.BytesIO(b"")
+            self._wait_calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def send_signal(self, sig: int) -> None:
+            signals.append(sig)
+
+        def wait(self, timeout: float | None = None) -> int:
+            self._wait_calls += 1
+            if self._wait_calls == 1:
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            return 0
+
+    monkeypatch.setattr(utils.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(utils, "kill_command_tree", killed_pids.append)
+
+    with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+        utils.run_with_graceful_timeout(cmd, capture_output=True, timeout=12.5, grace_period=0.5)
+
+    exc = exc_info.value
+    assert exc.cmd == cmd
+    assert exc.timeout == 12.5
+    assert exc.stdout == b"graceful stdout"
+    assert exc.stderr == b""
+    assert any("graceful CTRL_BREAK shutdown" in n for n in exc.__notes__)
+    assert signals == [signal.CTRL_BREAK_EVENT]
+    assert killed_pids == []

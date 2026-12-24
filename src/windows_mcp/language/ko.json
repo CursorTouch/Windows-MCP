@@ -83,7 +83,7 @@
           "description": "음수가 아닌 시간(초, 소수 초 포함) 동안 실행을 일시 중지합니다. 애플리케이션 시작/로드, UI 애니메이션 완료, 페이지 콘텐츠 렌더링, 대화 상자 표시를 기다릴 때 또는 빠른 동작 사이에 사용합니다. 다음 상호 작용 전에 UI가 준비되도록 하는 데 도움이 됩니다."
         },
         "WaitFor": {
-          "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, element_exists, element_enabled, focused_element. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
+          "description": "UI 조건이 충족될 때까지 기다립니다. 도구 내부에서 Windows 접근성 트리를 폴링하므로 Snapshot을 반복 호출할 필요가 없습니다. 조건: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled, focused_element. window_exists와 window_closed는 대화 상자와 메시지 상자를 포함해 표시된 모든 최상위 창의 제목과 비교하므로, window_closed로 OK 후 대화 상자가 닫혔는지 확인할 수 있습니다. 조건에 따라 text 및/또는 window_name을 제공합니다. 브라우저 DOM 텍스트에는 use_dom=True로 설정합니다."
         }
       }
     }

@@ -83,7 +83,7 @@
           "description": "Suspend l'exécution pendant une durée non négative, en secondes, fractions de seconde comprises. À utiliser pour attendre : le lancement/chargement d'applications, la fin d'animations de l'interface, le rendu du contenu d'une page, l'apparition de boîtes de dialogue, ou entre des actions rapides. Permet de s'assurer que l'interface est prête avant l'interaction suivante."
         },
         "WaitFor": {
-          "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, element_exists, element_enabled, focused_element. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
+          "description": "Attend qu'une condition d'interface soit remplie, en interrogeant l'arborescence d'accessibilité Windows au sein de l'outil pour éviter des appels Snapshot répétés. Conditions : text_exists, active_window, window_exists, window_closed, element_exists, element_enabled, focused_element. window_exists et window_closed comparent le titre de toute fenêtre de niveau supérieur visible, boîtes de dialogue et de message comprises : window_closed confirme ainsi qu'une boîte de dialogue s'est fermée après OK. Fournissez text et/ou window_name selon la condition. Définissez use_dom=True pour le texte du DOM du navigateur."
         }
       }
     }
