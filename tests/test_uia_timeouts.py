@@ -335,3 +335,43 @@ def test_window_pattern_wait_for_input_idle_returns_com_bool():
 
     assert idle.WaitForInputIdle(100) is True
     assert timed_out.WaitForInputIdle(100) is False
+
+
+# --- pattern constructor registration --------------------------------------------------------
+
+
+def test_create_pattern_supports_selection_pattern2():
+    from windows_mcp.uia import controls as uia_controls
+    from windows_mcp.uia import patterns as uia_patterns
+    from windows_mcp.uia.enums import PatternId
+    from windows_mcp.uia.patterns import CreatePattern, PatternConstructors, SelectionPattern2
+
+    sentinel_iface = object()
+    queried_com_pattern = SimpleNamespace(CurrentItemCount=7)
+    queried_ifaces = []
+
+    def query_interface(iface):
+        queried_ifaces.append(iface)
+        return queried_com_pattern
+
+    raw_pattern = SimpleNamespace(QueryInterface=query_interface)
+
+    with mock.patch.object(
+        uia_patterns,
+        "_PatternIdInterfaces",
+        {PatternId.SelectionPattern2: sentinel_iface},
+    ):
+        created = CreatePattern(PatternId.SelectionPattern2, raw_pattern)
+        assert isinstance(created, SelectionPattern2)
+        assert created.pattern is queried_com_pattern
+        assert created.ItemCount == 7
+        assert queried_ifaces == [sentinel_iface]
+
+        ctrl = uia_controls.Control.__new__(uia_controls.Control)
+        ctrl._element = SimpleNamespace(GetCurrentPattern=lambda pid: raw_pattern)
+        ctrl._supportedPatterns = {}
+        from_control = ctrl.GetPattern(PatternId.SelectionPattern2)
+        assert isinstance(from_control, SelectionPattern2)
+        assert ctrl._supportedPatterns[PatternId.SelectionPattern2] is from_control
+
+    assert PatternConstructors[PatternId.SelectionPattern2] is SelectionPattern2
