@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 import win32gui
 
+from windows_mcp.tree import budget
 from windows_mcp.tree import service as tree_service
 from windows_mcp.tree.budget import TreeElementBudget
 from windows_mcp.tree.views import BoundingBox, TreeState
@@ -179,7 +180,10 @@ def _electron_window(*page: MagicMock) -> SimpleNamespace:
 
 
 def _capture(
-    monkeypatch: pytest.MonkeyPatch, window: SimpleNamespace, limit: int = 500
+    monkeypatch: pytest.MonkeyPatch,
+    window: SimpleNamespace,
+    limit: int = 500,
+    deadline: float | None = None,
 ) -> TreeState:
     monkeypatch.delenv("WINDOWS_MCP_EXCLUDE_PROCESSES", raising=False)
     monkeypatch.setenv("WINDOWS_MCP_MAX_TREE_ELEMENTS", str(limit))
@@ -207,7 +211,7 @@ def _capture(
         mock.patch.object(helper, "get_cached_children", cached_children),
         mock.patch.object(tree_service, "AccessibleRoleNames", ROLE_NAMES),
     ):
-        return tree.get_state(HANDLE, [])
+        return tree.get_state(HANDLE, [], deadline=deadline)
 
 
 def _listed(tree_state: TreeState) -> list[tuple[str, str]]:
@@ -559,6 +563,45 @@ def test_text_that_takes_too_long_costs_no_controls(monkeypatch: pytest.MonkeyPa
     assert _listed(tree_state) == [("Button", "Send"), ("Word", "Three")]
     assert tree_state.failed_handles == []
     first.GetPattern.assert_not_called()
+
+
+def test_no_other_text_is_read_when_the_time_is_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A capture for WaitFor has a deadline. The controls are in the cache, so they are listed."""
+    now = [0.0]
+    monkeypatch.setattr(budget, "monotonic", lambda: now[0])
+    first, second = _text("One", 0, 0), _text("Two", 0, 80)
+
+    def slow() -> list[SimpleNamespace]:
+        now[0] += 10
+        return [second.range]
+
+    second.GetPattern(PatternId.TextPattern).GetVisibleRanges.side_effect = slow
+    page = [first, _button("Send", 0, 40), second, _text("Three", 0, 120)]
+
+    tree_state = _capture(monkeypatch, _electron_window(*page), deadline=5)
+
+    assert _listed(tree_state) == [("Button", "Send"), ("Word", "Two"), ("Word", "Three")]
+    assert tree_state.timed_out
+    first.GetPattern.assert_not_called()
+
+
+def test_long_text_is_read_until_the_time_is_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(budget, "monotonic", lambda: now[0])
+    lines = [(f"Job {i} is done\n", [Rect(0, 8 * i, 150, 8 * i + 6)]) for i in range(90)]
+    log = _text("".join(line for line, _ in lines), 0, 0)
+    log.GetPattern(PatternId.TextPattern).DocumentRange = _Lines(lines, 0, 90)
+    boxes = _Lines.GetBoundingRectangles
+
+    def slow(text: _Lines) -> list[Rect]:
+        now[0] += 0.5
+        return boxes(text)
+
+    with mock.patch.object(_Lines, "GetBoundingRectangles", slow):
+        tree_state = _capture(monkeypatch, _electron_window(log), deadline=5)
+
+    assert _listed(tree_state) == [("Word", f"Job {i} is done") for i in range(10)]
+    assert tree_state.timed_out
 
 
 def test_window_that_stops_answering_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | Русский
+    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | Русский | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -438,6 +438,27 @@ npm install -g @anthropic-ai/claude-code
 
   3. Перезапустите Claude Code и проверьте с помощью `/mcp`.
 </details>
+
+## Agent Skills / Plugin Marketplace
+
+В этом репозитории есть независимый от агента skills-плагин `windows-mcp` в каталоге `plugins/windows-mcp`; он указан в общем marketplace-файле `.agents/plugins/marketplace.json`. Claude Code и Codex приведены как примеры; любой агент, понимающий такой layout marketplace, может установить тот же плагин.
+
+### Claude Code
+
+В Claude Code добавьте этот репозиторий как marketplace плагинов, затем установите плагин `windows-mcp` через `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+Если этот репозиторий — ваш рабочий каталог, Codex также автоматически обнаруживает `.agents/plugins/marketplace.json`.
 
 ---
 

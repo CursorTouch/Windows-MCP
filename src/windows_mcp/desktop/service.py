@@ -1,6 +1,9 @@
 from windows_mcp.desktop.utils import (
     as_bool,
+    find_app_name,
+    find_window_title,
     normalize_window_title,
+    repair_surrogates,
     resolve_known_folder_guid_path,
 )
 from windows_mcp.powershell.utils import ps_quote
@@ -32,7 +35,7 @@ from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
-from urllib.parse import urljoin
+from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
 from markdownify import MarkdownConverter
@@ -293,7 +296,10 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         update_labels: bool = False,
+        walk_tree: bool = True,  # False lists the windows without reading what is in them
+        tree_deadline: float | None = None,  # a time.monotonic() value
         tree_window_name: str | None = None,
+        max_tree_elements: int | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -379,11 +385,12 @@ class Desktop:
         logger.debug(f"Active window: {active_window or 'No Active Window Found'}")
         logger.debug(f"Windows: {windows}")
 
-        if use_ui_tree:
+        if use_ui_tree and walk_tree:
             other_windows_handles = set(controls_handles) - windows_handles
             if active_window_handle is not None:
                 other_windows_handles.discard(active_window_handle)
             tree_active_window_handle = active_window_handle
+            covered_windows: dict[int, str] = {}
             if screenshot_region:
                 active_window_in_region = (
                     self._filter_window_to_region(active_window, screenshot_region) is not None
@@ -391,11 +398,17 @@ class Desktop:
                 tree_active_window_handle = (
                     active_window_handle if active_window_in_region else None
                 )
-                other_windows_handles.update(
-                    window.handle
-                    for window in windows
-                    if self._filter_window_to_region(window, screenshot_region) is not None
-                )
+                listed_windows = windows if active_window is None else [active_window, *windows]
+                window_boxes = {window.handle: window.bounding_box for window in listed_windows}
+                window_boxes.update(self._window_boxes(host_handles))
+                for window in windows:
+                    clipped_window = self._filter_window_to_region(window, screenshot_region)
+                    if clipped_window is None:
+                        continue
+                    if self._is_window_covered(clipped_window, window_boxes):
+                        covered_windows[window.handle] = window.name
+                    else:
+                        other_windows_handles.add(window.handle)
             if tree_window_name is not None:
                 # Walk the windows the caller asked about rather than the focused one.
                 # WaitFor uses this so a condition can match a background window, which
@@ -414,6 +427,8 @@ class Desktop:
                     for window in windows
                     if needle in normalize_window_title(window.name)
                 )
+                for window in matching_windows:
+                    covered_windows.pop(window.handle, None)
                 if matching_windows:
                     primary = matching_windows[0]
                     tree_active_window_handle = primary.handle
@@ -426,8 +441,11 @@ class Desktop:
             tree_state = self.tree.get_state(
                 tree_active_window_handle,
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
+                deadline=tree_deadline,
                 use_dom=use_dom,
+                max_tree_elements=max_tree_elements,
             )
+            tree_state.covered_windows = covered_windows
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
                 failed_set = set(tree_state.failed_handles)
@@ -690,7 +708,7 @@ class Desktop:
     def _find_window_by_name(
         self, name: str, refresh_state: bool = False
     ) -> tuple["Window | None", str]:
-        """Find a window by fuzzy name match. Returns (window, error_msg).
+        """Find a window by program or title. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
@@ -710,12 +728,20 @@ class Desktop:
         if not window_list:
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        windows = {window.name: window for window in window_list}
-        matched_window = process.extractOne(name, list(windows.keys()), score_cutoff=70)
-        if matched_window is None:
-            return None, f"Application {name.title()} not found.{self._host_windows_suffix()}"
-        window_name, _ = matched_window
-        return windows.get(window_name), ""
+        titles = [window.name for window in window_list]
+        browser_titles = {window.name for window in window_list if window.is_browser}
+        title = find_window_title(name, titles, browser_titles)
+        if title is None:
+            message = f"Application {name.title()} not found."
+            similar = process.extractBests(
+                name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
+            )
+            if similar:
+                listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
+                message += f" Similar windows: {repair_surrogates(listed)}."
+            return None, message + self._host_windows_suffix()
+        # Windows can have the same title. The list is in z-order, so this is the front one.
+        return window_list[titles.index(title)], ""
 
     def _host_windows_suffix(self) -> str:
         """Return the "Not listed" note to add when a window could not be found by name.
@@ -828,10 +854,13 @@ class Desktop:
 
     def launch_app(self, name: str) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
-        matched_app = process.extractOne(name, apps_map.keys(), score_cutoff=70)
-        if matched_app is None:
-            return (f"{name.title()} not found in start menu.", 1, 0)
-        app_name, _ = matched_app
+        app_name = find_app_name(name, apps_map)
+        if app_name is None:
+            message = f"{name.title()} not found in start menu."
+            similar = process.extractBests(name, list(apps_map), score_cutoff=70, limit=3)
+            if similar:
+                message += f" Similar names: {', '.join(app for app, _ in similar)}."
+            return (message, 1, 0)
         appid = apps_map.get(app_name)
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
@@ -1084,11 +1113,11 @@ class Desktop:
         except Exception:
             return None
 
-    def _refuse_if_blocked(self, x: int, y: int) -> None:
+    def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         popup = self._blocking_popup(x, y)
         if popup:
             raise RuntimeError(
-                f"The window at ({x},{y}) is disabled by {popup}. Nothing was typed; "
+                f"The window at ({x},{y}) is disabled by {popup}. Nothing was {action}; "
                 "target the dialog instead."
             )
 
@@ -1104,6 +1133,8 @@ class Desktop:
             owner.checkpoint_current()
             uia.SetCursorPos(x, y)
             return ""
+        # A modal dialog has disabled the window, so Windows would drop the click (#690).
+        self._refuse_if_blocked(x, y, action="clicked")
         # Ask before clicking: a click that opens its own dialog must not look blocked.
         blocked = self._modal_dialog_warning(x, y)
         control_overlay.ripple(x, y)
@@ -1687,6 +1718,7 @@ class Desktop:
         points = [self._normalize_drag_point(loc, f"locs[{i}]") for i, loc in enumerate(locs)]
         for x, y in points:
             self._validate_screen_point(x, y)
+            self._refuse_if_blocked(x, y, action="clicked")
         try:
             if press_ctrl:
                 owner.input_ledger.press(
@@ -1753,9 +1785,11 @@ class Desktop:
         try:
             for _ in range(5):
                 response = safe_get(current_url, timeout=10)
-                if not response.is_redirect:
+                if response.next is None:
                     break
-                current_url = urljoin(current_url, response.headers["Location"])
+                # Not the Location header itself: requests reads it as Latin-1, but servers
+                # send a non-ASCII address in it as UTF-8. The next request has it decoded.
+                current_url = response.next.url
             else:
                 raise ValueError("Too many redirects while fetching URL")
             response.raise_for_status()
@@ -2377,6 +2411,56 @@ class Desktop:
             process_id=window.process_id,
         )
 
+    @staticmethod
+    def _window_boxes(handles: list[int]) -> dict[int, BoundingBox]:
+        """Read where windows are without asking UI Automation, which host windows must not be."""
+        boxes: dict[int, BoundingBox] = {}
+        for handle in handles:
+            try:
+                left, top, right, bottom = win32gui.GetWindowRect(handle)
+            except Exception:
+                continue
+            boxes[handle] = BoundingBox(
+                left=left,
+                top=top,
+                right=right,
+                bottom=bottom,
+                width=right - left,
+                height=bottom - top,
+            )
+        return boxes
+
+    @staticmethod
+    def _is_window_covered(window: Window, window_boxes: dict[int, BoundingBox]) -> bool:
+        """Return True if other windows hide the window's bounding box completely.
+
+        A click there would hit one of the others, so the elements of a hidden window can't
+        be used. In a hidden browser, reading them also turns on accessibility (#660).
+
+        The edges of the other windows divide the box into cells that are covered as a whole
+        or not at all, so one point in each is enough. Windows is asked which window is there
+        rather than comparing rectangles, because it looks through transparent overlays like
+        a click does. Anything but one of ``window_boxes`` counts as not covering.
+        """
+        box = window.bounding_box
+        others = {handle: b for handle, b in window_boxes.items() if handle != window.handle}
+        xs = {box.left, box.right}
+        ys = {box.top, box.bottom}
+        for other in others.values():
+            xs.update(x for x in (other.left, other.right) if box.left < x < box.right)
+            ys.update(y for y in (other.top, other.bottom) if box.top < y < box.bottom)
+        try:
+            for left, right in pairwise(sorted(xs)):
+                for top, bottom in pairwise(sorted(ys)):
+                    point = ((left + right) // 2, (top + bottom) // 2)
+                    hit = win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT)
+                    if hit not in others:
+                        return False
+        except Exception:
+            logger.debug("Could not check whether a window is covered", exc_info=True)
+            return False
+        return True
+
     def _filter_windows_to_region(self, windows: list[Window], region: BoundingBox) -> list[Window]:
         filtered_windows: list[Window] = []
         for window in windows:
@@ -2506,6 +2590,9 @@ class Desktop:
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,
             element_limit=tree_state.element_limit,
+            timed_out=tree_state.timed_out,
+            timed_out_window=tree_state.timed_out_window,
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
+            covered_windows=dict(tree_state.covered_windows),
         )

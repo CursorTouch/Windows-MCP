@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Protocol, TypeVar
@@ -233,7 +234,7 @@ def _boxes(text: TextRange) -> list[Rect]:
     return [box for box in boxes if box.width() > 1 and box.height() > 2]
 
 
-def _lines_in_view(text: TextRange) -> list[tuple[str, Rect]]:
+def _lines_in_view(text: TextRange, out_of_time: Callable[[], bool]) -> list[tuple[str, Rect]]:
     """Return the visible lines of a long text, each with its box.
 
     It looks at a few lines at a time: at twice as many as before if they are out of view, and at
@@ -241,7 +242,7 @@ def _lines_in_view(text: TextRange) -> list[tuple[str, Rect]]:
     """
     lines: list[tuple[str, Rect]] = []
     count = 1
-    while len(lines) < _MOST_LINES:
+    while len(lines) < _MOST_LINES and not out_of_time():
         rest = text.Clone()
         moved = rest.MoveEndpointByUnit(_START, TextUnit.Line, count, waitTime=0)
         # Much faster than CompareEndpoints(), which goes through the whole text
@@ -282,10 +283,17 @@ class PageText:
     but to find the visible lines Chromium goes through all lines of the page, and for each of
     them through the text before it. On a long page that blocks the program for many seconds.
     Moving by word also ends at the first emoji of a line.
+
+    Args:
+        page_pattern: The TextPattern of the page.
+        out_of_time: Whether the capture has to stop. Then no more text is taken in.
     """
 
-    def __init__(self, page_pattern: TextPattern) -> None:
+    def __init__(
+        self, page_pattern: TextPattern, out_of_time: Callable[[], bool] = lambda: False
+    ) -> None:
         self._page_pattern = page_pattern
+        self._out_of_time = out_of_time
         self._pieces: list[TextPiece] = []
         self._too_slow = False
 
@@ -299,7 +307,7 @@ class PageText:
             owners: The listed controls and clickable parts around the text, the innermost last.
             parent: The tree node that the text goes to.
         """
-        if self._too_slow:
+        if self._too_slow or self._out_of_time():
             return
         try:
             lines = self._visible_lines(element)
@@ -336,7 +344,7 @@ class PageText:
         if pattern is None:
             ranges = [self._page_pattern.RangeFromChild(element)]
         elif len(whole) >= _LONG_TEXT:
-            return _lines_in_view(pattern.DocumentRange)
+            return _lines_in_view(pattern.DocumentRange, self._out_of_time)
         else:
             ranges = pattern.GetVisibleRanges()  # one for each line
             for line, following in pairwise(ranges):
