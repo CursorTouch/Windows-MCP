@@ -6,6 +6,7 @@ from windows_mcp.tree.cache_utils import (
     CacheRequestFactory,
     CachedControlHelper,
     is_uia_dead_element_error,
+    leave_out_offscreen,
 )
 from windows_mcp.tree.budget import TreeElementBudget, resolve_max_tree_elements
 from windows_mcp.tree.host_process import is_host_window
@@ -1143,6 +1144,8 @@ class Tree:
             # Class name, not is_window_browser(): that helper matches Firefox and
             # misses Electron apps such as VS Code, Cursor, Slack, and Discord.
             is_chromium = is_chromium_window(node)
+            if is_chromium:
+                leave_out_offscreen(children_cache_req)
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
