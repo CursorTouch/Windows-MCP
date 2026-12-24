@@ -601,3 +601,151 @@ def test_element_exists_still_finds_an_element_by_its_type() -> None:
     )
 
     assert "element matched 'Volume'" in result
+
+
+class FakeWindowTitles(FakeDesktop):
+    """A desktop whose visible window titles change from one poll to the next."""
+
+    def __init__(self, polls: list[list[str]]) -> None:
+        super().__init__([])
+        self.polls = polls
+        self.title_reads = 0
+
+    def visible_window_titles(self) -> list[str]:
+        self.title_reads += 1
+        return self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+
+
+def test_wait_for_window_closed_polls_until_the_dialog_is_gone() -> None:
+    # A dialog that stays open after OK (a refused value) must not go unnoticed.
+    desktop = FakeWindowTitles(
+        [["Accounts", "Change payment"], ["Accounts", "Change payment"], ["Accounts"]]
+    )
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="window_closed", text="change payment", timeout=1, interval=0.001
+        )
+    )
+
+    assert "condition 'window_closed' satisfied" in result
+    assert "3 attempt(s)" in result
+    assert desktop.calls == []
+
+
+def test_wait_for_window_closed_times_out_naming_the_open_window() -> None:
+    desktop = FakeWindowTitles([["Accounts", "Change payment"]])
+    tools = _register_tools(desktop)
+
+    with pytest.raises(TimeoutError, match="window 'Change payment' was still open"):
+        asyncio.run(
+            tools["WaitFor"](
+                condition="window_closed",
+                window_name="Change payment",
+                timeout=0.01,
+                interval=0.001,
+            )
+        )
+
+
+def test_wait_for_window_exists_matches_a_dialog_title() -> None:
+    desktop = FakeWindowTitles([["Accounts"], ["Accounts", "Information"]])
+    tools = _register_tools(desktop)
+
+    result = asyncio.run(
+        tools["WaitFor"](condition="window_exists", text="information", timeout=1, interval=0.001)
+    )
+
+    assert "window 'Information' is open" in result
+
+
+def test_wait_for_window_conditions_match_an_edge_title_with_a_zero_width_space() -> None:
+    tools = _register_tools(FakeWindowTitles([["Start - Microsoft\u200b Edge"]]))
+
+    result = asyncio.run(
+        tools["WaitFor"](
+            condition="window_exists", text="Microsoft Edge", timeout=1, interval=0.001
+        )
+    )
+    assert "condition 'window_exists' satisfied" in result
+
+    with pytest.raises(TimeoutError, match="was still open"):
+        asyncio.run(
+            tools["WaitFor"](
+                condition="window_closed", text="Microsoft Edge", timeout=0.01, interval=0.001
+            )
+        )
+
+
+def test_wait_for_window_conditions_say_that_host_windows_are_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WINDOWS_MCP_EXCLUDE_HOST_PROCESS", "true")
+    tools = _register_tools(FakeWindowTitles([["Accounts"]]))
+
+    result = asyncio.run(
+        tools["WaitFor"](condition="window_closed", text="Terminal", timeout=1, interval=0.001)
+    )
+
+    assert "the program that launched this server are not checked" in result
+
+
+@pytest.mark.parametrize("condition", ["window_exists", "window_closed"])
+def test_wait_for_window_conditions_require_a_title(condition: str) -> None:
+    desktop = FakeWindowTitles([["Accounts"]])
+    tools = _register_tools(desktop)
+
+    with pytest.raises(ValueError, match=f"required when condition is {condition}"):
+        asyncio.run(tools["WaitFor"](condition=condition, timeout=1, interval=0.001))
+
+    assert desktop.title_reads == 0
+
+
+def test_visible_window_titles_keep_every_window_that_may_be_on_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A window missed here reads as closed, so a window that may be on screen, or
+    # is open on another virtual desktop, has to stay in the list.
+    from windows_mcp.desktop import service
+    from windows_mcp.desktop.service import Desktop
+
+    long_title = "Paiement modifié " + "x" * 600
+    own_pid = service.os.getpid()
+    # handle: (visible, process, cloaked, on the current desktop or None for no answer, title)
+    windows = {
+        0x10: (True, 4242, False, True, long_title),
+        0x20: (False, 4242, False, True, "Hidden"),
+        0x30: (True, own_pid, False, True, "AI overlay"),
+        0x40: (True, 4242, False, True, ""),
+        0x50: (True, 4242, True, False, "On another virtual desktop"),
+        0x60: (True, 4242, True, True, "Windows Input Experience"),
+        0x70: (True, 5151, False, True, "Terminal: click OK in Change payment"),
+        0x80: (True, 4242, False, False, "Just opened"),
+        0x90: (True, 4242, True, None, "Desktop unknown"),
+    }
+
+    def enum_windows(callback, extra) -> None:
+        for handle in windows:
+            callback(handle, extra)
+
+    monkeypatch.setattr(service.win32gui, "EnumWindows", enum_windows)
+    monkeypatch.setattr(service.win32gui, "IsWindowVisible", lambda h: windows[h][0])
+    monkeypatch.setattr(
+        service.win32process, "GetWindowThreadProcessId", lambda h: (1, windows[h][1])
+    )
+    monkeypatch.setattr(service, "is_host_window", lambda h: windows[h][1] == 5151)
+    monkeypatch.setattr(Desktop, "_is_cloaked", staticmethod(lambda h: windows[h][2]))
+    monkeypatch.setattr(
+        service,
+        "is_window_on_current_desktop",
+        lambda h, default=True: default if windows[h][3] is None else windows[h][3],
+    )
+    monkeypatch.setattr(Desktop, "_whole_window_title", staticmethod(lambda h: windows[h][4]))
+
+    assert Desktop.visible_window_titles() == [
+        long_title,
+        "On another virtual desktop",
+        "Just opened",
+        "Desktop unknown",
+    ]

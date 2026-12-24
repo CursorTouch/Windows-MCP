@@ -72,7 +72,7 @@ mcp-name: io.github.CursorTouch/Windows-MCP
   โดยทั่วไปเวลาหน่วงระหว่างการกระทำ (เช่น จากการคลิกเมาส์ครั้งหนึ่งไปยังครั้งถัดไป) อยู่ที่ **0.2 ถึง 0.5 วินาที** และอาจต่างไปเล็กน้อยตามจำนวนแอปที่เปิดอยู่ ภาระของระบบ และความเร็วในการประมวลผลของ LLM
 
 - **โหมด DOM สำหรับควบคุมเบราว์เซอร์แบบอัตโนมัติ**  
-  State-Tool มีโหมดพิเศษ `use_dom=True` ที่เก็บเฉพาะเนื้อหาในหน้าเว็บ และกรององค์ประกอบ UI ของตัวเบราว์เซอร์ออก ทำให้ทำงานอัตโนมัติบนเว็บได้เป็นระเบียบและมีประสิทธิภาพขึ้น รองรับ Chrome, Edge และ Firefox (Firefox ใช้ IAccessible2 เป็นทางเลือกสำรอง เพราะไม่ได้เปิดเผย `RootWebArea` ผ่าน UIA)
+  State-Tool มีโหมดพิเศษ `use_dom=True` ที่เก็บเฉพาะเนื้อหาในหน้าเว็บ และกรององค์ประกอบ UI ของตัวเบราว์เซอร์ออก ทำให้ทำงานอัตโนมัติบนเว็บได้เป็นระเบียบและมีประสิทธิภาพขึ้น รองรับ Chrome, Edge, Firefox, Brave, Comet, Opera และ Vivaldi (Firefox ใช้ IAccessible2 เป็นทางเลือกสำรอง เพราะไม่ได้เปิดเผย `RootWebArea` ผ่าน UIA)
 
 ## 🛠️การติดตั้ง
 
@@ -416,7 +416,7 @@ npm install -g @anthropic-ai/claude-code
   claude mcp add --transport stdio --env ANONYMIZED_TELEMETRY=false windows-mcp -- uvx windows-mcp serve
   ```
 
-  **ผลลัพธ์ขนาดใหญ่** Claude Code จะเตือนเมื่อผลลัพธ์ของเครื่องมือเกิน 10,000 โทเค็น และจำกัดไว้ที่ 25,000 โทเค็น (`MAX_MCP_OUTPUT_TOKENS`) ข้อความที่ยาวเกิน 50,000 อักขระจะถูกบันทึกลงไฟล์แทน ยกเว้น `Snapshot` ที่แสดงในผลลัพธ์ได้โดยตรงถึง 100,000 อักขระ หากแค่ต้องการดูหน้าจอ ให้ใช้ `Screenshot` แทน `Snapshot` และส่ง `region` หรือ `display` เพื่อจับเฉพาะส่วนที่ต้องการ หาก UI tree ใหญ่เกินไป ให้ลดค่า `WINDOWS_MCP_MAX_TREE_ELEMENTS`
+  **ผลลัพธ์ขนาดใหญ่** Claude Code จะเตือนเมื่อผลลัพธ์ของเครื่องมือเกิน 10,000 โทเค็น และจำกัดไว้ที่ 25,000 โทเค็น (`MAX_MCP_OUTPUT_TOKENS`) ข้อความที่ยาวเกิน 50,000 อักขระจะถูกบันทึกลงไฟล์แทน ยกเว้น `Snapshot` ที่แสดงในผลลัพธ์ได้โดยตรงถึง 100,000 อักขระ หากแค่ต้องการดูหน้าจอ ให้ใช้ `Screenshot` แทน `Snapshot` และส่ง `region` หรือ `display` เพื่อจับเฉพาะส่วนที่ต้องการ หาก UI tree ใหญ่เกินไป ให้ลดค่า `WINDOWS_MCP_MAX_TREE_ELEMENTS` หรือส่ง `max_tree_elements` เมื่อเรียก `Snapshot` ในครั้งนั้น
 
   **WSL (Windows Subsystem for Linux)**
 
@@ -436,6 +436,27 @@ npm install -g @anthropic-ai/claude-code
 
   3. เปิด Claude Code ใหม่แล้วตรวจสอบด้วย `/mcp`
 </details>
+
+## Agent Skills / Marketplace ของปลั๊กอิน
+
+repository นี้มีปลั๊กอินสกิลชื่อ `windows-mcp` อยู่ใน `plugins/windows-mcp` ซึ่งไม่ผูกกับเอเจนต์ตัวใดตัวหนึ่ง และมีรายชื่ออยู่ใน marketplace แบบทั่วไปที่ `.agents/plugins/marketplace.json` ตัวอย่างด้านล่างใช้ Claude Code กับ Codex แต่เอเจนต์ใดก็ตามที่เข้าใจโครงสร้าง marketplace แบบนี้ก็ติดตั้งปลั๊กอินเดียวกันได้
+
+### Claude Code
+
+ใน Claude Code ให้เพิ่ม repository นี้เป็น marketplace ของปลั๊กอิน แล้วติดตั้งปลั๊กอิน `windows-mcp` จาก `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+เมื่อไดเรกทอรีทำงานคือ repository นี้ Codex จะพบ `.agents/plugins/marketplace.json` โดยอัตโนมัติด้วย
 
 ---
 
@@ -530,6 +551,7 @@ windows-mcp serve --ssl-certfile cert.pem --ssl-keyfile key.pem
 windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   --ssl-certfile ~/.windows-mcp/cert.pem \
   --ssl-keyfile  ~/.windows-mcp/key.pem \
+  --oauth-public-url "https://<host>:8000" \
   --oauth-client-id my-client \
   --oauth-client-secret my-secret
 ```
@@ -540,7 +562,7 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   "mcpServers": {
     "windows-mcp": {
       "type": "http",
-      "url": "https://<host>:8000/mcp/",
+      "url": "https://<host>:8000/mcp",
       "oauth": {
         "clientId": "my-client",
         "clientSecret": "my-secret"
@@ -551,12 +573,34 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
 ```
 
 เซิร์ฟเวอร์ OAuth มีปลายทางดังนี้:
-- `GET /.well-known/oauth-authorization-server` — metadata ของเซิร์ฟเวอร์ (RFC 8414)
+- `GET /.well-known/oauth-authorization-server` — metadata ของเซิร์ฟเวอร์ที่ออกสิทธิ์ (authorization server) (RFC 8414)
+- เมื่อใช้ `--oauth-public-url`: `GET /.well-known/oauth-protected-resource` (ต่อท้ายด้วยพาธของ transport เช่น `/mcp` หรือ `/sse`) — metadata ของทรัพยากรที่มีการป้องกัน (protected resource) (RFC 9728) ซึ่งเซิร์ฟเวอร์แจ้งตำแหน่งผ่าน `WWW-Authenticate` ในการตอบกลับ `401`
 - `GET /oauth/authorize` — Authorization Code + PKCE (ต้องใช้ `S256`)
 - `POST /oauth/token` — แลกโทเค็น (ต้องใช้ client secret)
 - `POST /oauth/register` — ปิดใช้งาน ต้องกำหนดไคลเอนต์ไว้ล่วงหน้า
 
-การลงทะเบียนไคลเอนต์แบบไดนามิกถูกปิดไว้ และ redirect URI ต้องเป็น `http(s)` แบบ loopback เท่านั้น
+การลงทะเบียนไคลเอนต์แบบไดนามิกถูกปิดไว้ และโดยค่าเริ่มต้น redirect URI ต้องเป็น `http(s)` แบบ loopback เท่านั้น
+เมื่อรันหลัง reverse proxy ที่เป็นจุดสิ้นสุดของ TLS (เช่น Nginx, Caddy, Cloudflare Tunnel) หรือเชื่อมต่อกับไคลเอนต์ MCP บนเว็บที่ผู้ให้บริการโฮสต์ไว้ (เช่น ChatGPT, Claude.ai, Gemini):
+
+```shell
+windows-mcp serve --transport streamable-http --host 127.0.0.1 --port 8000 \
+  --oauth-client-id my-client \
+  --oauth-client-secret my-secret \
+  --oauth-public-url https://mcp.example.com \
+  --oauth-allowed-redirect-uris https://chatgpt.com/connector/oauth/example-callback-id
+```
+
+stdio ไม่ใช้ OAuth ส่วน transport แบบ HTTP จะไม่เปิดใช้ OAuth หากมีแต่ค่าว่าง แต่ถ้ามีการตั้งค่า OAuth ข้อใดข้อหนึ่งที่ไม่ว่าง จะต้องระบุทั้ง client ID และ client secret สำหรับลำดับความสำคัญ ค่าจาก CLI มีผลเหนือตัวแปรสภาพแวดล้อม และตัวแปรสภาพแวดล้อมมีผลเหนือ TOML ยกเว้นตัวแปรของ client ID และ client secret ที่เป็นค่าว่าง ซึ่งถือว่าไม่ได้ตั้งไว้ หากต้องการล้าง callback ที่เพิ่มไว้ ให้ส่ง `--oauth-allowed-redirect-uris=` หรือตั้งตัวแปรสภาพแวดล้อมของตัวเลือกนี้เป็นสตริงว่าง หรือใช้ `oauth_allowed_redirect_uris = []` ใน TOML แต่ถ้าลบตัวแปรออก จะกลับไปใช้ค่าใน TOML และเมื่อเปิดใช้ OAuth จะตั้ง public URL เป็นค่าว่างไม่ได้
+
+หากไม่ได้ระบุ public URL เซิร์ฟเวอร์จะยังใช้วิธีค้นหาแบบเดิม (legacy discovery) สำหรับไคลเอนต์ในเครื่อง หากต้องการใช้การค้นหาตาม RFC 9728 ให้ระบุ URL ฐานแบบ HTTPS ที่เข้าถึงได้จากภายนอก โดยรวมพอร์ตและ prefix ของ proxy ถ้ามี แต่ไม่รวมพาธของ transport ส่วน HTTP ใช้ได้เฉพาะเมื่อทดสอบบน loopback นอกจากนี้ ชื่อโฮสต์ต้องเป็น ASCII (โดเมนที่มีอักขระภาษาอื่นให้ใช้ Punycode) และพาธต้องเป็น ASCII ที่เขียนตรงตัว โดยไม่มีการเข้ารหัสด้วยเครื่องหมายเปอร์เซ็นต์ ไม่มีส่วนของพาธที่เป็นจุด (`.` หรือ `..`) และไม่มีเครื่องหมายทับซ้ำกัน
+
+หากใช้ prefix เช่น `/team` ให้ส่งต่อเส้นทางค้นหา `/.well-known/` ที่ระดับรากโดยไม่แก้ไข และตัด `/team` ออกเมื่อส่งต่อ `/team/mcp` และ `/team/oauth/...` ให้ใช้ `/mcp` โดยไม่มีเครื่องหมายทับปิดท้าย เพื่อไม่ให้ proxy เปลี่ยนเส้นทาง สำหรับ SSE แบบเดิม ต้องกำหนดเส้นทางของปลายทางรับข้อความที่เซิร์ฟเวอร์แจ้งไว้ (ค่าเริ่มต้นคือ `/messages/`) ให้ไปยังเซิร์ฟเวอร์เดียวกันที่มีการป้องกันนี้ด้วย
+
+สำหรับ ChatGPT ให้คัดลอก **redirect URI สำหรับใช้งานจริง (production) ให้ตรงทุกตัวอักษร** จากหน้าจัดการเซิร์ฟเวอร์ MCP เนื่องจาก Windows-MCP ไม่ส่ง `iss` ในการตอบกลับการขอสิทธิ์ การเชื่อมต่อใหม่จึงมักใช้ `https://chatgpt.com/connector/oauth/{callback_id}`. ให้แทน ID ตัวอย่างในโค้ดของ CLI และ TOML ด้วยค่าจริง ส่วนการเชื่อมต่อเก่าอาจแสดง URI แบบคงที่ ให้อนุญาตเฉพาะ URI ที่แสดงสำหรับการเชื่อมต่อของคุณเท่านั้น อ่านเพิ่มเติมที่ [การยืนยันตัวตนของ OpenAI](https://developers.openai.com/plugins/build/auth) และ [ข้อควรพิจารณาด้านความปลอดภัย](SECURITY.md#oauth-access)
+
+- `--oauth-public-url` กำหนด `issuer` สาธารณะและ URL ฐานของปลายทางที่ส่งกลับใน metadata ของ `.well-known` และเฮดเดอร์ `WWW-Authenticate` และอนุญาตชื่อโฮสต์นั้นในการตรวจเฮดเดอร์ `Host` เมื่อ bind กับอินเทอร์เฟซแบบ loopback
+- `--oauth-allowed-redirect-uris` เพิ่ม redirect URI แบบ HTTPS ที่ต้องตรงกันทุกตัวอักษร นอกเหนือจาก URI `http(s)` แบบ loopback
+
 ใช้ auth key กับ OAuth พร้อมกันได้ โดยเซิร์ฟเวอร์ยอมรับทั้งสองแบบเป็น Bearer token ที่ถูกต้อง
 
 ### ไฟล์ตั้งค่า (`~/.windows-mcp/config.toml`)
@@ -598,8 +642,10 @@ ssl_keyfile  = "key.pem"
 [security]
 ip_allowlist        = ["192.168.1.0/24"]
 cors_origins        = ["https://my-client.example.com"]   # optional — browser CORS opt-in
-oauth_client_id     = "my-client"      # optional — enables OAuth 2.0 + PKCE
-oauth_client_secret = "my-secret"
+oauth_client_id             = "my-client"      # optional — enables OAuth 2.0 + PKCE
+oauth_client_secret         = "my-secret"
+oauth_public_url            = "https://mcp.example.com"  # optional — public base URL behind a reverse proxy
+oauth_allowed_redirect_uris = ["https://chatgpt.com/connector/oauth/example-callback-id"]  # optional — extra exact HTTPS redirect URIs
 
 [tools]
 exclude = ["PowerShell", "Registry"]   # disable specific tools
@@ -762,6 +808,8 @@ WINDOWS_MCP_EXCLUDE_PROCESSES=Code.exe,Cursor.exe
 
 นี่เป็นกลไกการยกเว้น ซึ่งช่วยบรรเทาปัญหา ไม่ใช่การแก้ปัญหา [#383](https://github.com/CursorTouch/Windows-MCP/issues/383) ให้หมดทุกรูปแบบ โดยจะข้ามเฉพาะโปรเซสที่คุณระบุ หน้าต่างที่มีปัญหาแต่ไม่ได้อยู่ในรายการก็ยังทำให้การเก็บข้อมูลค้างได้
 
+เมื่อ UI Automation ไล่อ่านองค์ประกอบลูกของเบราว์เซอร์ที่ใช้ Chromium (`chrome.exe`, `msedge.exe`, `brave.exe`) แล้ว เบราว์เซอร์จะเปิดระบบช่วยการเข้าถึงของเว็บ (web accessibility) ค้างไว้จนกว่าจะปิดเบราว์เซอร์ แม้ Windows-MCP จะปล่อยการอ้างอิงและปิดตัวไปแล้วก็ตาม ([#660](https://github.com/CursorTouch/Windows-MCP/issues/660)) คุณดูโหนดที่ทำงานอยู่และไคลเอนต์ UIA ที่เชื่อมต่ออยู่ได้ที่ `chrome://accessibility` หรือ `edge://accessibility` และเพิ่มชื่อไฟล์โปรแกรมของเบราว์เซอร์ลงใน `WINDOWS_MCP_EXCLUDE_PROCESSES` ได้หากไม่ต้องใช้ UI tree จากเบราว์เซอร์นั้น
+
 ### หน้าต่างของโปรแกรมที่เปิดเซิร์ฟเวอร์
 
 | ตัวแปร | ค่าเริ่มต้น | คำอธิบาย |
@@ -810,6 +858,8 @@ WINDOWS_MCP_EXCLUDE_PROCESSES=Code.exe,Cursor.exe
 | `WINDOWS_MCP_SSL_KEYFILE` | _(ไม่มี)_ | พาธของไฟล์คีย์ส่วนตัว TLS (.pem) สำหรับ HTTPS ต้องระบุคู่กับ `WINDOWS_MCP_SSL_CERTFILE` |
 | `WINDOWS_MCP_OAUTH_CLIENT_ID` | _(ไม่มี)_ | client ID ของ OAuth สำหรับ transport แบบ HTTP ต้องระบุคู่กับ `WINDOWS_MCP_OAUTH_CLIENT_SECRET` |
 | `WINDOWS_MCP_OAUTH_CLIENT_SECRET` | _(ไม่มี)_ | client secret ของ OAuth สำหรับ transport แบบ HTTP ต้องระบุคู่กับ `WINDOWS_MCP_OAUTH_CLIENT_ID` |
+| `WINDOWS_MCP_OAUTH_PUBLIC_URL` | _(ไม่มี)_ | URL ฐานสาธารณะแบบ HTTPS สำหรับการค้นหาของ OAuth (ใช้ HTTP ได้เฉพาะบน loopback) ใช้แทนแฟล็ก `--oauth-public-url` ของ CLI ได้ |
+| `WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS` | _(ไม่มี)_ | รายการ redirect URI แบบ HTTPS ที่อนุญาตเพิ่มสำหรับ OAuth นอกเหนือจาก URI แบบ loopback คั่นด้วยจุลภาค และต้องตรงกันทุกตัวอักษร ค่าว่างจะล้าง callback ที่เพิ่มไว้ ใช้แทนแฟล็ก `--oauth-allowed-redirect-uris` ของ CLI ได้ |
 | `WINDOWS_MCP_STATELESS_HTTP` | `false` | ตั้งเป็น `1`, `true`, `yes` หรือ `on` เพื่อรัน `streamable-http` โดยไม่เก็บสถานะการเชื่อมต่อ `Mcp-Session-Id` มีประโยชน์เมื่อต้องเชื่อมต่อใหม่หลังเริ่มเซิร์ฟเวอร์ใหม่ และเมื่อขยายระบบในแนวนอน |
 
 ### ข้อมูลการใช้งาน (Telemetry)
@@ -883,12 +933,12 @@ WINDOWS_MCP_EXCLUDE_PROCESSES=Code.exe,Cursor.exe
 - `Move`: ย้ายตัวชี้เมาส์หรือลาก (ตั้ง drag=True) ไปยังพิกัด หากต้องการให้การลากได้ผลแน่นอนทุกครั้ง ให้ตั้ง `from_loc=[x, y]` คู่กับ `drag=True` เพื่อกดที่จุดเริ่มที่ระบุและปล่อยที่ `loc` ในการเรียกเครื่องมือครั้งเดียว ส่วน `duration` ซึ่งไม่บังคับ จะเพิ่มการเคลื่อนที่ระหว่างทางแบบมีขอบเขตจำกัด การลากใช้ไม่ได้กับพื้นที่ของเชลล์ที่เป็น XAML เช่น ไทล์ในเมนู Start และปุ่มที่ปักหมุดบนแถบงาน เพราะส่วนเหล่านี้ไม่รับอินพุตเมาส์ที่จำลองขึ้น การลากจึงไม่เกิดผลใด ๆ โดยไม่มีการแจ้ง ทั้งที่การเรียกยังรายงานว่าสำเร็จ ให้ใช้คำสั่งในเมนูบริบทแทน (`Move to front`, `Move left`, `Move right` บนไทล์ในเมนู Start)
 - `Shortcut`: กดปุ่มลัดบนคีย์บอร์ด (`Ctrl+c`, `Alt+Tab` เป็นต้น)
 - `Wait`: หยุดรอตามจำนวนวินาทีที่ไม่ติดลบ ใช้เศษของวินาทีได้
-- `WaitFor`: รอจนกว่าข้อความ หน้าต่างที่ใช้งานอยู่ องค์ประกอบ หรือองค์ประกอบที่โฟกัสจะปรากฏ โดยตรวจสถานะของ UI ซ้ำ ๆ ภายในการเรียกเครื่องมือครั้งเดียว
+- `WaitFor`: รอจนกว่าข้อความ หน้าต่างที่ใช้งานอยู่ องค์ประกอบ หรือองค์ประกอบที่โฟกัสจะปรากฏ โดยตรวจสถานะของ UI ซ้ำ ๆ ภายในการเรียกเครื่องมือครั้งเดียว ใช้ `window_name` เพื่อจำกัดเงื่อนไขข้อความและองค์ประกอบไว้ที่หน้าต่างนั้น ซึ่งรวมถึงหน้าต่างเบื้องหลังที่ปกติจะไม่ถูกไล่อ่าน tree ส่วน `timeout` จะหยุดการอ่าน UI ที่ตอบสนองช้าด้วย โดยหยุดได้เร็วที่สุดหลังอ่านไปแล้ว 2 วินาที และข้อผิดพลาดจะบอกว่าอ่านได้เพียงบางส่วน
 - `ControlStatus`: อ่านว่าใครควบคุมเดสก์ท็อปอยู่ และต้องรอให้ผู้ใช้หยุดใช้งานอีกนานเท่าใด ใช้ `release=true` เพื่อสิ้นสุดการควบคุมของ AI เครื่องมือนี้ยังใช้ได้แม้การเรียกเครื่องมือใหม่จะถูกบล็อกเพราะผู้ใช้ดึงการควบคุมกลับ การควบคุมของ AI ไม่จำกัดเวลา เมื่อการเรียกที่ต้องผ่านด่านได้เดสก์ท็อปไปแล้ว เดสก์ท็อปจะอยู่กับ AI ต่อเนื่องระหว่างการเรียกแต่ละครั้ง จนกว่าเอเจนต์จะปล่อย ผู้ใช้จะดึงการควบคุมกลับ หรือเซิร์ฟเวอร์จะหยุดทำงาน ส่วน `idle_timeout_seconds` เป็นการตั้งค่าคนละเรื่อง คือหลังผู้ใช้ดึงเดสก์ท็อปกลับแล้ว AI จะควบคุมได้อีกก็ต่อเมื่อผู้ใช้ไม่ได้ใช้งานนานครบเวลานั้น และ `wait_seconds` คือเวลาที่เหลือ การตั้งค่าการควบคุมจะอ่านตอนเซิร์ฟเวอร์เริ่มทำงานและเปลี่ยนระหว่างทำงานไม่ได้ ให้ตั้งตามที่อธิบายใน [การควบคุมเดสก์ท็อป](#desktop-control) แล้วเริ่มเซิร์ฟเวอร์ใหม่ ระหว่างที่ AI ควบคุม จะมีขอบหน้าจอที่มองเห็นได้และแสงเรืองรอบเคอร์เซอร์พร้อมป้าย `AI` บอกว่าใครควบคุมอยู่ และการคลิกแต่ละครั้งของ AI จะแสดงวงแหวนที่ขยายออกชั่วครู่ตรงจุดที่คลิก การขยับเมาส์จริงมากพอหรือกด `Ctrl+Alt+Shift+Backspace` จะคืนการควบคุมให้ผู้ใช้ จนกว่าจะไม่มีการใช้งานครบ `idle_timeout_seconds` (ค่าเริ่มต้นคือ 10) ระหว่างจับภาพหน้าจอ ตัวบ่งชี้จะถูกซ่อนชั่วคราวและอินพุตจริงจะไม่ถูกบล็อก อินพุตจริงใด ๆ ในช่วงนี้จะดึงการควบคุมจาก AI ทันที แต่ `ControlStatus` อาจยังรายงานเป็น `ai` อยู่ชั่วครู่จนกว่าจะประมวลผลเหตุการณ์นั้นเสร็จ อินพุตเดสก์ท็อปที่ทำเป็นขั้น ๆ จะหยุดที่จุดตรวจถัดไป แต่คำสั่งภายนอกที่กำลังทำงานอยู่แล้ว (เช่น `PowerShell` หรือการเปิดแอปด้วย `App`) อาจทำงานต่อหลังผู้ใช้ดึงการควบคุมกลับ ด่านควบคุมนี้ไม่ยกเลิกโปรเซสและไม่ย้อนผลข้างเคียงที่เกิดขึ้นแล้ว เมื่อตรวจพบว่า hook ขัดข้อง ปุ่มคีย์บอร์ดและปุ่มเมาส์ที่จำลองการกดไว้จะถูกปล่อยแบบอะซิงโครนัส อินพุตจริงจึงอาจซ้อนกับปุ่มที่ AI ยังกดค้างอยู่ชั่วครู่ นอกจากนี้ Windows อาจถอด low-level hook ออกโดยไม่แจ้งโปรเซสนี้ การติดตั้ง hook ใหม่เป็นระยะช่วยลดช่วงเวลาที่ตรวจไม่พบนี้ แต่ไม่ได้ขจัดให้หมดไป การดึงการควบคุมกลับของผู้ใช้จึงเป็นกลไกแบบ best-effort ไม่ใช่ขอบเขตความปลอดภัยหรือการรับประกันว่าจะควบคุมได้แต่ผู้เดียว
   ไคลเอนต์ MCP 2026-07-28 แบบไม่มีเซสชันจะไม่ได้รับ log สถานะการควบคุมที่เซิร์ฟเวอร์ส่งออกมาเอง จึงควรเรียก `ControlStatus` เมื่อต้องการรู้ว่าใครควบคุมอยู่ในขณะนั้น
 - `DisplayInventory`: อ่านการจัดวางจอ พื้นที่ทำงาน DPI ที่มีผลจริง และข้อมูลอัตราส่วนการแสดงผล
 - `Screenshot`: จับภาพเดสก์ท็อปอย่างรวดเร็วโดยเน้นภาพเป็นหลัก พร้อมตำแหน่งเคอร์เซอร์ หน้าต่างที่ใช้งานอยู่และหน้าต่างที่เปิดอยู่ และรูปภาพ โดยข้ามการดึง UI tree เพื่อความเร็ว จึงควรเรียกเป็นอันดับแรกเมื่อต้องการดูภาพเป็นหลัก รองรับ `display=[0]` หรือ `display=[0,1]` ซึ่งใช้ลำดับของจอที่ใช้งานอยู่ใน Windows โดยเริ่มนับจากศูนย์ และ `region=[left, top, right, bottom]` (พิกัดพิกเซลบนเดสก์ท็อปเสมือน) เพื่อจับเฉพาะสี่เหลี่ยมนั้นแทนทั้งหน้าจอ ซึ่งใช้โทเค็นน้อยกว่าเมื่อรู้อยู่แล้วว่าบริเวณใดสำคัญ หากระบุทั้งสองอย่าง `region` มีผลเหนือ `display` และบริเวณที่ไม่ถูกต้องหรืออยู่นอกขอบเขตจะทำให้เกิดข้อผิดพลาด หลังจับภาพจะมีกรอบเรืองแสงสีส้มแดงปรากฏชั่วครู่ภายในบริเวณที่จับภาพเพื่อยืนยันให้เห็น (ตั้ง `WINDOWS_MCP_DISABLE_FLASH=1` เพื่อปิด)
-- `Snapshot`: เก็บสถานะเดสก์ท็อปแบบเต็ม สำหรับงานที่ต้องใช้ id ขององค์ประกอบที่โต้ตอบได้ บริเวณที่เลื่อนได้ หรือการดึงข้อมูลเบราว์เซอร์ด้วย `use_dom=True` รองรับ `use_vision=True` เพื่อแนบภาพหน้าจอ, `display=[0]` หรือ `display=[0,1]` ซึ่งใช้ลำดับของจอที่ใช้งานอยู่ใน Windows โดยเริ่มนับจากศูนย์ และ `region=[left, top, right, bottom]` (พิกัดพิกเซลบนเดสก์ท็อปเสมือน) เพื่อตรวจดูเฉพาะสี่เหลี่ยมนั้นแทนทั้งหน้าจอ หากระบุทั้งสองอย่าง `region` มีผลเหนือ `display` และบริเวณที่ไม่ถูกต้องหรืออยู่นอกขอบเขตจะทำให้เกิดข้อผิดพลาด
+- `Snapshot`: เก็บสถานะเดสก์ท็อปแบบเต็ม สำหรับงานที่ต้องใช้ id ขององค์ประกอบที่โต้ตอบได้ บริเวณที่เลื่อนได้ หรือการดึงข้อมูลเบราว์เซอร์ด้วย `use_dom=True` รองรับ `use_vision=True` เพื่อแนบภาพหน้าจอ, `display=[0]` หรือ `display=[0,1]` ซึ่งใช้ลำดับของจอที่ใช้งานอยู่ใน Windows โดยเริ่มนับจากศูนย์ และ `region=[left, top, right, bottom]` (พิกัดพิกเซลบนเดสก์ท็อปเสมือน) เพื่อตรวจดูเฉพาะสี่เหลี่ยมนั้นแทนทั้งหน้าจอ หากระบุทั้งสองอย่าง `region` มีผลเหนือ `display` และบริเวณที่ไม่ถูกต้องหรืออยู่นอกขอบเขตจะทำให้เกิดข้อผิดพลาด นอกจากนี้ ยังตั้ง `max_tree_elements` เพื่อเปลี่ยนจำนวนองค์ประกอบสูงสุดของการเก็บข้อมูลครั้งนั้นได้ (ค่าเริ่มต้นคือ 500 จาก `WINDOWS_MCP_MAX_TREE_ELEMENTS`)
 - `App`: เปิดแอปพลิเคชันด้วยชื่อในเมนู Start หรือระบุพาธของไฟล์โปรแกรมโดยตรง พร้อม argv ที่แยกเป็นรายการและ cwd (ไม่บังคับ) รวมถึงปรับขนาด ย้าย และสลับหน้าต่าง
 - `PowerShell`: เรียกใช้คำสั่ง PowerShell
 - `FileSystem`: อ่าน เขียน คัดลอก ย้าย ลบ แสดงรายการ ค้นหา และดูข้อมูลของไฟล์และไดเรกทอรี
@@ -951,6 +1001,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — ผู้สร้าง
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — ผู้ดูแล
+- [@CJstate](https://github.com/CJstate) — ผู้ดูแล
+- [@thirawat27](https://github.com/thirawat27) — ผู้ดูแล
 
 ## 👥 ผู้ร่วมพัฒนา
 

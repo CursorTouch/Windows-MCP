@@ -22,7 +22,7 @@ from windows_mcp.uia import (
     from_com_error,
     is_timeout_exception,
 )
-from typing import Optional, Any
+from typing import Any, Callable, Optional
 import logging
 
 logger = logging.getLogger(__name__)
@@ -154,6 +154,42 @@ class CacheRequestFactory:
         )
         return cache_request
 
+
+def leave_out_offscreen(cache_request: CacheRequest, out_of_time: Callable[[], bool]) -> None:
+    """
+    Make get_cached_children() leave out the off-screen elements that the tree walk ignores.
+
+    A long page has thousands of them, and the walk made one call for the children of each.
+    UI Automation puts the children of an element that is left out in its place, so one that
+    is on screen is still found.
+
+    The walk does use a few off-screen elements, and they stay: text fields and list items
+    (see `is_visible` in tree_traversal()) and the root of a page.
+
+    Args:
+        cache_request: The request for children. It stays as it is if UI Automation doesn't
+            accept the filter.
+        out_of_time: Asked after a timeout. If it returns True, get_cached_children() doesn't try
+            again without the filter.
+    """
+    try:
+        every_child = cache_request.TreeFilter
+        used = CreatePropertyCondition(PropertyId.IsOffscreenProperty, False)
+        for property_id, value in (
+            (PropertyId.ControlTypeProperty, ControlType.EditControl),
+            (PropertyId.ControlTypeProperty, ControlType.ListItemControl),
+            (PropertyId.AutomationIdProperty, "RootWebArea"),
+        ):
+            used = CreateOrCondition(used, CreatePropertyCondition(property_id, value))
+        cache_request.TreeFilter = CreateAndCondition(every_child, used)
+    except Exception as e:
+        logger.debug(f"Could not leave out off-screen elements: {e}")
+        return
+    cache_request.every_child = every_child
+    cache_request.out_of_time = out_of_time
+    cache_request.leaves_out_offscreen = True
+
+
 class CachedControlHelper:
     """Helper class for working with cached controls."""
     
@@ -193,6 +229,9 @@ class CachedControlHelper:
             node: The parent control
             cache_request: Optional custom cache request. If None, uses tree traversal cache.
         
+        If the request leaves out off-screen elements and fails, all children are read instead.
+        After a timeout, that is one more call, and only if there is time left for it.
+        
         Returns:
             List of children with cached properties
         """
@@ -229,6 +268,22 @@ class CachedControlHelper:
             return children
             
         except Exception as e:
+            if getattr(cache_request, "leaves_out_offscreen", False) is True and not (
+                is_timeout_exception(e) and cache_request.out_of_time()
+            ):
+                # Such a call goes through all off-screen elements below the node. There can be too
+                # many for one call, or it can meet one that has just gone. Neither says anything
+                # about the node itself.
+                logger.debug(f"Failed to leave out off-screen elements, reading all children: {e}")
+                if is_uia_dead_element_error(e):
+                    every_child_request = cache_request.Clone()
+                    every_child_request.TreeFilter = cache_request.every_child
+                    return CachedControlHelper.get_cached_children(node, every_child_request)
+                # Don't try it again in this window.
+                cache_request.TreeFilter = cache_request.every_child
+                cache_request.leaves_out_offscreen = False
+                return CachedControlHelper.get_cached_children(node, cache_request)
+
             if is_uia_dead_element_error(e):
                 logger.debug("UIA element is no longer available; pruning stale subtree")
                 return []

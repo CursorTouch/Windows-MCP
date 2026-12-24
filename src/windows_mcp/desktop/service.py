@@ -2,12 +2,14 @@ from windows_mcp.desktop.utils import (
     as_bool,
     find_app_name,
     find_window_title,
+    is_program_file,
+    is_shared_file,
     normalize_window_title,
     repair_surrogates,
     resolve_known_folder_guid_path,
 )
-from windows_mcp.powershell.utils import ps_quote
 from windows_mcp.powershell import PowerShellExecutor
+from windows_mcp.powershell.service import _prepare_env
 from windows_mcp.vdm.core import (
     get_all_desktops,
     get_current_desktop,
@@ -35,13 +37,19 @@ from windows_mcp.desktop.control import ControlBlocked, get_controller
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from itertools import pairwise
 from locale import getpreferredencoding
 from typing import Literal
 from markdownify import MarkdownConverter
 from fuzzywuzzy import process
 from time import sleep, time, perf_counter
-from psutil import Process
+from psutil import Process, pid_exists
+from win32com.shell import shell, shellcon
+import comtypes.client
+import pywintypes
 import math
 import win32process
 import win32api
@@ -51,8 +59,8 @@ import requests
 import logging
 import random
 import ctypes
+import ctypes.wintypes
 import codecs
-import csv
 import re
 import os
 import io
@@ -277,6 +285,36 @@ def markdownify(html: str) -> str:
     return _PageConverter().convert(html)
 
 
+def _shell_application():
+    """Return the Shell.Application COM object.
+
+    Not through win32com.client: importing that reads a cache in %TEMP%, and a damaged
+    one stops the import or prints to stdout, which stdio clients read as JSON-RPC.
+    """
+    return comtypes.client.CreateObject("Shell.Application", dynamic=True)
+
+
+@contextmanager
+def _repaired_process_environment() -> Iterator[None]:
+    """Let a program started by the shell inherit the environment a PowerShell command gets.
+
+    ShellExecuteEx takes no environment, it passes on that of this process. So the
+    process has the repaired one, without PYTHONHOME (#350), only while the call runs.
+    os.environ keeps its values: the server's own settings and libraries must not
+    suddenly see, for example, the proxy variables of the user.
+    """
+    repaired = _prepare_env()
+    inherited = {name: os.environ.get(name) for name in {*os.environ, *repaired}}
+    changed = [name for name, value in inherited.items() if repaired.get(name) != value]
+    try:
+        for name in changed:
+            win32api.SetEnvironmentVariable(name, repaired.get(name))
+        yield
+    finally:
+        for name in changed:
+            win32api.SetEnvironmentVariable(name, inherited[name])
+
+
 class Desktop:
     def __init__(self):
         self.encoding = getpreferredencoding()
@@ -391,6 +429,7 @@ class Desktop:
                 other_windows_handles.discard(active_window_handle)
             tree_active_window_handle = active_window_handle
             covered_windows: dict[int, str] = {}
+            background_browsers: dict[int, str] = {}
             if screenshot_region:
                 active_window_in_region = (
                     self._filter_window_to_region(active_window, screenshot_region) is not None
@@ -407,8 +446,34 @@ class Desktop:
                         continue
                     if self._is_window_covered(clipped_window, window_boxes):
                         covered_windows[window.handle] = window.name
+                    elif window.is_browser and not use_dom:
+                        background_browsers[window.handle] = window.name
                     else:
                         other_windows_handles.add(window.handle)
+                # A focused window that isn't listed as an app, such as a dialog, is still read.
+                if (
+                    active_window_in_region
+                    and active_window.is_browser
+                    and active_window_handle in windows_handles
+                    and not use_dom
+                ):
+                    background_browsers[active_window_handle] = active_window.name
+                    tree_active_window_handle = None
+                if background_browsers:
+                    # Reading a browser keeps it slower until it is restarted (#660), so read
+                    # only one that is in front in an area the call asks for.
+                    app_windows = [w for w in listed_windows if w.handle in windows_handles]
+                    for area in self._capture_areas(
+                        capture_rect, None if region_rect else display_indices, displays
+                    ):
+                        front = self._front_window(app_windows, area, covered_windows)
+                        if front is None or front.handle not in background_browsers:
+                            continue
+                        del background_browsers[front.handle]
+                        if front.handle == active_window_handle:
+                            tree_active_window_handle = front.handle
+                        else:
+                            other_windows_handles.add(front.handle)
             if tree_window_name is not None:
                 # Walk the windows the caller asked about rather than the focused one.
                 # WaitFor uses this so a condition can match a background window, which
@@ -429,6 +494,7 @@ class Desktop:
                 )
                 for window in matching_windows:
                     covered_windows.pop(window.handle, None)
+                    background_browsers.pop(window.handle, None)
                 if matching_windows:
                     primary = matching_windows[0]
                     tree_active_window_handle = primary.handle
@@ -446,6 +512,7 @@ class Desktop:
                 max_tree_elements=max_tree_elements,
             )
             tree_state.covered_windows = covered_windows
+            tree_state.background_browsers = background_browsers
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
                 failed_set = set(tree_state.failed_handles)
@@ -621,55 +688,29 @@ class Desktop:
         return uia.GetCursorPos()
 
     def get_apps_from_start_menu(self) -> dict[str, str]:
-        """Get installed apps. Tries Get-StartApps first, falls back to shortcut scanning."""
-        command = "Get-StartApps | ConvertTo-Csv -NoTypeInformation"
-        apps_info, status = PowerShellExecutor.execute_command(command)
-
-        apps: dict[str, str] = {}
-        if status == 0 and apps_info and apps_info.strip():
-            try:
-                reader = csv.DictReader(io.StringIO(apps_info.strip()))
-                apps = {
-                    row.get("Name", "").lower(): row.get("AppID", "")
-                    for row in reader
-                    if row.get("Name") and row.get("AppID")
-                }
-            except Exception as e:
-                logger.warning(f"Error parsing Get-StartApps output: {e}")
-
+        """Get installed apps from the AppsFolder, falling back to shortcut scanning."""
+        apps = self._get_apps_folder_display_names()
         if not apps:
             # Fallback: scan Start Menu shortcut folders (works on all Windows versions)
-            logger.info("Get-StartApps unavailable, falling back to Start Menu folder scan")
+            logger.info("AppsFolder unavailable, falling back to Start Menu folder scan")
             apps = self._get_apps_from_shortcuts()
-
-        # AppsFolder supplies the display name rendered for the current Windows locale.
-        for name, appid in self._get_apps_folder_display_names().items():
-            apps.setdefault(name, appid)
         return apps
 
     def _get_apps_folder_display_names(self) -> dict[str, str]:
         """Return localized Start Menu display names mapped to AppUserModelIDs."""
-        command = (
-            "(New-Object -ComObject Shell.Application)."
-            "NameSpace('shell:::{4234d49b-0245-4df3-b780-3893943456e1}').Items() "
-            "| Select-Object Name,@{n='AppID';e={$_.Path}} | ConvertTo-Csv -NoTypeInformation"
-        )
-        apps_info, status = PowerShellExecutor.execute_command(command)
-
-        if status == 0 and apps_info and apps_info.strip():
-            try:
-                reader = csv.DictReader(io.StringIO(apps_info.strip()))
-                return {
-                    row.get("Name", "").lower(): row.get("AppID", "")
-                    for row in reader
-                    if row.get("Name") and row.get("AppID")
-                }
-            except Exception as e:
-                logger.warning(f"Error parsing AppsFolder display names: {e}")
+        try:
+            folder = _shell_application().NameSpace(
+                "shell:::{4234d49b-0245-4df3-b780-3893943456e1}"
+            )
+            return {
+                item.Name.lower(): item.Path for item in folder.Items() if item.Name and item.Path
+            }
+        except Exception as e:
+            logger.warning(f"Error reading AppsFolder display names: {e}")
         return {}
 
     def _get_apps_from_shortcuts(self) -> dict[str, str]:
-        """Scan Start Menu folders for .lnk shortcuts as a fallback for Get-StartApps."""
+        """Scan Start Menu folders for .lnk shortcuts as a fallback for the AppsFolder."""
         import glob
 
         apps = {}
@@ -728,10 +769,9 @@ class Desktop:
         if not window_list:
             return None, f"No windows found on the desktop.{self._host_windows_suffix()}"
 
-        titles = [window.name for window in window_list]
-        browser_titles = {window.name for window in window_list if window.is_browser}
-        title = find_window_title(name, titles, browser_titles)
-        if title is None:
+        window = self._match_window(name, window_list)
+        if window is None:
+            titles = [window.name for window in window_list]
             message = f"Application {name.title()} not found."
             similar = process.extractBests(
                 name, list(dict.fromkeys(titles)), score_cutoff=70, limit=3
@@ -740,8 +780,96 @@ class Desktop:
                 listed = ", ".join(f"'{window_title}'" for window_title, _ in similar)
                 message += f" Similar windows: {repair_surrogates(listed)}."
             return None, message + self._host_windows_suffix()
+        return window, ""
+
+    @staticmethod
+    def _match_window(
+        name: str, windows: list[Window], program_only: bool = False
+    ) -> Window | None:
+        """Return the window that *name* means, as find_window_title decides, or None."""
+        titles = [window.name for window in windows]
+        browser_titles = {window.name for window in windows if window.is_browser}
+        title = find_window_title(name, titles, browser_titles, program_only)
         # Windows can have the same title. The list is in z-order, so this is the front one.
-        return window_list[titles.index(title)], ""
+        return None if title is None else windows[titles.index(title)]
+
+    @staticmethod
+    def _is_window_of(window: Window, name: str) -> bool:
+        """Tell by its process whether *window* is a main window of the program *name*.
+
+        A loading screen is not: it usually has neither a title bar nor a border to resize it.
+        """
+        file_name = _window_process_name(window.handle) or ""
+        if not window.name or not is_program_file(file_name, name) or is_shared_file(file_name):
+            return False
+        style = uia.GetWindowLong(window.handle, win32con.GWL_STYLE)
+        has_title_bar = style & win32con.WS_CAPTION == win32con.WS_CAPTION
+        return bool(has_title_bar or style & win32con.WS_THICKFRAME)
+
+    def _wait_for_launched_window(
+        self,
+        name: str,
+        pid: int,
+        open_before: set[int],
+        front_before: int,
+        new_window_time: float = 3.0,
+        timeout: float = 10.0,
+    ) -> int | None:
+        """Return the handle of the window that launching *name* opened or brought back.
+
+        Args:
+            name: The program that was launched.
+            pid: The process that the launch started, or 0 if it is not known.
+            open_before: The handles of the windows open before the launch.
+            front_before: The handle of the window in front before the launch, or 0.
+            new_window_time: Seconds to wait for a new window before one that the program
+                had open already counts.
+            timeout: Seconds to wait for any window.
+        """
+        start = perf_counter()
+        while True:
+            waited = perf_counter() - start
+            windows, _ = self.get_windows()
+            for window in windows:
+                if pid and window.process_id == pid:
+                    return window.handle
+
+            # Store apps have no process ID here, and some programs hand over to another
+            # process: look for the window by its title.
+            front = win32gui.GetForegroundWindow()
+            changed = [
+                window
+                for window in windows
+                if window.handle not in open_before
+                or (window.handle == front and front_before and front != front_before)
+            ]
+            window = self._match_window(name, changed)
+            # A program that is open already can still open a second window, and one whose
+            # process is running has yet to open its own.
+            if window is None and (
+                waited >= timeout or (waited >= new_window_time and not (pid and pid_exists(pid)))
+            ):
+                # A window that was there already only counts if it is one of the program: a
+                # page or a file with the name in its title says nothing about the launch. The
+                # process tells for titles that go on after the name, such as "Adobe Photoshop
+                # 2026".
+                window = self._match_window(name, windows, program_only=True) or self._match_window(
+                    name,
+                    [
+                        w
+                        for w in windows
+                        if is_program_file(_window_process_name(w.handle) or "", name)
+                    ],
+                )
+                if window is None:
+                    # Some titles never have the name, such as "Band - Song" of Spotify. Then the
+                    # process is enough for a window that this launch opened or brought back.
+                    window = next((w for w in changed if self._is_window_of(w, name)), None)
+            if window is not None:
+                return window.handle
+            if waited >= timeout:
+                return None
+            sleep(0.25)
 
     def _host_windows_suffix(self) -> str:
         """Return the "Not listed" note to add when a window could not be found by name.
@@ -801,29 +929,21 @@ class Desktop:
     ):
         match mode:
             case "launch":
+                open_before = set(self.get_controls_handles())
+                front_before = win32gui.GetForegroundWindow()
                 response, status, pid = self.launch_app(name)
                 if status != 0:
                     return response
 
-                # Smart wait using UIA Exists (avoids manual Python loops)
-                window = None
-                if pid > 0:
-                    by_pid = uia.WindowControl(ProcessId=pid)
-                    if by_pid.Exists(maxSearchSeconds=10):
-                        window = by_pid
-
-                if window is None:
-                    # Fallback: Regex search for the window title
-                    safe_name = re.escape(name)
-                    by_name = uia.WindowControl(RegexName=f"(?i).*{safe_name}.*")
-                    if by_name.Exists(maxSearchSeconds=10):
-                        window = by_name
-
-                if window is None:
-                    return f"Launching {name.title()} sent, but window not detected yet."
+                handle = self._wait_for_launched_window(name, pid, open_before, front_before)
+                if handle is None:
+                    return (
+                        f"Launching {name.title()} sent, but window not detected yet."
+                        f"{self._host_windows_suffix()}"
+                    )
                 # Windows may open the new window behind the current foreground window. Say so:
                 # the next Click or Type would otherwise reach whatever is in front of it.
-                if not self._wait_until_foreground(window.NativeWindowHandle):
+                if not self._wait_until_foreground(handle):
                     return (
                         f"{name.title()} launched, but its window is not in the foreground. "
                         f'Use App(mode="switch", name="{name}") before typing or clicking.'
@@ -844,13 +964,11 @@ class Desktop:
 
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""
-        safe_app_id = ps_quote(app_id)
-        command = (
-            f"$folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder'); "
-            f"if ($folder) {{ [bool]$folder.ParseName({safe_app_id}) }} else {{ $false }}"
-        )
-        response, status = PowerShellExecutor.execute_command(command)
-        return status == 0 and response.strip().lower() == "true"
+        try:
+            folder = _shell_application().NameSpace("shell:AppsFolder")
+            return folder is not None and folder.ParseName(app_id) is not None
+        except Exception:
+            return False
 
     def launch_app(self, name: str) -> tuple[str, int, int]:
         apps_map = self.get_apps_from_start_menu()
@@ -865,23 +983,33 @@ class Desktop:
         if appid is None:
             return (f"{name.title()} not found in start menu.", 1, 0)
 
-        pid = 0
         if os.path.exists(appid) or "\\" in appid:
-            exe_path = resolve_known_folder_guid_path(appid)
-            safe_exe_path = ps_quote(exe_path)
-            command = f"Start-Process {safe_exe_path} -PassThru | Select-Object -ExpandProperty Id"
-            response, status = PowerShellExecutor.execute_command(command)
-            if status == 0 and response.strip().isdigit():
-                pid = int(response.strip())
+            target = resolve_known_folder_guid_path(appid)
+        elif self._check_app_exists(appid):
+            target = f"shell:AppsFolder\\{appid}"
         else:
-            if not self._check_app_exists(appid):
-                return (f"Invalid app identifier: {appid}", 1, 0)
+            return (f"Invalid app identifier: {appid}", 1, 0)
 
-            safe = ps_quote(f"shell:AppsFolder\\{appid}")
-            command = f"Start-Process {safe}"
-            response, status = PowerShellExecutor.execute_command(command)
+        try:
+            with _repaired_process_environment():
+                info = shell.ShellExecuteEx(
+                    # The UIA worker has no message loop, so the launch must finish
+                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
+                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
+                    | shellcon.SEE_MASK_FLAG_NO_UI
+                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
+                    lpFile=target,
+                    lpDirectory=os.path.expanduser("~"),
+                    nShow=win32con.SW_SHOWNORMAL,
+                )
+        except pywintypes.error as e:
+            return (f"Failed to launch {name.title()}: {e.strerror}", 1, 0)
 
-        return response, status, pid
+        pid = 0
+        if info["hProcess"]:
+            pid = win32process.GetProcessId(info["hProcess"])
+            info["hProcess"].Close()
+        return ("", 0, pid)
 
     @staticmethod
     def _window_pid(handle: int) -> int:
@@ -1839,6 +1967,64 @@ class Desktop:
             return True
         return not name and len(element.GetChildren()) == 0
 
+    @staticmethod
+    def _whole_window_title(hwnd: int) -> str:
+        user32 = ctypes.windll.user32
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buffer, length + 1)
+        return buffer.value
+
+    @staticmethod
+    def _is_cloaked(hwnd: int) -> bool:
+        """Whether Windows keeps the window off the screen although it is visible."""
+        DWMWA_CLOAKED = 14
+        cloaked = ctypes.c_int(0)
+        result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            ctypes.c_void_p(hwnd), DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+        )
+        return result == 0 and cloaked.value != 0
+
+    @staticmethod
+    def visible_window_titles() -> list[str]:
+        """Titles of the visible top-level windows, on any virtual desktop.
+
+        Read with EnumWindows rather than the UI tree, so dialogs and message
+        boxes count even where get_windows leaves them out, and no tree capture
+        is needed. A window missed here reads as closed, so only these are left
+        out: this server's own overlays, the windows of the program that launched
+        it (a terminal title can quote the title waited for), and windows that are
+        cloaked on the current desktop, such as Windows Input Experience. A window
+        on another virtual desktop is cloaked too, but it is open, so a cloaked
+        window whose desktop is unknown stays in the list. The desktop alone
+        decides nothing, as it can answer false for a window just opened.
+        Each title is read whole (pywin32's GetWindowText stops at 511 characters).
+        """
+        titles: list[str] = []
+        own_pid = os.getpid()
+
+        def callback(hwnd, _):
+            try:
+                if (
+                    win32gui.IsWindowVisible(hwnd)
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] != own_pid
+                    and not is_host_window(hwnd)
+                    and not (
+                        Desktop._is_cloaked(hwnd)
+                        and is_window_on_current_desktop(hwnd, default=False)
+                    )
+                    and (title := Desktop._whole_window_title(hwnd))
+                ):
+                    titles.append(title)
+            except Exception:
+                pass
+            return True
+
+        win32gui.EnumWindows(callback, None)
+        return titles
+
     def get_controls_handles(self, optimized: bool = False) -> list[int]:
         handles = []
         own_pid = os.getpid()
@@ -2461,6 +2647,79 @@ class Desktop:
             return False
         return True
 
+    @classmethod
+    def _capture_areas(
+        cls,
+        capture_rect: uia.Rect,
+        display_indices: list[int] | None,
+        displays: list[uia.DisplayInfo],
+    ) -> list[BoundingBox]:
+        """Return the part of the captured rectangle on each display.
+
+        ``display_indices`` leaves out a display that only lies between two selected ones.
+        """
+        capture_box = cls._rect_to_bounding_box(capture_rect)
+        areas = [
+            cls._clip_bounding_box_to_region(cls._rect_to_bounding_box(display.rect), capture_box)
+            for display in displays
+            if display_indices is None or display.index in display_indices
+        ]
+        return [area for area in areas if area is not None] or [capture_box]
+
+    def _front_window(
+        self, windows: list[Window], area: BoundingBox, covered_windows: dict[int, str]
+    ) -> Window | None:
+        """Return the topmost of ``windows`` in ``area``, except for the covered ones.
+
+        Only ``windows`` can hide each other here, not the taskbar or a host window.
+        """
+        window_boxes = {window.handle: window.bounding_box for window in windows}
+        for window in sorted(windows, key=lambda window: window.depth):
+            if window.handle in covered_windows:
+                continue
+            frame = self._visible_frame(window)
+            visible = None if frame is None else self._clip_bounding_box_to_region(frame, area)
+            if visible is None:
+                continue
+            if not self._is_window_covered(replace(window, bounding_box=visible), window_boxes):
+                return window
+        return None
+
+    @staticmethod
+    def _visible_frame(window: Window) -> BoundingBox | None:
+        """Return where the window is drawn, or None if it isn't.
+
+        The bounding box also has the invisible borders to resize the window. Those of a
+        maximized window reach into the next display.
+        """
+        try:
+            if Desktop._is_cloaked(window.handle):
+                return None
+            if win32gui.GetWindowLong(window.handle, win32con.GWL_EXSTYLE) & (
+                win32con.WS_EX_TRANSPARENT
+            ):
+                return None  # An overlay that clicks go through.
+            DWMWA_EXTENDED_FRAME_BOUNDS = 9
+            rect = ctypes.wintypes.RECT()
+            result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                ctypes.c_void_p(window.handle),
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                ctypes.byref(rect),
+                ctypes.sizeof(rect),
+            )
+            if result == 0 and rect.right > rect.left and rect.bottom > rect.top:
+                return BoundingBox(
+                    left=rect.left,
+                    top=rect.top,
+                    right=rect.right,
+                    bottom=rect.bottom,
+                    width=rect.right - rect.left,
+                    height=rect.bottom - rect.top,
+                )
+        except Exception:
+            logger.debug("Could not read where window %s is drawn", window.handle, exc_info=True)
+        return window.bounding_box
+
     def _filter_windows_to_region(self, windows: list[Window], region: BoundingBox) -> list[Window]:
         filtered_windows: list[Window] = []
         for window in windows:
@@ -2595,4 +2854,5 @@ class Desktop:
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
             covered_windows=dict(tree_state.covered_windows),
+            background_browsers=dict(tree_state.background_browsers),
         )

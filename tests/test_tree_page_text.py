@@ -11,6 +11,7 @@ and the text of a plain button is not in the tree. A letter is 10 pixels wide.
 """
 
 from _ctypes import COMError
+from collections.abc import Callable
 from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import MagicMock
@@ -260,6 +261,24 @@ def test_text_comes_with_the_children_of_the_page(monkeypatch: pytest.MonkeyPatc
         id(window.document): PAGE_REQUEST,
         id(group): PAGE_REQUEST,
     }
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_offscreen_elements_of_the_page_are_left_out(
+    monkeypatch: pytest.MonkeyPatch, works: bool
+) -> None:
+    """The page has its own request. It isn't tried there if it already failed in the window."""
+    asked = []
+
+    def leave_out(request: SimpleNamespace, out_of_time: Callable[[], bool]) -> None:
+        asked.append(request)
+        monkeypatch.setattr(request, "leaves_out_offscreen", works, raising=False)
+
+    monkeypatch.setattr(tree_service, "leave_out_offscreen", leave_out)
+
+    _capture(monkeypatch, _electron_window(_text("On deck", 0, 0)))
+
+    assert asked == ([WINDOW_REQUEST, PAGE_REQUEST] if works else [WINDOW_REQUEST])
 
 
 def test_names_of_listed_controls_are_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
