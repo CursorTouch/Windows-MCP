@@ -375,3 +375,67 @@ def test_small_batch_does_not_rewake_worker(monkeypatch):
         owner._events.put_nowait(("key",))
     control_worker.run_control_worker(owner, lambda: True)
     assert wake.signals == 0
+
+
+def test_a_missing_monitor_is_started_once_a_desktop_exists(monkeypatch):
+    owner, clock, wake = worker_fixture(monkeypatch, limit=3)
+    owner._thread = None
+    calls = []
+
+    def ensure():
+        calls.append(True)
+        owner._thread = SimpleNamespace(is_alive=lambda: True)
+        owner._thread_beat = clock[0]
+        return True
+
+    monkeypatch.setattr(owner, "_ensure_monitor", ensure)
+
+    control_worker.run_control_worker(owner, lambda: True)
+
+    assert calls == [True]
+
+
+def test_a_failed_monitor_start_keeps_control_unavailable(monkeypatch):
+    owner, _, _ = worker_fixture(monkeypatch, limit=3)
+    owner._thread = None
+    monkeypatch.setattr(owner, "_ensure_monitor", lambda: False)
+
+    control_worker.run_control_worker(owner, lambda: True)
+
+    assert owner._state == "unavailable"
+
+
+def test_locked_start_checks_the_desktop_once_per_fault_interval(monkeypatch):
+    owner, clock, wake = worker_fixture(monkeypatch, limit=6)
+    owner._thread = None
+    owner._emergency = True
+    owner._fail_reason = "No active interactive desktop for physical input control"
+    samples = []
+
+    def desktop():
+        samples.append(clock[0])
+        return False
+
+    control_worker.run_control_worker(owner, desktop)
+
+    assert len(samples) >= 2
+    assert all(b - a >= control_worker._FAULT_INTERVAL - 1e-8 for a, b in zip(samples, samples[1:]))
+    assert all(wait <= control_worker._FAULT_INTERVAL + 0.001 for wait in wake.waits[1:])
+
+
+def test_failed_monitor_start_retries_once_per_fault_interval(monkeypatch):
+    owner, clock, wake = worker_fixture(monkeypatch, limit=6)
+    owner._thread = None
+    attempts = []
+
+    def ensure():
+        attempts.append(clock[0])
+        owner._fail_open()
+        return False
+
+    monkeypatch.setattr(owner, "_ensure_monitor", ensure)
+    control_worker.run_control_worker(owner, lambda: True)
+
+    assert len(attempts) >= 2
+    assert all(b - a >= control_worker._FAULT_INTERVAL - 1e-8 for a, b in zip(attempts, attempts[1:]))
+    assert all(wait <= control_worker._FAULT_INTERVAL + 0.001 for wait in wake.waits[1:])

@@ -14,6 +14,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 import psutil
 
+from windows_mcp.desktop.utils import repair_surrogates
+
 __all__ = [
     "run_with_graceful_timeout",
     "ps_quote",
@@ -50,21 +52,34 @@ def ps_quote_for_xml(value: str) -> str:
 _CLIXML_MARKER = "#< CLIXML"
 _CLIXML_DOCUMENT = re.compile(r"<Objs\b.*?</Objs>", re.DOTALL)
 _CLIXML_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+# What a PowerShell console prints before the message of these records. Unlike
+# the lines of an error, their serialized text has neither this nor a line break.
+_CLIXML_LABELS = {"warning": "WARNING: ", "verbose": "VERBOSE: ", "debug": "DEBUG: "}
+# PowerShell 7 colors the errors it serializes even when NO_COLOR is set.
+_ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _clixml_unescape(text: str) -> str:
-    # PowerShell writes characters XML cannot hold (CR, LF, other controls) as
-    # _xHHHH_, and a literal "_x" as _x005F_x.
-    return _CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    # PowerShell escapes UTF-16 code units as _xHHHH_ and a literal "_x" as
+    # _x005F_x. Unescape once, then combine any surrogate pairs.
+    return repair_surrogates(_CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text))
+
+
+def _clixml_record(node: ElementTree.Element) -> str:
+    """Return a string record as a PowerShell console would print it, without colors."""
+    text = _ANSI_COLOR.sub("", _clixml_unescape(node.text or ""))
+    label = _CLIXML_LABELS.get(node.get("S", ""))
+    return f"{label}{text}\r\n" if label else text
 
 
 def decode_clixml(text: str) -> str:
     """Return the text of PowerShell stream records in *text* if it is CLIXML.
 
-    Keeps the string records (error, warning, verbose, debug) in order, drops
-    progress records such as "Preparing modules for first use.", and keeps any
-    plain text around the documents. Text that is not CLIXML, or a document
-    that does not parse, is returned unchanged.
+    Keeps the string records (error, warning, verbose, debug) in order, one per
+    line and labeled as in a console, drops progress records such as "Preparing
+    modules for first use.", and keeps any plain text around the documents.
+    Text that is not CLIXML, or a document that does not parse, is returned
+    unchanged.
     """
     if _CLIXML_MARKER not in text:
         return text
@@ -74,11 +89,7 @@ def decode_clixml(text: str) -> str:
             root = ElementTree.fromstring(match.group(0))
         except ElementTree.ParseError:
             return match.group(0)
-        return "".join(
-            _clixml_unescape(node.text or "")
-            for node in root
-            if node.tag.rpartition("}")[2] == "S"
-        )
+        return "".join(_clixml_record(node) for node in root if node.tag.rpartition("}")[2] == "S")
 
     text = text.replace(_CLIXML_MARKER + "\r\n", "", 1).replace(_CLIXML_MARKER, "", 1)
     return _CLIXML_DOCUMENT.sub(records, text)

@@ -113,6 +113,24 @@ class TestRegistrySet:
         cmd = mock_exec.call_args[0][0]
         assert "-Value ([string[]]@('a','it''s','c')) -Type MultiString" in cmd
 
+    @pytest.mark.parametrize("separator", ["\x0c", "\x1d", "\x85", "\u2028", "\u2029"])
+    def test_multistring_splits_only_at_line_breaks(self, separator):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            registry.set_value(
+                path="HKCU:\\Test", name="K", value=f"a{separator}b\nc\n", reg_type="MultiString"
+            )
+        cmd = mock_exec.call_args[0][0]
+        assert f"-Value ([string[]]@('a{separator}b','c')) -Type MultiString" in cmd
+
+    @pytest.mark.parametrize(
+        ("value", "items"), [("", ""), ("a\n\n", "'a',''"), ("a\rb", "'a','b'")]
+    )
+    def test_multistring_keeps_empty_items_and_bare_carriage_returns(self, value, items):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            registry.set_value(path="HKCU:\\Test", name="K", value=value, reg_type="MultiString")
+        cmd = mock_exec.call_args[0][0]
+        assert f"-Value ([string[]]@({items})) -Type MultiString" in cmd
+
     def test_creates_key_if_missing(self):
         with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
             registry.set_value(path="HKCU:\\Software\\NewKey", name="Val", value="1")
@@ -233,7 +251,7 @@ class TestRegistryLiteralPath:
     def test_list(self):
         cmd = self._command(registry.list_key)
         self._assert_literal(cmd)
-        assert f"Get-ChildItem -LiteralPath {ps_quote(self.PATH)}" in cmd
+        assert f"Get-Item -LiteralPath {ps_quote(self.PATH)}" in cmd
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="writes the Windows registry")
@@ -383,3 +401,134 @@ class TestRegistryDeleteDefaultAndWildcardValueName:
         assert registry.delete_entry(path=key, name="*").startswith(
             "Error deleting registry value:"
         )
+
+
+class TestRegistryHivePaths:
+    """A hive without the drive colon ("HKCU\\Software") is a relative file system
+    path to PowerShell: get and list read a file or nothing, and set creates
+    directories named after the key under the working directory."""
+
+    @pytest.mark.parametrize(
+        "path, expected",
+        [
+            ("HKCU\\Software\\WindowsMCPTest", "HKCU:\\Software\\WindowsMCPTest"),
+            ("hklm\\SOFTWARE\\Microsoft", "HKLM:\\SOFTWARE\\Microsoft"),
+            ("HKCU", "HKCU:\\"),
+            ("HKEY_CURRENT_USER\\Software\\Test", "Registry::HKEY_CURRENT_USER\\Software\\Test"),
+            ("HKCR\\*\\shell", "Registry::HKEY_CLASSES_ROOT\\*\\shell"),
+            ("HKU:\\.DEFAULT\\Control Panel", "Registry::HKEY_USERS\\.DEFAULT\\Control Panel"),
+            ("HKCC\\System", "Registry::HKEY_CURRENT_CONFIG\\System"),
+            ("HKCU:\\Software\\Test", "HKCU:\\Software\\Test"),
+            ("Registry::HKEY_USERS\\S-1-5-18", "Registry::HKEY_USERS\\S-1-5-18"),
+        ],
+    )
+    @pytest.mark.parametrize("mode", ["get", "set", "delete_value", "delete_key", "list"])
+    def test_hive_becomes_a_provider_path(self, path, expected, mode):
+        call = {
+            "get": lambda: registry.get_value(path=path, name="V"),
+            "set": lambda: registry.set_value(path=path, name="V", value="1"),
+            "delete_value": lambda: registry.delete_entry(path=path, name="V"),
+            "delete_key": lambda: registry.delete_entry(path=path),
+            "list": lambda: registry.list_key(path=path),
+        }[mode]
+        with patch(EXECUTE_COMMAND_PATH, return_value=("String\nx", 0)) as mock_exec:
+            result = call()
+        if mode == "delete_key" and expected == "HKCU:\\":
+            # Deleting a whole hive is refused (see test_deleting_a_hive_is_refused).
+            mock_exec.assert_not_called()
+            assert result.startswith("Error:")
+            return
+        cmd = mock_exec.call_args[0][0]
+        assert f"-LiteralPath {ps_quote(expected)}" in cmd
+        if mode == "set":
+            assert f"New-Item -Path {ps_quote(expected)}" in cmd
+        # The answer names the key the way the caller did.
+        assert f"[{path}]" in result
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "HKCU",
+            "HKCU:",
+            "HKCU:\\",
+            "hkcu\\",
+            "HKLM:/",
+            "HKEY_CURRENT_USER",
+            "HKEY_LOCAL_MACHINE\\",
+            "HKCR",
+            "HKU:\\",
+            "Registry::HKEY_USERS",
+            "Registry::HKEY_USERS\\",
+            "Microsoft.PowerShell.Core\\Registry::HKEY_CLASSES_ROOT",
+        ],
+    )
+    def test_deleting_a_hive_is_refused(self, path):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            result = registry.delete_entry(path=path)
+        mock_exec.assert_not_called()
+        assert result.startswith("Error:") and "whole hive" in result
+
+    @pytest.mark.parametrize("path", ["HKCU:\\Software", "Registry::HKEY_USERS\\S-1-5-18"])
+    def test_deleting_a_key_under_a_hive_still_works(self, path):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            result = registry.delete_entry(path=path)
+        assert "Remove-Item -LiteralPath" in mock_exec.call_args[0][0]
+        assert result == f"Registry key [{path}] deleted."
+
+    @pytest.mark.parametrize("path", ["HKCU", "Registry::HKEY_USERS"])
+    def test_deleting_a_value_at_a_hive_root_still_works(self, path):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            result = registry.delete_entry(path=path, name="V")
+        mock_exec.assert_called_once()
+        assert "deleted" in result
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "HKCU:\\.",
+            "HKCU:\\Software\\..",
+            "HKLM:\\SOFTWARE\\.\\..",
+            "Registry::HKEY_USERS\\.",
+            "HKCU\\Software\\..",
+            "HKCU:/Software/../Test",
+            "HKEY_CURRENT_USER\\Software\\.\\Test",
+        ],
+    )
+    @pytest.mark.parametrize("mode", ["get", "set", "delete_value", "delete_key", "list"])
+    def test_dot_segments_are_refused(self, path, mode):
+        # PowerShell resolves "." and ".." in registry paths ("HKCU:\\Software\\.."
+        # is HKCU:\\), which would get past the hive-root check on delete.
+        call = {
+            "get": lambda: registry.get_value(path=path, name="V"),
+            "set": lambda: registry.set_value(path=path, name="V", value="1"),
+            "delete_value": lambda: registry.delete_entry(path=path, name="V"),
+            "delete_key": lambda: registry.delete_entry(path=path),
+            "list": lambda: registry.list_key(path=path),
+        }[mode]
+        with patch(EXECUTE_COMMAND_PATH) as mock_exec:
+            result = call()
+        mock_exec.assert_not_called()
+        assert result.startswith("Error:") and '"." or ".." segment' in result
+
+    @pytest.mark.parametrize("path", ["HKU:\\.DEFAULT\\Control Panel", "HKCU:\\Software\\..x"])
+    def test_names_starting_with_a_dot_are_kept(self, path):
+        with patch(EXECUTE_COMMAND_PATH, return_value=("", 0)) as mock_exec:
+            registry.list_key(path=path)
+        mock_exec.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "path", ["Software\\MyApp", "C:\\Users\\me\\HKCU\\Software", "HKCUX\\Software", ""]
+    )
+    @pytest.mark.parametrize("mode", ["get", "set", "delete_key", "list"])
+    def test_non_registry_path_is_refused(self, path, mode):
+        call = {
+            "get": lambda: registry.get_value(path=path, name="V"),
+            "set": lambda: registry.set_value(path=path, name="V", value="1"),
+            "delete_key": lambda: registry.delete_entry(path=path),
+            "list": lambda: registry.list_key(path=path),
+        }[mode]
+        with patch(EXECUTE_COMMAND_PATH) as mock_exec:
+            result = call()
+        mock_exec.assert_not_called()
+        assert result.startswith("Error:")
+        assert "not a registry path" in result

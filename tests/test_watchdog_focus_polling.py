@@ -218,7 +218,7 @@ class TestEUnexpectedIsCaughtAndCounted:
         waits = []
         monkeypatch.setattr(watchdog, "_create_uia", create_uia)
         monkeypatch.setattr(
-            watchdog.is_running, "wait", lambda timeout: waits.append(timeout) or False
+            watchdog._stop_event, "wait", lambda timeout: waits.append(timeout) or False
         )
         watchdog.set_focus_callback(lambda element: None)
         watchdog.is_running.set()

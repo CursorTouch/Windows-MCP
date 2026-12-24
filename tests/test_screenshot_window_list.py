@@ -7,7 +7,7 @@ screen, which reads as a fact about the desktop. Snapshot with use_ui_tree=False
 likewise printed "No elements" for a UI tree it never walked (#638).
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 from windows_mcp.tools import _snapshot_helpers as helpers
 
@@ -44,6 +44,7 @@ def test_screenshot_path_says_windows_were_not_listed() -> None:
     assert result["windows"] == helpers.WINDOWS_NOT_LISTED
     assert result["active_window"] == helpers.WINDOWS_NOT_LISTED
     assert result["semantic_tree"] == helpers.UI_TREE_NOT_LISTED
+    assert result["desktop_state"].tree_state.mock_calls == []
 
 
 def test_snapshot_path_keeps_the_real_window_list() -> None:
@@ -52,3 +53,4 @@ def test_snapshot_path_keeps_the_real_window_list() -> None:
     assert result["windows"] == "No windows found"
     assert result["active_window"] == "No active window found"
     assert result["semantic_tree"] == "No elements"
+    assert result["desktop_state"].tree_state.mock_calls == [call.semantic_tree_to_string()]

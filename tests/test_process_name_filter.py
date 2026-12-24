@@ -7,12 +7,10 @@ those unrelated rows pushed the real matches out: on a live machine
 name="svchost.exe" returned 20 rows with 1 svchost.
 """
 
-import psutil
 import pytest
 
-from windows_mcp.process import service
 from windows_mcp.process.service import list_processes
-from tests.test_process_list import FakeProcess, fake_process_iter
+from tests.test_process_list import FakeProcess, patch_processes
 
 
 @pytest.fixture
@@ -31,8 +29,7 @@ def processes(monkeypatch):
         FakeProcess(60, "SearchIndexer.exe", 1.0, rss_mb=400),
         FakeProcess(61, "node.exe", 1.0, rss_mb=5),
     ]
-    monkeypatch.setattr(psutil, "process_iter", fake_process_iter(procs))
-    monkeypatch.setattr(service, "CPU_SAMPLE_SECONDS", 0, raising=False)
+    patch_processes(monkeypatch, procs)
     return procs
 
 
@@ -57,5 +54,9 @@ def test_substring_still_matches(processes):
     assert _names(list_processes(name="notepad")) == ["notepad++.exe"]
 
 
-def test_misspelled_name_falls_back_to_fuzzy_matching(processes):
-    assert "svchost.exe" in _names(list_processes(name="svchots"))
+@pytest.mark.parametrize(
+    "query",
+    ["vlc.exe", "vlc", "definitely-not-running.exe", "svchots"],
+)
+def test_unmatched_names_return_no_rows(processes, query):
+    assert list_processes(name=query, limit=8) == f"No processes found matching {query}."

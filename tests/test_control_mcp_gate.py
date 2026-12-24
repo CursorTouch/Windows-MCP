@@ -437,7 +437,7 @@ async def test_overlay_callback_never_waits_on_hook_thread(monkeypatch):
     controller = Controller()
     calls = []
 
-    def slow_show(active, *, generation=None):
+    def slow_show(active, *, generation=None, epoch=None):
         time.sleep(0.15)
         calls.append(active)
         return True
@@ -454,7 +454,7 @@ async def test_overlay_callback_never_waits_on_hook_thread(monkeypatch):
     monkeypatch.setattr(
         control_overlay,
         "set_pending",
-        lambda active, *, generation=None: calls.append(active),
+        lambda active, *, generation=None, epoch=None: calls.append(active),
     )
 
     mcp = wm._build_mcp()
@@ -503,7 +503,9 @@ async def test_overlay_callback_never_waits_on_hook_thread(monkeypatch):
         monkeypatch.setattr(
             control_overlay,
             "set_active",
-            lambda active, *, generation=None: (_ for _ in ()).throw(RuntimeError("lost")),
+            lambda active, *, generation=None, epoch=None: (_ for _ in ()).throw(
+                RuntimeError("lost")
+            ),
         )
         controller.sync_visible = True
         callback({"state": "ai"})

@@ -9,6 +9,7 @@ such process was found, while list mode finds notepad.exe for "notepad".
 import psutil
 import pytest
 
+from windows_mcp.process import service
 from windows_mcp.process.service import kill_process
 
 
@@ -17,12 +18,18 @@ class FakeProcess:
         self._attrs = {"pid": pid, "name": name}
         self.info: dict = {}
         self.calls: list[str] = []
+        self.error: type[psutil.Error] | None = None
+
+    def _end(self, call: str) -> None:
+        if self.error is not None:
+            raise self.error(self._attrs["pid"])
+        self.calls.append(call)
 
     def terminate(self) -> None:
-        self.calls.append("terminate")
+        self._end("terminate")
 
     def kill(self) -> None:
-        self.calls.append("kill")
+        self._end("kill")
 
 
 def fake_process_iter(procs):
@@ -52,6 +59,8 @@ def processes(monkeypatch):
     monkeypatch.setattr(psutil, "process_iter", fake_process_iter(procs))
     # The fake PIDs can belong to real processes: fail rather than reach one.
     monkeypatch.setattr(psutil, "Process", no_real_process)
+    # The test run's own PIDs could equal a fake PID; none of these is the server.
+    monkeypatch.setattr(service, "_server_pids", set)
     return procs
 
 
@@ -92,5 +101,31 @@ def test_process_without_an_extension_still_matches(processes, name, pid):
 def test_partial_or_unknown_name_terminates_nothing(processes, name):
     result = kill_process(name=name)
 
-    assert result == f'No process matching "{name}" found or access denied.'
+    assert result == f'No process matching "{name}" found.'
     assert _calls(processes) == {}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (
+            None,
+            psutil.AccessDenied,
+            "Terminated: notepad.exe (PID 4242)\n"
+            "Access denied to kill Notepad.exe (PID 4343). Try running as administrator.",
+        ),
+        (
+            psutil.AccessDenied,
+            psutil.AccessDenied,
+            "Access denied to kill notepad.exe (PID 4242), Notepad.exe (PID 4343). "
+            "Try running as administrator.",
+        ),
+        (psutil.NoSuchProcess, None, "Terminated: Notepad.exe (PID 4343)"),
+    ],
+    ids=["one-refused", "all-refused", "one-ended-by-itself"],
+)
+def test_processes_that_refuse_are_named(processes, first, second, expected):
+    # Only the ended ones were reported, as if there had been no others.
+    processes[2].error, processes[3].error = first, second
+
+    assert kill_process(name="notepad") == expected

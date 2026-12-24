@@ -34,6 +34,26 @@ class TestGetClaudeDataDir:
 
         assert result == msix_claude
 
+    def test_finds_msix_dir_under_a_path_with_glob_characters(self, tmp_path):
+        """Brackets in %LOCALAPPDATA% are part of the folder name, not a glob class."""
+        local_appdata = tmp_path / "Profiles [redirected]" / "Local"
+        msix_claude = (
+            local_appdata
+            / "Packages"
+            / "Claude_pzs8sxrjxfjjc"
+            / "LocalCache"
+            / "Roaming"
+            / "Claude"
+        )
+        msix_claude.mkdir(parents=True)
+        appdata = tmp_path / "AppData" / "Roaming"
+        appdata.mkdir(parents=True)
+
+        env = {"LOCALAPPDATA": str(local_appdata), "APPDATA": str(appdata)}
+        with patch.dict("os.environ", env, clear=False):
+            assert get_claude_data_dir() == msix_claude
+            assert is_msix_install() is True
+
     def test_returns_standard_dir_when_no_msix(self, tmp_path):
         """Falls back to %APPDATA%\\Claude when no MSIX package is found."""
         local_appdata = tmp_path / "LocalAppData"

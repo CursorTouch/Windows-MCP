@@ -1,22 +1,46 @@
 """FileSystem tool — file and directory operations."""
 
 import os
+import re
 from typing import Literal
 
 from mcp.types import ToolAnnotations
 from windows_mcp.desktop.utils import as_bool as _as_bool
 from windows_mcp.infrastructure import with_analytics
+from windows_mcp.powershell.service import _prepare_env
 from windows_mcp import filesystem
 from fastmcp import Context
 
 
-def _resolve_path(path: str, default_dir: str) -> str:
-    """Expand a leading ~ to the home folder; resolve other relative paths from *default_dir*."""
+# An environment variable as the first part of a path: %NAME%, or $env:NAME as in PowerShell.
+_LEADING_VARIABLE = re.compile(r'(?:%([^%\\/:]+)%|\$env:(\w+))(?=[\\/]|$)', re.IGNORECASE)
+
+
+def _resolve_path(path: str, default_dir: str, argument: str = 'path') -> str:
+    """Expand a leading ~ or variable; resolve other relative paths from *default_dir*.
+
+    Raises:
+        ValueError: If a leading variable does not give an absolute path. The message names
+            the *argument*, not its value, because it is sent to telemetry.
+    """
     # Only '~' alone or followed by a separator, as in PowerShell. expanduser() also
     # expands '~name', which would turn '~$report.docx' (an Office lock file) into a
     # '$report.docx' next to the profile folder.
     if path == '~' or path.startswith(('~/', '~\\')):
         path = os.path.expanduser(path)
+    # Only at the start: '%' and '$' are allowed in file names, so os.path.expandvars()
+    # could change which file is meant.
+    elif variable := _LEADING_VARIABLE.match(path):
+        # A client may pass only some variables on to the server. The PowerShell tool gets
+        # the others too, and a variable has to mean the same folder in both.
+        env = {name.upper(): value for name, value in _prepare_env().items()}
+        folder = env.get((variable[1] or variable[2]).upper())
+        path = f'{folder}{path[variable.end():]}'
+        if not folder or not os.path.isabs(path):
+            raise ValueError(
+                f'{argument} starts with a variable that is not set to a folder. '
+                'Use an absolute path.'
+            )
     if not os.path.isabs(path):
         path = os.path.join(default_dir, path)
     return path
@@ -46,7 +70,7 @@ def register(mcp, *, get_desktop, get_analytics):
         overwrite: bool | str = False,
         offset: int | None = None,
         limit: int | None = None,
-        encoding: str = 'utf-8',
+        encoding: str | None = None,
         show_hidden: bool | str = False,
         ctx: Context = None,
     ) -> str:
@@ -55,7 +79,7 @@ def register(mcp, *, get_desktop, get_analytics):
             default_dir = user_desktop_dir()
             path = _resolve_path(path, default_dir)
             if destination:
-                destination = _resolve_path(destination, default_dir)
+                destination = _resolve_path(destination, default_dir, 'destination')
 
             recursive = _as_bool(recursive, 'recursive')
             append = _as_bool(append, 'append')

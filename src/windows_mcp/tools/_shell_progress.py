@@ -173,7 +173,7 @@ async def run_with_progress(
             elapsed = time.monotonic() - started
             try:
                 await ctx.report_progress(
-                    progress=round(elapsed, 1),
+                    progress=elapsed,  # not rounded: each value must be higher than the last
                     message=format_progress_message(elapsed, timeout, tail.lines()),
                 )
             except Exception:

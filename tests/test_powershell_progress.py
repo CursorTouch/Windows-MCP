@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastmcp import Client, FastMCP
@@ -34,17 +35,23 @@ def fast_progress(monkeypatch):
 
 
 class _SlowExecutor:
-    """Stands in for PowerShellExecutor: prints two lines over ~0.5 s."""
+    """Stands in for PowerShellExecutor: prints two lines over ~0.5 s.
 
-    def __init__(self) -> None:
+    With *until*, the command then keeps running until that event is set.
+    """
+
+    def __init__(self, until: threading.Event | None = None) -> None:
+        self.until = until
         self.on_output_given: list[bool] = []
 
-    def execute_command(self, command, timeout, shell=None, *, on_output=None):
+    def execute_command(self, command, timeout, shell=None, *, on_output=None, combine=None):
         self.on_output_given.append(on_output is not None)
         for line in (b"step one\r\n", b"step two\r\n"):
             if on_output is not None:
                 on_output("stdout", line)
             time.sleep(0.25)
+        if self.until is not None:
+            self.until.wait(10)
         return "step one\nstep two", 0
 
 
@@ -61,11 +68,14 @@ def _server(monkeypatch, executor) -> FastMCP:
 
 
 async def test_progress_is_sent_while_a_slow_command_runs(monkeypatch, fast_progress):
-    executor = _SlowExecutor()
+    enough = threading.Event()  # A slow machine may need longer for three of them.
+    executor = _SlowExecutor(until=enough)
     received: list[tuple[float, float | None, str | None]] = []
 
     async def on_progress(progress, total, message):
         received.append((progress, total, message))
+        if len(received) >= 3:
+            enough.set()
 
     async with Client(_server(monkeypatch, executor)) as client:
         result = await client.call_tool(
@@ -142,6 +152,25 @@ async def test_run_with_progress_reports_elapsed_time_and_tail(fast_progress):
     assert 0.05 <= first["progress"] <= 0.4
     assert first["message"].startswith("PowerShell command running for 0s (timeout 300s)")
     assert first["message"].endswith("Last output:\nalpha\nbeta")
+
+
+async def test_late_notification_still_increases_the_progress(monkeypatch, fast_progress):
+    # MCP asks for a value that increases every time. Rounded to 0.1 s, a late first
+    # notification (0.17 s) and the next one (0.21 s) were both sent as 0.2.
+    ctx = _FakeContext({"progressToken": "tok"})
+    readings = iter([0.0, 0.0, 0.17, 0.17, 0.21])
+    clock = SimpleNamespace(monotonic=lambda: next(readings, 1.0))
+    monkeypatch.setattr(_shell_progress, "time", clock)
+
+    def slow(*, on_output):
+        deadline = time.monotonic() + 10
+        while len(ctx.reports) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    await run_with_progress(ctx, slow, timeout=60)
+
+    first, second = [report["progress"] for report in ctx.reports[:2]]
+    assert first < second
 
 
 async def test_run_with_progress_without_token_sends_nothing(fast_progress):

@@ -32,6 +32,7 @@ LANGS = {
     "de": "Deutsch",
     "fr": "Français",
     "ru": "Русский",
+    "ar": "العربية",
 }
 
 FENCE = re.compile(r"^([ \t]*)(```+)[^\n]*\n.*?^\1\2[ \t]*$", re.M | re.S)

@@ -111,3 +111,18 @@ def test_multiedit_tool_refuses_a_number_before_any_input(
         asyncio.run(mcp.tools["MultiEdit"](**arguments))
 
     assert sent == []
+
+
+def test_blocked_second_field_is_refused_before_the_first_is_typed(
+    sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        Desktop,
+        "_blocking_popup",
+        staticmethod(lambda x, y: "the modal dialog 'Save As'" if y == 240 else None),
+    )
+
+    with pytest.raises(RuntimeError, match=r"\(100,240\) is disabled by the modal dialog"):
+        make_desktop().multi_edit([[100, 200, "Ann"], [100, 240, "30"]])
+
+    assert sent == []
