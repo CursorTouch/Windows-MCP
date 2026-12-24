@@ -882,7 +882,7 @@ class Tree:
 
                                 try:
                                     can_select_multiple=node.GetCachedPropertyValue(PropertyId.SelectionCanSelectMultipleProperty)
-                                    metadata['is_selection_required']=can_select_multiple
+                                    metadata['can_select_multiple']=can_select_multiple
                                 except Exception:
                                     pass
 
