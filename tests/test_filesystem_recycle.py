@@ -1,5 +1,6 @@
 """Verify that independent requests stay safe when the Recycle Bin refuses an item."""
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -190,6 +191,8 @@ def test_a_hung_item_does_not_block_the_call_or_later_calls(tmp_path, move, monk
         elapsed = time.monotonic() - begin
 
         assert started.is_set() and elapsed < 3
+        # The process waits for every other kind of thread when it exits.
+        assert [t.daemon for t in threading.enumerate() if t.name == "recycle-bin"] == [True]
         assert f"{first}: Windows did not finish this item within the time limit." in result
         assert f"{second}: Not attempted" in result
         assert recycle._BATCH_LOCK.acquire(timeout=0)
@@ -197,6 +200,46 @@ def test_a_hung_item_does_not_block_the_call_or_later_calls(tmp_path, move, monk
     finally:
         release.set()
     assert move.call_count == 1
+
+
+def test_a_folder_counted_past_the_deadline_is_not_moved_later(tmp_path, move, monkeypatch):
+    worker_done = Event()
+    move_paths, size = recycle._move_paths, recycle._size
+
+    def slow_size(*args):
+        time.sleep(0.6)  # Longer than the time limit and the grace period together.
+        return size(*args)
+
+    def observed_move_paths(*args):
+        try:
+            move_paths(*args)
+        finally:
+            worker_done.set()
+
+    monkeypatch.setattr(recycle, "_size", slow_size)
+    monkeypatch.setattr(recycle, "_move_paths", observed_move_paths)
+    monkeypatch.setattr(recycle, "_TIME_LIMIT", 0.1)
+    monkeypatch.setattr(recycle, "_GRACE", 0.1)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+
+    result = recycle.recycle_paths([str(folder)], recursive=True)
+
+    assert "Windows did not finish this item within the time limit." in result
+    assert not worker_done.is_set() and worker_done.wait(5)
+    move.assert_not_called()
+
+
+def test_counting_stops_at_the_deadline(tmp_path):
+    for name in ("a", "b", "c"):
+        (tmp_path / name).write_bytes(b"x" * 10)
+    info = tmp_path.lstat()
+
+    in_time = recycle._size(tmp_path, info, 1_000_000, recycle._Progress(60.0))
+    too_late = recycle._size(tmp_path, info, 1_000_000, recycle._Progress(-1.0))
+
+    assert in_time == info.st_size + 30
+    assert too_late == info.st_size + 10
 
 
 def test_a_running_request_makes_the_next_one_wait_then_report_busy(tmp_path, move, monkeypatch):

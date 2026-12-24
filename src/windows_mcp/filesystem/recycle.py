@@ -6,7 +6,7 @@ import os
 import stat
 import time
 import winreg
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
@@ -113,7 +113,7 @@ def _private_desktop():
         while not stop.wait(0.05):
             win32gui.EnumDesktopWindows(desktop, cancel_window, None)
 
-    watcher = Thread(target=cancel_dialogs, name="recycle-dialogs")
+    watcher = Thread(target=cancel_dialogs, name="recycle-dialogs", daemon=True)
     try:
         # Confirm that the dialog guard can enumerate this desktop before Shell receives any path.
         win32gui.EnumDesktopWindows(desktop, cancel_window, None)
@@ -218,8 +218,8 @@ def _path_error(exc: OSError) -> str:
     return _SHELL_ERRORS.get(0x80070000 | code, default) if code is not None else default
 
 
-def _size(path: Path, info: os.stat_result, limit: int) -> int:
-    """Count file data up to the remaining per-volume budget, without following links."""
+def _size(path: Path, info: os.stat_result, limit: int, progress: "_Progress") -> int:
+    """Count file data up to the limit or the deadline, without following links."""
     size = info.st_size
     pending = [path] if _is_directory(info) else []
     while pending and size <= limit:
@@ -227,7 +227,7 @@ def _size(path: Path, info: os.stat_result, limit: int) -> int:
             for entry in entries:
                 info = entry.stat(follow_symlinks=False)
                 size += info.st_size
-                if size > limit:
+                if size > limit or time.monotonic() > progress.deadline:
                     return size
                 if _is_directory(info):
                     pending.append(Path(entry.path))
@@ -337,12 +337,16 @@ def _move_one(
             failures[str(path)] = _NO_BIN
             return
         remaining = limit - used.get(root, 0)
-        size = _size(path, info, limit)
+        size = _size(path, info, limit, progress)
         if size > remaining:
             failures[str(path)] = (
                 _TOO_LARGE if size > limit
                 else "Item exceeds the remaining Recycle Bin capacity for this request."
             )
+            return
+        # Counting a very big folder can outlast the call. Never move an item after that.
+        if time.monotonic() > progress.deadline:
+            failures[str(path)] = _NOT_ATTEMPTED
             return
         error = _recycle_item(path)
     except pywintypes.error as exc:
@@ -373,14 +377,22 @@ def _run_worker(
     """Run the Shell work on its own thread and return within the time limit.
 
     If Windows does not finish an item, the call still returns and releases _BATCH_LOCK, so later
-    calls are not queued behind it. The worker starts no further item after the deadline.
+    calls are not queued behind it. The worker starts no further item after the deadline. Its
+    threads are daemons, so a hung Shell call cannot keep the server process from exiting.
     """
     if not _BATCH_LOCK.acquire(timeout=_TIME_LIMIT + _GRACE):
         _fail_rest(paths, failures, progress, _BUSY)
         return
-    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recycle-bin")
+    future: Future[None] = Future()
+
+    def work() -> None:
+        try:
+            future.set_result(_perform(paths, recursive, failures, progress))
+        except Exception as exc:
+            future.set_exception(exc)
+
     try:
-        future = worker.submit(_perform, paths, recursive, failures, progress)
+        Thread(target=work, name="recycle-bin", daemon=True).start()
         future.result(timeout=max(0.0, progress.deadline - time.monotonic()) + _GRACE)
     except TimeoutError:  # Before OSError, which it subclasses.
         progress.deadline = 0.0  # The worker starts nothing more.
@@ -389,7 +401,6 @@ def _run_worker(
     except pythoncom.com_error as exc:
         _fail_rest(paths, failures, progress, _shell_error(exc.hresult))
     finally:
-        worker.shutdown(wait=False)
         _BATCH_LOCK.release()
 
 
