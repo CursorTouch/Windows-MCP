@@ -13,7 +13,7 @@ from windows_mcp.tree.service import (
     _window_process_name,
 )
 from windows_mcp.tree.views import BoundingBox, SemanticNode, TreeState
-from windows_mcp.uia import EditControl, PropertyId, Rect
+from windows_mcp.uia import ComboBoxControl, EditControl, PropertyId, Rect
 
 
 @pytest.fixture
@@ -405,6 +405,74 @@ class TestTreeTraversal:
         line = TreeState(semantic_tree_root=root).semantic_tree_to_string().splitlines()[-1]
         expected = f'(60,25) {localized_control_type} "Dark"  [action: {action}]'
         assert line.endswith(expected + ("  [selected]" if is_selected else ""))
+
+    def test_combobox_records_can_select_multiple_and_is_selection_required_separately(
+        self, tree_instance, monkeypatch
+    ):
+        combo = MagicMock(spec=ComboBoxControl)
+        combo.CachedIsOffscreen = False
+        combo.CachedControlTypeName = "ComboBoxControl"
+        combo.CachedIsControlElement = True
+        combo.CachedBoundingRectangle = Rect(10, 10, 210, 50)
+        combo.CachedIsEnabled = True
+        combo.CachedIsKeyboardFocusable = True
+        combo.CachedHasKeyboardFocus = False
+        combo.CachedName = "Theme"
+        combo.CachedLocalizedControlType = "combo box"
+        combo.CachedAcceleratorKey = ""
+        combo.CachedHelpText = ""
+        cached_values = {
+            PropertyId.LegacyIAccessibleRoleProperty: 46,
+            PropertyId.LegacyIAccessibleValueProperty: "Dark",
+            PropertyId.SelectionCanSelectMultipleProperty: True,
+            PropertyId.SelectionIsSelectionRequiredProperty: False,
+        }
+        combo.GetCachedPropertyValue.side_effect = cached_values.get
+
+        monkeypatch.setattr(
+            "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
+            lambda node, cache_request: [],
+        )
+        monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {46: "ComboBox"})
+
+        interactive_nodes = []
+        tree_instance.tree_traversal(
+            combo,
+            Rect(0, 0, 500, 100),
+            "Settings",
+            False,
+            interactive_nodes,
+            [],
+            [],
+            [],
+        )
+
+        assert len(interactive_nodes) == 1
+        assert interactive_nodes[0].metadata["can_select_multiple"] is True
+        assert interactive_nodes[0].metadata["is_selection_required"] is False
+
+        # If SelectionIsSelectionRequiredProperty raises, can_select_multiple must not leak into it.
+        def _raise_on_required(prop_id):
+            if prop_id == PropertyId.SelectionIsSelectionRequiredProperty:
+                raise COMError(-2147467259, "E_FAIL", (None, None, None, 0, None))
+            return cached_values.get(prop_id)
+
+        combo.GetCachedPropertyValue.side_effect = _raise_on_required
+        interactive_nodes_err = []
+        tree_instance.tree_traversal(
+            combo,
+            Rect(0, 0, 500, 100),
+            "Settings",
+            False,
+            interactive_nodes_err,
+            [],
+            [],
+            [],
+        )
+
+        assert len(interactive_nodes_err) == 1
+        assert interactive_nodes_err[0].metadata["can_select_multiple"] is True
+        assert "is_selection_required" not in interactive_nodes_err[0].metadata
 
     @pytest.mark.parametrize("is_dom", [False, True], ids=["window", "web page"])
     def test_field_scrolled_out_of_view_is_not_listed_at_the_origin(
