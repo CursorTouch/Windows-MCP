@@ -231,7 +231,7 @@ class TestTreeTraversal:
         )
         monkeypatch.setattr(
             "windows_mcp.tree.service.random_point_within_bounding_box",
-            lambda node, scale_factor: (60, 35),
+            lambda box, scale_factor: (60, 35),
         )
         monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {43: "PushButton"})
 
@@ -250,6 +250,43 @@ class TestTreeTraversal:
 
         assert interactive_nodes == []
         assert semantic_root.children == []
+
+    @staticmethod
+    def _scroll_points(tree_instance, monkeypatch, box):
+        """Return the points of 50 captures of a scroll area in a window that is as large."""
+        area = MagicMock()
+        area.CachedIsOffscreen = False
+        area.CachedControlTypeName = "PaneControl"
+        area.CachedIsControlElement = True
+        area.CachedBoundingRectangle = area.BoundingRectangle = box
+        area.CachedIsEnabled = True
+        area.CachedIsKeyboardFocusable = False
+        area.CachedName = "Messages"
+        area.CachedLocalizedControlType = "pane"
+        area.GetCachedPattern.return_value = MagicMock(
+            VerticallyScrollable=True,
+            VerticalScrollPercent=0.0,
+            HorizontallyScrollable=False,
+        )
+        monkeypatch.setattr(
+            "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
+            lambda node, cache_request: [],
+        )
+        scrollable_nodes = []
+        for _ in range(50):
+            tree_instance.tree_traversal(area, box, "Chat", False, [], scrollable_nodes, [], [])
+        return [(node.center.x, node.center.y) for node in scrollable_nodes]
+
+    def test_scroll_area_past_the_edge_of_the_screen_gets_a_point_on_it(
+        self, tree_instance, monkeypatch
+    ):
+        points = self._scroll_points(tree_instance, monkeypatch, Rect(1670, 900, 2420, 1500))
+
+        assert len(points) == 50
+        assert all(1670 <= x < 1920 and 900 <= y < 1080 for x, y in points)
+
+    def test_scroll_area_off_the_screen_is_left_out(self, tree_instance, monkeypatch):
+        assert self._scroll_points(tree_instance, monkeypatch, Rect(2000, 100, 2600, 600)) == []
 
     def test_stale_uia_subtree_is_pruned(self, tree_instance):
         class StaleNode:
@@ -568,7 +605,7 @@ class TestTreeTraversal:
         )
         monkeypatch.setattr(
             "windows_mcp.tree.service.random_point_within_bounding_box",
-            lambda node, scale_factor: (250, 250),
+            lambda box, scale_factor: (250, 250),
         )
         monkeypatch.setattr(
             "windows_mcp.tree.service.AccessibleRoleNames", {42: "Text", 43: "PushButton"}
