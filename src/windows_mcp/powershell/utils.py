@@ -420,15 +420,7 @@ def run_with_graceful_timeout(
 
             try:
                 process.wait(timeout=grace_period)
-                exc1.stdout, exc1.stderr = collect_output()
-                logger.debug("Process exited after CTRL_BREAK, re-raising original TimeoutExpired.")
-                exc1.add_note("Process exited after graceful CTRL_BREAK shutdown.")
-                raise exc1  # (1)
-            except subprocess.TimeoutExpired as exc2:
-                if exc2 is exc1:  # Raised from the previous attempt (1)
-                    # No need to try further shutdown
-                    raise exc2
-
+            except subprocess.TimeoutExpired:
                 # Kill the command and the console programs it runs as a last resort
                 logger.debug(
                     f"Process {process.pid} (exist: {check_pid_exists(process.pid)}) did not exit gracefully after {grace_period} seconds, killing it and the console programs it runs..."
@@ -440,12 +432,17 @@ def run_with_graceful_timeout(
                 except subprocess.TimeoutExpired:
                     # Do not replace the original timeout exception
                     pass
-                exc2.stdout, exc2.stderr = collect_output()
+                exc1.stdout, exc1.stderr = collect_output()
 
-                exc2.add_note(
+                exc1.add_note(
                     f"Process killed after failing to exit gracefully within {grace_period} seconds."
                 )
-                raise exc2
+                raise exc1 from None
+            else:
+                exc1.stdout, exc1.stderr = collect_output()
+                logger.debug("Process exited after CTRL_BREAK, re-raising original TimeoutExpired.")
+                exc1.add_note("Process exited after graceful CTRL_BREAK shutdown.")
+                raise exc1
 
         except BaseException:
             # Keep cleanup strategy consistent with timeout path

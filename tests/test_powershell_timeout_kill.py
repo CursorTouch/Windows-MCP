@@ -7,7 +7,9 @@ program (which gets a console of its own). Only PowerShell and the console
 programs it was running, with their descendants, end now.
 """
 
+import io
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -161,3 +163,105 @@ def test_missing_process_is_ignored() -> None:
     finished = subprocess.Popen([PYTHON, "-c", "pass"], creationflags=subprocess.CREATE_NO_WINDOW)
     finished.wait()
     utils.kill_command_tree(finished.pid)
+
+
+@pytest.mark.parametrize("post_kill_times_out", [False, True])
+def test_force_kill_preserves_original_timeout_exception(
+    monkeypatch: pytest.MonkeyPatch, post_kill_times_out: bool
+) -> None:
+    cmd = ["pwsh", "-Command", "Start-Sleep 60"]
+    killed_pids: list[int] = []
+    signals: list[int] = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs) -> None:
+            self.args = args
+            self.pid = 424242
+            self.stdin = None
+            self.stdout = io.BytesIO(b"partial stdout")
+            self.stderr = io.BytesIO(b"partial stderr")
+            self._wait_calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def send_signal(self, sig: int) -> None:
+            signals.append(sig)
+
+        def wait(self, timeout: float | None = None) -> int:
+            self._wait_calls += 1
+            if self._wait_calls in (1, 2):
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            if post_kill_times_out:
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            return 1
+
+    monkeypatch.setattr(utils.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(utils, "kill_command_tree", killed_pids.append)
+    monkeypatch.setattr(utils, "check_pid_exists", lambda pid: True)
+
+    with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+        utils.run_with_graceful_timeout(cmd, capture_output=True, timeout=12.5, grace_period=0.5)
+
+    exc = exc_info.value
+    assert exc.cmd == cmd
+    assert exc.timeout == 12.5
+    assert exc.stdout == b"partial stdout"
+    assert exc.stderr == b"partial stderr"
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
+    assert any(
+        "killed after failing to exit gracefully within 0.5 seconds" in n for n in exc.__notes__
+    )
+    assert signals == [signal.CTRL_BREAK_EVENT]
+    assert killed_pids == [424242]
+
+
+def test_graceful_ctrl_break_preserves_original_timeout_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cmd = ["pwsh", "-Command", "Start-Sleep 60"]
+    killed_pids: list[int] = []
+    signals: list[int] = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs) -> None:
+            self.args = args
+            self.pid = 424243
+            self.stdin = None
+            self.stdout = io.BytesIO(b"graceful stdout")
+            self.stderr = io.BytesIO(b"")
+            self._wait_calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def send_signal(self, sig: int) -> None:
+            signals.append(sig)
+
+        def wait(self, timeout: float | None = None) -> int:
+            self._wait_calls += 1
+            if self._wait_calls == 1:
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            return 0
+
+    monkeypatch.setattr(utils.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(utils, "kill_command_tree", killed_pids.append)
+
+    with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+        utils.run_with_graceful_timeout(cmd, capture_output=True, timeout=12.5, grace_period=0.5)
+
+    exc = exc_info.value
+    assert exc.cmd == cmd
+    assert exc.timeout == 12.5
+    assert exc.stdout == b"graceful stdout"
+    assert exc.stderr == b""
+    assert any("graceful CTRL_BREAK shutdown" in n for n in exc.__notes__)
+    assert signals == [signal.CTRL_BREAK_EVENT]
+    assert killed_pids == []
