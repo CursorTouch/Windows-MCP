@@ -382,6 +382,10 @@ class Desktop:
         if use_ui_tree:
             controls_handles = self.get_controls_handles()  # Taskbar,Program Manager,Apps, Dialogs
             windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
+            slow_browsers = self._slow_browser_windows(controls_handles, windows_handles)
+            if slow_browsers:
+                windows = sorted([*windows, *slow_browsers], key=lambda window: window.depth)
+                windows_handles = windows_handles | {window.handle for window in slow_browsers}
             active_window = self.get_active_window(windows=windows)  # Active Window
             active_window_handle = active_window.handle if active_window else None
             # Host windows are left out on purpose. Say so, or the lists read as if the
@@ -2138,6 +2142,12 @@ class Desktop:
                 continue
         if last_error is not None:
             logger.error(f"Error in get_active_window after {attempt + 1} attempt(s): {last_error}")
+            # A browser in front that doesn't answer in time is still the window to read. If that
+            # fails too, the capture says so.
+            handle = uia.GetForegroundWindow()
+            for window in windows or []:
+                if window.is_browser and window.handle == handle:
+                    return window
         return None
 
     def get_foreground_window(self) -> uia.Control | None:
@@ -2248,6 +2258,68 @@ class Desktop:
             process_id=child.ProcessId,
             is_browser=self.is_window_browser(child),
         )
+
+    def _slow_browser_window(self, hwnd: int, depth: int) -> Window | None:
+        """Return the main window of a browser that UI Automation didn't report as an app window.
+
+        A browser that answers too slowly looks like that. The tree walk reads every window that
+        isn't listed as an app, which would keep the browser slow until it is restarted (#660).
+        Windows knows the title and the place without asking the browser. A menu, a popup or a
+        dialog has no title or has an owner window, and stays unlisted.
+        """
+        try:
+            title = self._whole_window_title(hwnd)
+            if not title.strip() or win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+                return None
+            if not Browser.has_process(_window_process_name(hwnd) or ""):
+                return None
+            if win32gui.GetClassName(hwnd) == "#32770":  # A message box can lack an owner.
+                return None
+            if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
+                return None
+            if self._is_cloaked(hwnd):
+                return None
+            box = self._window_boxes([hwnd])[hwnd]
+            if box.width <= 0 or box.height <= 0:
+                return None
+            _, process_id = win32process.GetWindowThreadProcessId(hwnd)
+            if uia.IsIconic(hwnd):
+                status = Status.MINIMIZED
+            else:
+                status = Status.MAXIMIZED if uia.IsZoomed(hwnd) else Status.NORMAL
+        except Exception:
+            logger.debug("Could not read window %s with Win32", hwnd, exc_info=True)
+            return None
+        return Window(
+            name=title,
+            depth=depth,
+            status=status,
+            bounding_box=box,
+            handle=hwnd,
+            process_id=process_id,
+            is_browser=True,
+        )
+
+    def _slow_browser_windows(
+        self, controls_handles: list[int], listed_handles: set[int]
+    ) -> list[Window]:
+        """Return the browser windows that get_windows() should have listed.
+
+        It doesn't list them itself because of the App tool: to switch to a browser that doesn't
+        answer at all takes until it answers again.
+        """
+        excluded_processes = _excluded_process_names()
+        found = []
+        for depth, hwnd in enumerate(controls_handles):
+            if hwnd in listed_handles or is_host_window(hwnd):
+                continue
+            window = self._slow_browser_window(hwnd, depth)
+            if window is None:
+                continue
+            if (_window_process_name(hwnd) or "").casefold() in excluded_processes:
+                continue
+            found.append(window)
+        return found
 
     def get_windows(
         self, controls_handles: list[int] | None = None
