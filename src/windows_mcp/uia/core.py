@@ -2265,15 +2265,23 @@ def GetClipboardHtml() -> str:
     """
     with _ClipboardLock:
         if _OpenClipboard(0):
-            if ctypes.windll.user32.IsClipboardFormatAvailable(ClipboardFormat.CF_HTML):
-                hClipboardData = ctypes.windll.user32.GetClipboardData(ClipboardFormat.CF_HTML)
-                hText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
-                v = ctypes.c_char_p(hText).value
-                ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
+            try:
+                if ctypes.windll.user32.IsClipboardFormatAvailable(ClipboardFormat.CF_HTML):
+                    hClipboardData = ctypes.windll.user32.GetClipboardData(ClipboardFormat.CF_HTML)
+                    if not hClipboardData:
+                        return ""
+                    hText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
+                    if not hText:
+                        return ""
+                    try:
+                        v = ctypes.c_char_p(hText).value
+                    finally:
+                        ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
+                    if v is None:
+                        return ""
+                    return v.decode("utf-8")
+            finally:
                 ctypes.windll.user32.CloseClipboard()
-                if v is None:
-                    return ""
-                return v.decode("utf-8")
     return ""
 
 
@@ -2303,27 +2311,34 @@ def SetClipboardHtml(htmlText: str) -> bool:
         b"EndFragment:00000000", "EndFragment:{:08}".format(endFragment).encode("utf-8")
     )
     u8Result = formatBytes.replace(b"{}", u8Html)
+    payload = u8Result + b"\x00"
     ret = False
     with _ClipboardLock:
         if _OpenClipboard(0):
-            ctypes.windll.user32.EmptyClipboard()
-            hClipboardData = ctypes.windll.kernel32.GlobalAlloc(
-                0x2002, len(u8Result) + 4
-            )  # GMEM_MOVEABLE |GMEM_DDESHARE
-            hDestText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
-            ctypes.cdll.msvcrt.strncpy(
-                ctypes.c_char_p(hDestText), ctypes.c_char_p(u8Result), len(u8Result)
-            )
-            ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
-            # system owns hClipboardData after calling SetClipboardData,
-            # application can not write to or free the data once ownership has been transferred to the system
-            if ctypes.windll.user32.SetClipboardData(
-                ctypes.c_uint(ClipboardFormat.CF_HTML), ctypes.c_void_p(hClipboardData)
-            ):
-                ret = True
-            else:
-                ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(hClipboardData))
-            ctypes.windll.user32.CloseClipboard()
+            try:
+                ctypes.windll.user32.EmptyClipboard()
+                hClipboardData = ctypes.windll.kernel32.GlobalAlloc(
+                    0x2002, len(payload)
+                )  # GMEM_MOVEABLE | GMEM_DDESHARE
+                if hClipboardData:
+                    hDestText = ctypes.windll.kernel32.GlobalLock(ctypes.c_void_p(hClipboardData))
+                    if hDestText:
+                        try:
+                            ctypes.memmove(hDestText, payload, len(payload))
+                        finally:
+                            ctypes.windll.kernel32.GlobalUnlock(ctypes.c_void_p(hClipboardData))
+                        # system owns hClipboardData after calling SetClipboardData,
+                        # application can not write to or free the data once ownership has been transferred to the system
+                        if ctypes.windll.user32.SetClipboardData(
+                            ctypes.c_uint(ClipboardFormat.CF_HTML), ctypes.c_void_p(hClipboardData)
+                        ):
+                            ret = True
+                        else:
+                            ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(hClipboardData))
+                    else:
+                        ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(hClipboardData))
+            finally:
+                ctypes.windll.user32.CloseClipboard()
     return ret
 
 
