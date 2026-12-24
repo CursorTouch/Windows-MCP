@@ -182,18 +182,36 @@ def _in_word(text: str, i: int) -> bool:
     )
 
 
-def is_in_name(text: str, name: str) -> bool:
-    """Return whether the ``name`` of a control already says ``text``.
+class ControlName:
+    """The name of a control, to find out which text on the page it already says.
 
-    A part of a word doesn't count: the "M" next to README.md in a list of files is not in that
-    name. Upper and lower case don't matter, because style sheets can change them.
+    Each place in it says one piece of text only: the "1" of an unread badge is not in the name
+    "Team 1" if the page has "Team 1" as well.
     """
-    text, name = " ".join(text.lower().split()), " ".join(name.split())
-    lower_name = name.lower()
-    i = lower_name.find(text)
-    while i >= 0 and (_in_word(name, i) or _in_word(name, i + len(text))):
-        i = lower_name.find(text, i + 1)
-    return i >= 0
+
+    def __init__(self, name: str) -> None:
+        self._name = " ".join(name.split())
+        self._free = self._lower(self._name)
+
+    @staticmethod
+    def _lower(text: str) -> str:
+        """Style sheets can change the case. "İ" would become two characters in lower case."""
+        return text.replace("İ", "i").lower()
+
+    def take(self, text: str) -> bool:
+        """Return whether the name says ``text``. If so, its place there is taken.
+
+        A part of a word doesn't count: the "M" next to README.md in a list of files is not in
+        that name.
+        """
+        text = self._lower(" ".join(text.split()))
+        i = self._free.find(text)
+        while i >= 0 and (_in_word(self._name, i) or _in_word(self._name, i + len(text))):
+            i = self._free.find(text, i + 1)
+        if i < 0:
+            return False
+        self._free = self._free[:i] + "\0" * len(text) + self._free[i + len(text) :]
+        return True
 
 
 def is_clickable_part(node: Control, owners: tuple[Control, ...]) -> bool:
@@ -270,10 +288,11 @@ class TextPiece:
 
     text: str
     rect: Rect
-    in_name: bool  # the listed control around it has the same text in its name
+    owners: tuple[Control, ...]  # the listed controls and clickable parts around it
     control: Control | None  # the field, the button or the clickable part that says it
     parent: SemanticNode | None
     index: int
+    in_name: bool = False  # the name of the innermost owner says it, too
 
 
 class PageText:
@@ -318,8 +337,6 @@ class PageText:
                 self._too_slow = True
                 element.Name
             return  # for example because the element is gone
-        # A clickable part isn't listed itself, so its text has to be
-        name = owners[-1].CachedName if owners and not isinstance(owners[-1], GroupControl) else ""
         control: Control | None = element
         if isinstance(element, TextControl):
             apart = [owner for owner in owners if isinstance(owner, (EditControl, GroupControl))]
@@ -329,12 +346,7 @@ class PageText:
             text = remove_private_use_chars(text).replace("\ufffc", "")
             if text.strip():
                 index = len(parent.children) if parent else 0
-                in_name = is_in_name(text, name)
-                # A line can go on far outside its box. An average letter is over 3 pixels wide.
-                most = max(300, rect.width() // 3)
-                if len(text) > most:
-                    text = f"{text[:most]}..."
-                self._pieces.append(TextPiece(text, rect, in_name, control, parent, index))
+                self._pieces.append(TextPiece(text, rect, owners, control, parent, index))
 
     def _visible_lines(self, element: Control) -> list[tuple[str, Rect]]:
         is_text = isinstance(element, TextControl)
@@ -357,15 +369,32 @@ class PageText:
             lines = [(whole, lines[0][1])]
         return [(text, _first_line(boxes)) for text, boxes in lines if boxes]
 
+    def _find_text_in_names(self) -> None:
+        """Mark the pieces that the name of the listed control around them says as well."""
+        names: dict[int, ControlName] = {}
+        # From the longest one, because a short text can be a part of a longer one
+        for piece in sorted(self._pieces, key=lambda piece: len(piece.text), reverse=True):
+            for owner in piece.owners:
+                if id(owner) not in names:
+                    # A clickable part isn't listed itself, so its text has to be
+                    name = "" if isinstance(owner, GroupControl) else owner.CachedName
+                    names[id(owner)] = ControlName(name)
+                piece.in_name = names[id(owner)].take(piece.text)
+
     def lines(self) -> list[TextPiece]:
         """Return the text by line, from the top. Pieces next to each other are one line.
 
         The text of a field, a button or a clickable part stays apart, so that a click on it lands
         there. A line that only says what the names of listed controls say is left out.
         """
+        self._find_text_in_names()
         lines: list[TextPiece] = []
         end = 0
         for piece in reversed(self._pieces):
+            # A line can go on far outside its box. An average letter is over 3 pixels wide.
+            most = max(300, piece.rect.width() // 3)
+            if len(piece.text) > most:
+                piece.text = f"{piece.text[:most]}..."
             line = lines[-1] if lines else None
             # Boxes are rounded outwards, so those of neighbors overlap a little
             touches = -2 <= piece.rect.left - end <= 0

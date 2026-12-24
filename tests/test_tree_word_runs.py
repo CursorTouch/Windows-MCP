@@ -14,9 +14,9 @@ from windows_mcp.desktop.views import Size
 from windows_mcp.tree.service import Tree
 from windows_mcp.tree.views import BoundingBox
 from windows_mcp.tree.word_runs import (
+    ControlName,
     is_chromium_window,
     is_chromium_window_class,
-    is_in_name,
     merge_word_nodes_enabled,
     merge_word_runs,
 )
@@ -77,7 +77,7 @@ def test_empty_input():
     ],
 )
 def test_text_in_the_name_of_its_control(text, name, expected):
-    assert is_in_name(text, name) is expected
+    assert ControlName(name).take(text) is expected
 
 
 @pytest.mark.parametrize(

@@ -273,12 +273,50 @@ def test_names_of_listed_controls_are_not_repeated(monkeypatch: pytest.MonkeyPat
         _element(ListItemControl, "Mia 10:24The pump is ready", children=message),
         _element(HyperlinkControl, "Log", 0, 80, [capitals]),
         _button("Send", 0, 120),
+        _element(
+            HyperlinkControl,
+            "İletiler 12",
+            0,
+            160,
+            [_text("İletiler", 0, 160), _text("12", 400, 160)],
+        ),
     )
 
     assert _listed(_capture(monkeypatch, window)) == [
         ("Listitem", "Mia 10:24The pump is ready"),
         ("Hyperlink", "Log"),
         ("Button", "Send"),
+        ("Hyperlink", "İletiler 12"),
+    ]
+
+
+def test_name_says_each_of_its_words_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each item has an unread badge at one end. Only the name of the third one says that."""
+    link = _element(HyperlinkControl, "ticket 7", 40, 40, [_text("ticket 7", 40, 40)])
+    window = _electron_window(
+        _element(ListItemControl, "Team 1", 0, 0, [_text("Team 1", 0, 0), _text("1", 400, 0)]),
+        _element(
+            ListItemControl,
+            "See ticket 7",
+            0,
+            40,
+            [_text("See ", 0, 40), link, _text("7", 400, 40)],
+        ),
+        _element(
+            ListItemControl, "Team 1, 1 new", 0, 80, [_text("Team 1", 0, 80), _text("1", 400, 80)]
+        ),
+        _element(ListItemControl, "Team 2", 0, 120, [_text("2", 0, 120), _text("Team 2", 40, 120)]),
+    )
+
+    assert _listed(_capture(monkeypatch, window)) == [
+        ("Word", "1"),
+        ("Listitem", "Team 1"),
+        ("Hyperlink", "ticket 7"),
+        ("Word", "7"),
+        ("Listitem", "See ticket 7"),
+        ("Listitem", "Team 1, 1 new"),
+        ("Word", "2"),
+        ("Listitem", "Team 2"),
     ]
 
 
@@ -313,11 +351,11 @@ def test_other_text_of_controls_is_listed(monkeypatch: pytest.MonkeyPatch) -> No
 def test_clickable_parts_of_a_control_keep_their_position(monkeypatch: pytest.MonkeyPatch) -> None:
     """A click on the control goes to its center. That is enough for a part which is there."""
 
-    def clickable(text: str, left: int, top: int) -> MagicMock:
-        return _element(GroupControl, "", left, top, [_text(text, left, top)], text, "Press")
+    def clickable(text: str, left: int, top: int, label: str = "") -> MagicMock:
+        return _element(GroupControl, label, left, top, [_text(text, left, top)], text, "Press")
 
     pump = [_text("The pump is ready. ", 0, 0), clickable("Show more", 190, 0)]
-    berth = [clickable("Book", 0, 40), _text(" Berth 7", 40, 40)]
+    berth = [clickable("Book", 0, 40, label="Book"), _text(" Berth 7", 40, 40)]
     window = _electron_window(
         _element(ListItemControl, "The pump is ready. Show more", 0, 0, pump),
         _element(HyperlinkControl, "Book Berth 7", 0, 40, berth),
