@@ -2043,9 +2043,10 @@ class Control:
         DoubleClick(10, 10): double click left+10, top+10.
         DoubleClick(-10, -10): double click right-10, bottom-10.
         """
-        x, y = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
-        Click(x, y, GetDoubleClickTime() * 1.0 / 2000)
-        Click(x, y, waitTime)
+        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
+        if point:
+            Click(point[0], point[1], GetDoubleClickTime() * 1.0 / 2000)
+            Click(point[0], point[1], waitTime)
 
     def DragDrop(
         self,

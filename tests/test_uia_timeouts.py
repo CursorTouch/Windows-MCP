@@ -375,3 +375,57 @@ def test_create_pattern_supports_selection_pattern2():
         assert ctrl._supportedPatterns[PatternId.SelectionPattern2] is from_control
 
     assert PatternConstructors[PatternId.SelectionPattern2] is SelectionPattern2
+
+
+# --- Control.DoubleClick zero-dimension guard ------------------------------------------------
+
+
+def test_control_double_click_skips_when_bounding_rect_is_empty():
+    from windows_mcp.uia import controls as uia_controls
+    from windows_mcp.uia.core import Rect
+
+    for empty_rect in (Rect(10, 20, 10, 50), Rect(10, 20, 50, 20), Rect(0, 0, 0, 0)):
+        ctrl = uia_controls.Control.__new__(uia_controls.Control)
+        with (
+            mock.patch.object(
+                uia_controls.Control,
+                "BoundingRectangle",
+                new_callable=mock.PropertyMock,
+                return_value=empty_rect,
+            ),
+            mock.patch.object(uia_controls, "Click") as click_mock,
+            mock.patch.object(uia_controls, "MoveTo") as move_mock,
+            mock.patch.object(uia_controls, "SetCursorPos") as set_pos_mock,
+            mock.patch.object(uia_controls, "GetDoubleClickTime") as dbl_time_mock,
+        ):
+            assert ctrl.DoubleClick(simulateMove=False) is None
+
+        click_mock.assert_not_called()
+        move_mock.assert_not_called()
+        set_pos_mock.assert_not_called()
+        dbl_time_mock.assert_not_called()
+
+
+def test_control_double_click_clicks_resolved_inner_position():
+    from windows_mcp.uia import controls as uia_controls
+    from windows_mcp.uia.core import Rect
+
+    ctrl = uia_controls.Control.__new__(uia_controls.Control)
+    with (
+        mock.patch.object(
+            uia_controls.Control,
+            "BoundingRectangle",
+            new_callable=mock.PropertyMock,
+            return_value=Rect(10, 20, 110, 70),
+        ),
+        mock.patch.object(uia_controls, "SetCursorPos") as set_pos_mock,
+        mock.patch.object(uia_controls, "Click") as click_mock,
+        mock.patch.object(uia_controls, "GetDoubleClickTime", return_value=500),
+    ):
+        ctrl.DoubleClick(simulateMove=False, waitTime=0.1)
+
+    set_pos_mock.assert_called_once_with(60, 45)
+    assert click_mock.call_args_list == [
+        mock.call(60, 45, 0.25),
+        mock.call(60, 45, 0.1),
+    ]
