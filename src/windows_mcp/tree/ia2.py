@@ -96,6 +96,7 @@ ROLE_RADIOBUTTON = 0x2D
 ROLE_COMBOBOX = 0x2E
 ROLE_DROPLIST = 0x2F
 ROLE_SLIDER = 0x33
+ROLE_SPINBUTTON = 0x34
 ROLE_BUTTONDROPDOWN = 0x38
 ROLE_PAGETABLIST = 0x3C
 ROLE_SPLITBUTTON = 0x3E
@@ -132,6 +133,7 @@ ROLE_NAMES: dict[int, str] = {
     ROLE_COMBOBOX: "combo box",
     ROLE_DROPLIST: "drop list",
     ROLE_SLIDER: "slider",
+    ROLE_SPINBUTTON: "spinner",
     ROLE_BUTTONDROPDOWN: "button",
     ROLE_PAGETABLIST: "tab list",
     ROLE_SPLITBUTTON: "button",
@@ -147,6 +149,7 @@ INTERACTIVE_MSAA_ROLES: set[int] = {
     ROLE_COMBOBOX,
     ROLE_DROPLIST,
     ROLE_SLIDER,
+    ROLE_SPINBUTTON,
     ROLE_LISTITEM,
     ROLE_OUTLINEITEM,
     ROLE_PAGETAB,
@@ -424,7 +427,12 @@ class _Walker:
             value = _acc_value(iacc)
             if value and role_int == ROLE_LINK:
                 metadata["url"] = value
-            elif value and role_int in {ROLE_COMBOBOX, ROLE_DROPLIST, ROLE_SLIDER}:
+            elif value and role_int in {
+                ROLE_COMBOBOX,
+                ROLE_DROPLIST,
+                ROLE_SLIDER,
+                ROLE_SPINBUTTON,
+            }:
                 metadata["value"] = value
             self.interactive.append(
                 TreeElementNode(

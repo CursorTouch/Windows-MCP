@@ -190,6 +190,26 @@ class TestWalkerRecord:
         assert walker.interactive == []
         assert [node.text for node in walker.informative] == ["Plain text"]
 
+    @pytest.mark.parametrize(
+        ("name", "value", "shown_name", "metadata"),
+        [
+            ("Count", "3", "Count", {"value": "3"}),
+            ("Month", "", "Month", {}),
+            ("", "7", "7", {"value": "7"}),
+        ],
+    )
+    def test_number_or_date_field_becomes_spinner(
+        self, monkeypatch, name, value, shown_name, metadata
+    ):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: name)
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: value)
+
+        walker._record(MagicMock(), role=0x34, state=0, location=(10, 20, 200, 30))
+
+        assert [(n.name, n.control_type) for n in walker.interactive] == [(shown_name, "Spinner")]
+        assert walker.interactive[0].metadata == {"has_focused": False, **metadata}
+
     def test_graphic_with_alt_text_becomes_informative(self, monkeypatch):
         walker = self._build_walker()
         iacc = MagicMock()
