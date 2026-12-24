@@ -136,6 +136,10 @@ def kill_process(
         # the name without it ("notepad"), as Get-Process and Stop-Process take it.
         wanted = name.lower()
         targets = {wanted} if wanted.endswith(".exe") else {wanted, f"{wanted}.exe"}
+        # process_iter() remembers the processes of the previous call. When Windows had given
+        # the PID of one of them to a new program, that program was looked up under the old
+        # name, or taken for one that had ended, and kept running.
+        psutil.process_iter.cache_clear()
         for p in psutil.process_iter(["pid", "name"]):
             if not p.info["name"] or p.info["name"].lower() not in targets:
                 continue

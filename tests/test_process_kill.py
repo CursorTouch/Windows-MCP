@@ -39,6 +39,7 @@ def fake_process_iter(procs):
             proc.info = {attr: proc._attrs[attr] for attr in attrs}
             yield proc
 
+    process_iter.cache_clear = lambda: None
     return process_iter
 
 
