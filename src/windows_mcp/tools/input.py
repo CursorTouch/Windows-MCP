@@ -566,6 +566,8 @@ def register(
                 use_dom=use_dom_bool,
                 use_ui_tree=True,
                 use_annotation=False,
+                walk_tree=normalized != "active_window",
+                tree_deadline=deadline,
                 tree_window_name=scope_window_name,
             )
             matched, last_detail = _matches_wait_condition(
@@ -584,6 +586,13 @@ def register(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 tree_state = getattr(desktop_state, "tree_state", None)
+                if getattr(tree_state, "timed_out", False):
+                    window = tree_state.timed_out_window
+                    in_window = f" in window {window!r}" if window else ""
+                    last_detail += (
+                        " in the part of the UI that the last capture could read before time "
+                        f"ran out{in_window}; try a longer timeout"
+                    )
                 failed_handles = getattr(tree_state, "failed_handles", None) or []
                 failed_suffix = ""
                 if failed_handles:

@@ -155,7 +155,7 @@ class Tree:
             logger.debug(f"Failed to get DOM scroll pattern: {e}")
             return None
 
-    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None)->TreeState:
+    def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None,deadline:float|None=None)->TreeState:
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
@@ -168,7 +168,7 @@ class Tree:
         # Fresh budget per capture — huge lists/grids (e.g. thousands of rows) must not
         # stall UI Automation or blow up the serialized response.
         self.element_budget = TreeElementBudget(
-            resolve_max_tree_elements(requested=max_tree_elements)
+            resolve_max_tree_elements(requested=max_tree_elements), deadline
         )
         start_time = perf_counter()
         profile_enabled = _snapshot_profile_enabled()
@@ -266,6 +266,8 @@ class Tree:
             semantic_tree_root=desktop_root,
             truncated=self.element_budget.truncated,
             element_limit=self.element_budget.limit,
+            timed_out=self.element_budget.timed_out,
+            timed_out_window=self.element_budget.timed_out_window,
             failed_handles=list(dict.fromkeys(failed_handles)),
         )
 
@@ -293,13 +295,17 @@ class Tree:
         A window that still exists and fails with an error other than a timeout is
         retried up to ``THREAD_MAX_RETRIES`` times. The wait before a retry starts at
         0.5 seconds and doubles each time.
+
+        A capture with a deadline ends when the time is up, and a window is not retried
+        when the wait would last longer than that. Each window is looked up right before
+        its walk, so one that hangs can't use up the time of the windows in front of it.
         """
         interactive_nodes, scrollable_nodes, dom_informative_nodes = [], [], []
         failed_handles = []
         window_sem_nodes: list[SemanticNode] = []
 
         excluded_processes = _excluded_process_names()
-        task_inputs = []
+        retry_counts = {handle: 0 for handle in windows_handles}
         for handle in windows_handles:
             if is_host_window(handle):
                 logger.debug("[Tree] Skipping UIA traversal for host window %s", handle)
@@ -314,6 +320,9 @@ class Tree:
                         process_name,
                     )
                     continue
+            if self.element_budget.out_of_time():
+                logger.debug("[Tree] Out of time — skipping remaining windows")
+                break
             is_browser = False
             try:
                 temp_node = ControlFromHandle(handle)
@@ -332,17 +341,15 @@ class Tree:
                     # Closed since the window list was taken: nothing to walk, and not a failure.
                     logger.debug(f"Window handle {handle} has closed; skipping it for this capture")
                     continue
-            task_inputs.append((handle, is_browser))
-
-        retry_counts = {handle: 0 for handle in windows_handles}
-        for handle, is_browser in task_inputs:
             if self.element_budget.exhausted:
+                # The other windows are still looked up, to report those that don't answer.
                 logger.debug(
-                    "[Tree] Element budget exhausted (%d/%d) — skipping remaining windows",
+                    "[Tree] Element budget exhausted (%d/%d) — skipping window %s",
                     self.element_budget.count,
                     self.element_budget.limit,
+                    handle,
                 )
-                break
+                continue
             for attempt in range(THREAD_MAX_RETRIES + 1):
                 try:
                     result = self.get_nodes(handle, is_browser, use_dom=use_dom)
@@ -380,12 +387,12 @@ class Tree:
                         f"Error in processing window '{window_name}' (handle {handle}), "
                         f"retry attempt {retry_counts[handle]}/{THREAD_MAX_RETRIES}\nError: {e}"
                     )
-                    if attempt < THREAD_MAX_RETRIES:
-                        wait_time = 0.5 * (2 ** attempt)
+                    wait_time = 0.5 * (2 ** attempt)
+                    if attempt < THREAD_MAX_RETRIES and wait_time < self.element_budget.seconds_left:
                         logger.debug(f"Retrying window {handle} in {wait_time}s...")
                         sleep(wait_time)
                     else:
-                        logger.error(f"Task failed completely for handle {handle} after {THREAD_MAX_RETRIES} retries")
+                        logger.error(f"Task failed completely for handle {handle} after {attempt} retries")
                         failed_handles.append(handle)
                         break
 
@@ -607,8 +614,12 @@ class Tree:
                     return
                 ancestor_runtime_ids = (ancestor_runtime_ids or frozenset()) | {runtime_id}
 
+            # Patterns, words, selections and _dom_correction() need calls into the program.
+            # When the time is up, only what is in the cache is read.
+            may_call = not self.element_budget.out_of_time()
+
             # Scrollable check
-            if scrollable_nodes is not None:
+            if scrollable_nodes is not None and may_call:
                 if (control_type_name not in (INTERACTIVE_CONTROL_TYPE_NAMES|INFORMATIVE_CONTROL_TYPE_NAMES)) and not is_offscreen:
                     try:
                         scroll_pattern:ScrollPattern=node.GetCachedPattern(PatternId.ScrollPattern, True)
@@ -806,8 +817,8 @@ class Tree:
                                 try:
                                     value = node.GetCachedPropertyValue(PropertyId.LegacyIAccessibleValueProperty)
                                     metadata['value']=value.strip() if value else '(empty)'
-                                    if not is_password and not is_dom:
-                                        words=node.GetAllWordBoundingBoxes()
+                                    if may_call and not is_password and not is_dom:
+                                        words=node.GetAllWordBoundingBoxes(self.element_budget.out_of_time)
                                         for word,boxes in words:
                                             for box in boxes:
                                                 word_elements.append((word,box))
@@ -817,7 +828,7 @@ class Tree:
                                 # Selection state, reported only when there is a real (non-empty)
                                 # selection — a bare caret is the resting state of every focused
                                 # field and would be noise on every node.
-                                if not is_password:
+                                if may_call and not is_password:
                                     try:
                                         text_pattern = node.GetPattern(PatternId.TextPattern)
                                         if text_pattern is not None:
@@ -872,14 +883,15 @@ class Tree:
                                 except Exception:
                                     pass
 
-                                try:
-                                    selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
-                                    selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
-                                    selected_names = [item.Name for item in selected_items if item.Name]
-                                    if selected_names:
-                                        metadata['selection'] = selected_names
-                                except Exception:
-                                    pass
+                                if may_call:
+                                    try:
+                                        selection_raw = node.GetCachedPropertyValue(PropertyId.SelectionSelectionProperty)
+                                        selected_items = Control.CreateControlsFromRawElementArray(selection_raw)
+                                        selected_names = [item.Name for item in selected_items if item.Name]
+                                        if selected_names:
+                                            metadata['selection'] = selected_names
+                                    except Exception:
+                                        pass
 
                             if isinstance(node, SliderControl):
                                 try:
@@ -908,7 +920,10 @@ class Tree:
                                 })
                                 self.element_budget.try_consume()
                                 dom_interactive_nodes.append(tree_node)
-                                self._dom_correction(node, dom_interactive_nodes, window_name)
+                                if may_call:
+                                    self._dom_correction(node, dom_interactive_nodes, window_name)
+                                elif not name:
+                                    dom_interactive_nodes.pop()
                                 self._append_word_nodes(word_elements, self.dom_bounding_box, window_name, dom_interactive_nodes, is_chromium=is_chromium)
                             else:
                                 bounding_box=self.iou_bounding_box(window_bounding_box,element_bounding_box)
@@ -989,6 +1004,10 @@ class Tree:
                     pass
 
             # Phase 3: Cached Children Retrieval
+            if self.element_budget.out_of_time():
+                # The callers go on with the children they have, which are in the cache: one slow
+                # call can bring hundreds of them and use up all the time.
+                return
             children = CachedControlHelper.get_cached_children(node, children_cache_req)
 
             # Recursively traverse the tree the right to left for normal apps and for DOM traverse from left to right
@@ -1128,8 +1147,9 @@ class Tree:
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no
-            # DOM, walk the IAccessible tree (MSAA / IA2) instead.
-            if is_browser and use_dom and not getattr(self, '_has_uia_dom', False) and getattr(self, 'dom', None) is None:
+            # DOM, walk the IAccessible tree (MSAA / IA2) instead. A walk that ran out of
+            # time may just not have reached the DOM.
+            if is_browser and use_dom and not self.element_budget.timed_out and not getattr(self, '_has_uia_dom', False) and getattr(self, 'dom', None) is None:
                 try:
                     window_box = BoundingBox(
                         left=window_bounding_box.left,
@@ -1144,12 +1164,13 @@ class Tree:
                         hwnd=handle,
                         window_name=window_name,
                         window_bounding_box=window_box,
+                        out_of_time=self.element_budget.out_of_time,
                     )
                     ia2_ms = (perf_counter() - ia2_t0) * 1000
                     if ia2_result:
-                        # traverse_window() already walked the whole IAccessible tree before
-                        # returning, so this can't bound traversal time — but it still caps
-                        # how much of the result gets appended/serialized.
+                        # traverse_window() already walked the IAccessible tree, up to the
+                        # deadline if there is one, so this can't bound traversal time — but
+                        # it still caps how much of the result gets appended/serialized.
                         remaining = self.element_budget.remaining
                         capped_interactive = ia2_result.interactive_nodes[:remaining]
                         remaining_after_interactive = max(0, remaining - len(capped_interactive))
@@ -1177,6 +1198,9 @@ class Tree:
                         )
                 except Exception as e:
                     logger.warning("IA2 fallback failed for '%s' (handle %#x): %s", window_name, handle, e)
+
+            if self.element_budget.timed_out:
+                self.element_budget.timed_out_window = window_name
 
             logger.debug(f'Window name:{window_name}')
             logger.debug(f'Interactive nodes:{len(interactive_nodes)}')

@@ -255,6 +255,10 @@ class TreeState:
     semantic_tree_root: "SemanticNode | None" = None
     truncated: bool = False
     element_limit: int = 0
+    # The capture ended at its deadline. The window is the one it was reading, or empty if it
+    # was between two windows.
+    timed_out: bool = False
+    timed_out_window: str = ""
     failed_handles: list[int] = field(default_factory=list)
     failed_windows: dict[int, str] = field(default_factory=dict)
     covered_windows: dict[int, str] = field(default_factory=dict)
