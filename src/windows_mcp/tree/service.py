@@ -534,7 +534,7 @@ class Tree:
                     try:
                         help_text = node.CachedHelpText
                         if help_text:
-                            metadata['help_text']=help_text.encode('ascii', 'ignore').decode('ascii')
+                            metadata['help_text']=help_text
                     except Exception:
                         pass
                 if child.Name.strip():
@@ -786,7 +786,7 @@ class Tree:
                             try:
                                 help_text = node.CachedHelpText
                                 if help_text:
-                                    metadata['help_text']=help_text.encode('ascii', 'ignore').decode('ascii')
+                                    metadata['help_text']=help_text
                             except Exception:
                                 pass
 
