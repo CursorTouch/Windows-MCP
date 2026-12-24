@@ -1672,6 +1672,8 @@ class Desktop:
     _BUSY_SECONDS = 3.0
     # The pause after each character that is typed key by key.
     _KEY_SECONDS = 0.04
+    # So many letters and digits from the start of a text show that it was pasted.
+    _START_LENGTH = 5
 
     def _wait_for_value(
         self, control: "uia.Control | None", done: Callable[[str | None], bool], seconds: float
@@ -1738,24 +1740,38 @@ class Desktop:
                 pass
 
     def _wait_for_paste(self, field: "uia.Control | None", before: str | None, text: str) -> None:
-        """Wait until the field shows the pasted text.
+        """Wait until the field shows the pasted text, or for _PASTE_SECONDS if it can't be read.
 
-        _PASTE_SECONDS are enough for a field that can't be read, and after a change without the
-        text: a field can shorten it, or belong to a document that changes by itself.
+        The text has to be in the field once more than before: the same text can have been there
+        already, and a document can change by itself. A field can also shorten the text. If only
+        its start is there, the app gets _PASTE_SECONDS for the rest.
         """
-        changed_at = None
+        if before is None:
+            self._wait_for_value(field, lambda value: False, self._PASTE_SECONDS)
+            return
+        # Text with only symbols is compared as typed, ignoring case, as in _holds.
+        plain = self._letters_and_digits if self._letters_and_digits(text) else str.casefold
+        whole = plain(text)
+        start = whole[: self._START_LENGTH]
+        started_at = None
 
         def done(value: str | None) -> bool:
-            nonlocal changed_at
+            nonlocal started_at
             if value in (None, before):
                 return False
-            if changed_at is None:
-                changed_at = perf_counter()
-            late = perf_counter() >= changed_at + self._PASTE_SECONDS
-            return late or self._holds(value, text)
+            # Mostly the text arrives as it is, and a long document is searched quickly.
+            if value.count(text) > before.count(text):
+                return True
+            old, now = plain(before), plain(value)
+            if now.count(whole) > old.count(whole):
+                return True
+            if now.count(start) <= old.count(start):
+                return False
+            if started_at is None:
+                started_at = perf_counter()
+            return perf_counter() >= started_at + self._PASTE_SECONDS
 
-        shows_it = before is not None and text not in before
-        self._wait_for_value(field, done, self._BUSY_SECONDS if shows_it else self._PASTE_SECONDS)
+        self._wait_for_value(field, done, self._BUSY_SECONDS)
 
     def scroll(
         self,

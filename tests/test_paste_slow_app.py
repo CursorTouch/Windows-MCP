@@ -132,8 +132,8 @@ PASSWORD = {"password": True}
 
 @pytest.mark.parametrize(
     ("field", "busy"),
-    [(EDIT, 0.3), (EDIT, 2.9), (DOCUMENT, 0.3), (LIVE, 0.3), (UNREADABLE, 0.3), (PASSWORD, 0.3)],
-    ids=["edit", "edit-2.9s", "document", "live", "unreadable", "password"],
+    [(EDIT, 2.9), (DOCUMENT, 2.9), (LIVE, 0.3), (LIVE, 2.9), (UNREADABLE, 0.3), (PASSWORD, 0.3)],
+    ids=["edit", "document", "live-0.3s", "live", "unreadable", "password"],
 )
 def test_a_busy_app_does_not_paste_the_old_clipboard(
     app: App, type_text: Callable[..., str], field: dict[str, object], busy: float
@@ -243,11 +243,12 @@ def test_a_late_clear_is_not_taken_for_the_paste(
     assert app.clipboard == OLD
 
 
+@pytest.mark.parametrize("busy", [0.3, 2.9])
 def test_the_same_text_in_the_field_is_not_taken_for_the_paste(
-    app: App, type_text: Callable[..., str]
+    app: App, type_text: Callable[..., str], busy: float
 ) -> None:
     app.text = TEXT
-    app.per_key = 0.3
+    app.per_key = busy
 
     type_text()
 
