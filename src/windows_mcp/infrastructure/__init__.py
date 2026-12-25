@@ -37,6 +37,7 @@ from windows_mcp.infrastructure.oauth import (
     validate_oauth_token,
 )
 from windows_mcp.infrastructure.eventloop import install_selfpipe_guard
+from windows_mcp.infrastructure.power import KeepAwake, keep_awake_enabled
 
 __all__ = [
     "AuthKeyMiddleware",
@@ -72,4 +73,6 @@ __all__ = [
     "validate_oauth_redirect_uri",
     "validate_oauth_token",
     "install_selfpipe_guard",
+    "KeepAwake",
+    "keep_awake_enabled",
 ]

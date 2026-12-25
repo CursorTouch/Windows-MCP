@@ -918,6 +918,21 @@ sampling filters transient readings but cannot distinguish persistent query fail
 | `WINDOWS_MCP_CONTROL_POLICY` | `relaxed` | Gate policy: `relaxed`, `balanced`, or `strict`. Equivalent to `--control-policy`; restart required. |
 | `WINDOWS_MCP_CONTROL_IDLE_TIMEOUT` | `10.0` | Finite positive idle wait in seconds. Equivalent to `--control-idle-timeout`; restart required. |
 
+### Sleep and display
+
+| Variable | Default | Description |
+|---|---|---|
+| `WINDOWS_MCP_KEEP_AWAKE` | `true` | Keep the PC and its display on while a tool runs, and the PC awake for 15 minutes after that. Set to `0`, `false`, `no`, or `off` to let both turn off as usual. Restart required. |
+
+Windows turns the display off and goes to sleep after some minutes without mouse or keyboard input, even in the middle of a long `PowerShell` command, and a remote client can't reach a PC that is asleep. The server therefore asks Windows to keep both on while a tool runs. After a call, the display turns off after the usual time, and the PC stays awake for another 15 minutes, so that it doesn't fall asleep in a pause between two calls. If no more calls come in, it then goes to sleep as usual.
+
+- A client that is only connected doesn't keep the PC awake, and neither does a background job of `PowerShell`. Only calls count, also those that poll the job.
+- A display that is already off stays off. A click or a key turns it on.
+- Closing the lid, the power button and **Sleep** in the Start menu work as before. A call that is running at that moment no longer keeps the PC awake afterwards, but the next one does.
+- On battery, a PC with Modern Standby can go to sleep earlier, even during a long call. Windows ends such a request [5 minutes after the sleep timeout](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-powersetrequest#remarks).
+- The PC also stays unlocked for longer. By default, Windows asks for the password after sleep, and a screen saver that locks the PC waits while a tool runs.
+- `powercfg /requests`, run as administrator, lists the server while it keeps the PC awake.
+
 ### Security
 
 | Variable | Default | Description |

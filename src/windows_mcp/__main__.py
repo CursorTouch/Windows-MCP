@@ -26,6 +26,8 @@ from windows_mcp.infrastructure import (
     validate_oauth_public_url,
     validate_oauth_token,
     install_selfpipe_guard,
+    KeepAwake,
+    keep_awake_enabled,
 )
 from click.core import ParameterSource
 from fastmcp import FastMCP, settings as fastmcp_settings
@@ -357,6 +359,7 @@ def _build_mcp() -> FastMCP:
     controller = get_controller()
     notifier = ControlNotifier(controller)
     _control_notifier = notifier
+    keep_awake = KeepAwake()
     control_loop: asyncio.AbstractEventLoop | None = None
     indicator_updates: set[asyncio.Task] = set()
     shutting_down = False
@@ -507,6 +510,9 @@ def _build_mcp() -> FastMCP:
             logger.debug("Server started, entering main loop")
             yield
         finally:
+            # A worker that hangs can keep the process alive, and the timer that ends this
+            # request stops with the event loop.
+            keep_awake.release()
             try:
                 await notifier.close()
             finally:
@@ -533,6 +539,9 @@ def _build_mcp() -> FastMCP:
     skills_root = Path(__file__).parent / "skills"
     if skills_root.is_dir():
         _mcp.add_provider(SkillsDirectoryProvider(skills_root))
+    if keep_awake_enabled():
+        # Before the gate, so that a call also counts while it waits for control.
+        _mcp.add_middleware(keep_awake)
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
     return _mcp
