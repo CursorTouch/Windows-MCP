@@ -1382,9 +1382,12 @@ def _register_task_powershell(task_name: str, script_path: str) -> subprocess.Co
     Without an ExecutionTimeLimit of zero, Task Scheduler ends the task after 72 hours, while
     the server keeps running without it.
     """
+    from windows_mcp.powershell.utils import ps_quote
+
+    # The script is in the profile folder, whose name can have an apostrophe (O'Brien).
     ps = (
         f"$action  = New-ScheduledTaskAction -Execute 'conhost.exe'"
-        f" -Argument '{_headless_task_argument(script_path)}';"
+        f" -Argument {ps_quote(_headless_task_argument(script_path))};"
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
         f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries"
         f" -ExecutionTimeLimit ([TimeSpan]::Zero);"
