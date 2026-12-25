@@ -19,6 +19,8 @@ classifiers = [
     "Topic :: System :: Shells",
 ]
 dependencies = [
+    # aiofile 3.14 needs caio 1.0, which has no Windows ARM64 wheel and is built with Rust there.
+    "aiofile<3.14 ; sys_platform == 'win32' and platform_machine == 'ARM64'",
     "click>=8.2.1",
     "comtypes>=1.4.15",
     "dxcam>=0.3.0",
