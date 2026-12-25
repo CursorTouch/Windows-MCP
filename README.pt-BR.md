@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | Português (Brasil) | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | Português (Brasil) | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -439,6 +439,27 @@ npm install -g @anthropic-ai/claude-code
   3. Reinicie o Claude Code e verifique com `/mcp`.
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+Este repositório inclui um plugin de skills agnóstico em relação ao agente chamado `windows-mcp` em `plugins/windows-mcp`, listado no marketplace genérico em `.agents/plugins/marketplace.json`. Claude Code e Codex são exemplos suportados; qualquer agente que entenda esse layout de marketplace pode instalar o mesmo plugin.
+
+### Claude Code
+
+No Claude Code, adicione este repositório como marketplace de plugins e depois instale o plugin `windows-mcp` em `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+Quando este repositório for o seu diretório de trabalho, o Codex também descobre `.agents/plugins/marketplace.json` automaticamente.
+
 ---
 
 ## 🖥️ Executando o Windows-MCP
@@ -814,7 +835,7 @@ Todas as variáveis são opcionais, salvo indicação em contrário. Defina-as p
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | Segundos durante os quais o back-end `dxcam` mantém a câmera de captura de uma tela e o último quadro dela (6–25 MB por tela) após a captura de tela mais recente nela. Capturas de tela consecutivas dentro desse intervalo reutilizam a câmera; depois dele, ambos são liberados e a próxima captura tem um custo único de configuração de ~0,1 s. Sem definição ou em branco, o padrão é usado sem aviso. Um valor não numérico, `nan`/`inf` ou um valor `<= 0` registra um aviso e usa o padrão. Um valor acima do máximo do temporizador da plataforma (cerca de 49,7 dias) é limitado a ele, com um aviso. Lido uma vez na inicialização. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | Defina como `1`, `true`, `yes` ou `on` para emitir logs de tempo por etapa nas chamadas de Screenshot/Snapshot. Útil para diagnosticar capturas lentas. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | Defina como `1`, `true`, `yes` ou `on` para suprimir a borda brilhante laranja-avermelhada que destaca rapidamente a área capturada após cada captura de tela. O flash é desenhado em uma janela transparente sempre visível *depois* da captura, por isso nunca aparece na imagem capturada. |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | Defina como `1`, `true`, `yes` ou `on` para mesclar folhas `Word` adjacentes na mesma linha de texto em um único nó. Aplicativos Electron/Chromium podem informar uma palavra por glifo (cada caractere CJK vira um nó próprio), o que pode dominar a saída de `Snapshot`; a mesclagem mantém um nó clicável por trecho de texto. Deixe desativado quando precisar clicar em palavras individuais. |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | ativo no Chromium/Electron | Mescla folhas `Word` adjacentes na mesma linha de texto em um único nó. Fica ativo por padrão nas janelas Chromium e Electron, reconhecidas por um nome de classe de nível superior que começa com `Chrome_WidgetWin` ou é igual a `Chrome_RenderWidgetHostHWND` (Chrome, Edge, VS Code, Cursor, Slack, Discord e aplicativos semelhantes). Esses aplicativos podem informar uma palavra por glifo (cada caractere CJK vira um nó próprio), o que pode dominar a saída de `Snapshot`; a mesclagem mantém um nó clicável por trecho de texto. Os demais aplicativos, inclusive Firefox e o Bloco de Notas, permanecem desativados para que uma palavra individual continue clicável. `1`, `true`, `yes` ou `on` mescla em todas as janelas; `0`, `false`, `no` ou `off` mantém cada palavra separada. Um valor ausente, vazio ou não reconhecido conserva esse padrão. |
 
 ### Excluir processos da varredura de UI Automation
 
@@ -962,6 +983,7 @@ O cliente MCP pode acessar as seguintes ferramentas para interagir com o Windows
 - `PowerShell`: executa comandos do PowerShell.
 - `FileSystem`: lê, grava, copia, move, exclui, lista, pesquisa e inspeciona arquivos e diretórios.
 - `Scrape`: extrai informações de uma página da Web inteira.
+  Uma leitura retorna no máximo `max_output` caracteres (40.000 por padrão; 0 desativa o limite) e informa o offset de linha que a continua; use `offset`/`limit` para percorrer um arquivo maior em páginas.
 - `MultiSelect`: seleciona vários itens (arquivos, pastas, caixas de seleção), opcionalmente com a tecla Ctrl. Usa a resolução em lote de labels para coordenadas quando labels são fornecidos.
 - `MultiEdit`: insere texto em vários campos de entrada nas coordenadas especificadas. Usa a resolução em lote de labels para coordenadas quando labels são fornecidos.
 - `Clipboard`: lê ou define o conteúdo da Área de Transferência do Windows.
@@ -1027,6 +1049,8 @@ Fique por dentro das novidades e participe da nossa comunidade:
 
 - [@Jeomon](https://github.com/Jeomon) — criador
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — mantenedor
+- [@CJstate](https://github.com/CJstate) — mantenedor
+- [@thirawat27](https://github.com/thirawat27) — mantenedor
 
 ## 👥 Colaboradores
 

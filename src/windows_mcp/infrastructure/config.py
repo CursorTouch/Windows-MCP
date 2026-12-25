@@ -8,6 +8,11 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from windows_mcp.infrastructure.oauth import (
+    parse_oauth_redirect_uris,
+    validate_oauth_public_url,
+)
+
 
 @dataclass
 class ServerConfig:
@@ -37,6 +42,8 @@ class SecurityConfig:
     cors_origins: list[str] = field(default_factory=list)
     oauth_client_id: str | None = None
     oauth_client_secret: str | None = None
+    oauth_public_url: str | None = None
+    oauth_allowed_redirect_uris: list[str] | None = None
 
 
 @dataclass
@@ -85,6 +92,13 @@ def _list_of_strings(raw: object, key: str) -> list[str]:
         return []
     if not isinstance(raw, list) or not all(isinstance(i, str) for i in raw):
         raise ValueError(f"{key} must be an array of strings")
+    return raw
+
+
+def _table(data: dict, key: str) -> dict:
+    raw = data.get(key, {})
+    if not isinstance(raw, dict):
+        raise ValueError(f"[{key}] must be a TOML table, not {type(raw).__name__}")
     return raw
 
 
@@ -146,10 +160,10 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
     # Accept a UTF-8 BOM, which Windows PowerShell 5.1 writes (Set-Content -Encoding UTF8).
     data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
 
-    server = data.get("server", {})
-    security = data.get("security", {})
-    tools = data.get("tools", {})
-    control = data.get("control", {})
+    server = _table(data, "server")
+    security = _table(data, "security")
+    tools = _table(data, "tools")
+    control = _table(data, "control")
 
     _VALID_TRANSPORTS = {"stdio", "sse", "streamable-http"}
     if "transport" in server:
@@ -198,6 +212,22 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
         cfg.security.oauth_client_secret = (
             _strict_string(security["oauth_client_secret"], "security.oauth_client_secret") or None
         )
+    if "oauth_public_url" in security:
+        raw_public_url = _strict_string(security["oauth_public_url"], "security.oauth_public_url")
+        try:
+            cfg.security.oauth_public_url = validate_oauth_public_url(raw_public_url)
+        except ValueError as exc:
+            raise ValueError(f"security.oauth_public_url: {exc}") from None
+    if "oauth_allowed_redirect_uris" in security:
+        raw_redirect_uris = _list_of_strings(
+            security["oauth_allowed_redirect_uris"], "security.oauth_allowed_redirect_uris"
+        )
+        try:
+            cfg.security.oauth_allowed_redirect_uris = parse_oauth_redirect_uris(raw_redirect_uris)
+            if raw_redirect_uris and not cfg.security.oauth_allowed_redirect_uris:
+                raise ValueError("expected at least one redirect URI")
+        except ValueError as exc:
+            raise ValueError(f"security.oauth_allowed_redirect_uris: {exc}") from None
 
     if "exclude" in tools:
         cfg.tools.exclude = _list_of_strings(tools["exclude"], "tools.exclude")
@@ -284,6 +314,11 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
         sec_lines.append(f"oauth_client_id = {_toml_string(sec.oauth_client_id)}")
     if sec.oauth_client_secret:
         sec_lines.append(f"oauth_client_secret = {_toml_string(sec.oauth_client_secret)}")
+    if sec.oauth_public_url:
+        sec_lines.append(f"oauth_public_url = {_toml_string(sec.oauth_public_url)}")
+    if sec.oauth_allowed_redirect_uris is not None:
+        items = ", ".join(_toml_string(uri) for uri in sec.oauth_allowed_redirect_uris)
+        sec_lines.append(f"oauth_allowed_redirect_uris = [{items}]")
     if sec_lines:
         lines += ["[security]"] + sec_lines + [""]
 

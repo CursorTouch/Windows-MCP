@@ -1,5 +1,7 @@
 """Regression checks for the accepted AI-control glow and notice."""
 
+from pathlib import Path
+
 import pytest
 
 from windows_mcp.desktop import control_overlay, control_overlay_art, flash_overlay
@@ -78,6 +80,46 @@ def test_notice_follows_the_language_setting(monkeypatch):
     # A translated notice still fits the same panel, with its own font family.
     translated = control_overlay_art._notice_bitmap(1920)
     assert translated is not None and translated[0] < 1920
+
+
+def test_japanese_notice_uses_a_cjk_fallback_without_yu_gothic(monkeypatch):
+    monkeypatch.setattr("windows_mcp.language._gui_tag", "ja-JP")
+    image_font = control_overlay_art.ImageFont
+    drawable = image_font.load_default()
+    loaded = []
+
+    def truetype(path, size):
+        name = Path(path).name
+        if name not in {"msyhbd.ttc", "msyh.ttc", "segoeui.ttf"}:
+            raise OSError("font not installed")
+        loaded.append(name)
+        return drawable
+
+    monkeypatch.setattr(image_font, "truetype", truetype)
+
+    assert control_overlay_art._notice_bitmap(800) is not None
+    assert loaded == ["msyhbd.ttc", "msyh.ttc"]
+
+
+@pytest.mark.parametrize("screen_width", [280, 300])
+def test_narrow_japanese_notice_keeps_readable_english_text(monkeypatch, screen_width):
+    monkeypatch.setattr("windows_mcp.language._gui_tag", "ja-JP")
+    monkeypatch.setattr(
+        "windows_mcp.language.gui_text",
+        lambda tag: {"title": "日本語" * 100} if tag == "ja-JP" else {},
+    )
+    drawn_titles = []
+    notice_fonts = control_overlay_art._notice_fonts
+
+    def fonts(size, text, tag):
+        drawn_titles.append(text["title"])
+        return notice_fonts(size, text, tag)
+
+    monkeypatch.setattr(control_overlay_art, "_notice_fonts", fonts)
+
+    notice = control_overlay_art._notice_bitmap(screen_width)
+    assert notice is not None and notice[0] <= screen_width - 32
+    assert drawn_titles[-1] == "AI is controlling this computer"
 
 
 def test_a_hint_without_the_shortcut_falls_back_alone(monkeypatch):

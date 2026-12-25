@@ -175,6 +175,27 @@ def test_configured_scale_applied_as_set_is_not_logged(
 
 
 @pytest.mark.parametrize(
+    ("region", "image_size"),
+    [([0, 0, 5, 100], (1, 10)), ([0, 0, 100, 5], (10, 1))],
+)
+def test_downscaled_thin_region_still_produces_a_png(monkeypatch, region, image_size) -> None:
+    monkeypatch.setenv("WINDOWS_MCP_SCREENSHOT_SCALE", "0.1")
+
+    assert _capture(monkeypatch, UHD, region=region) == image_size
+
+
+@pytest.mark.parametrize(
+    ("region", "image_size"),
+    [([0, 0, 1, 3000], (1, 1080)), ([0, 0, 3000, 1], (1920, 1))],
+)
+def test_thin_region_shrunk_by_the_image_cap_still_produces_a_png(
+    monkeypatch, region, image_size
+) -> None:
+    # No WINDOWS_MCP_SCREENSHOT_SCALE: the default 1920x1080 cap alone scales a thin
+    # region by 0.36 (or 0.64), which used to round its short side to 0 pixels.
+    assert _capture(monkeypatch, UHD, region=region) == image_size
+
+@pytest.mark.parametrize(
     ("monitors", "image_size"),
     [
         pytest.param(UHD, (1920, 1080), id="4k"),

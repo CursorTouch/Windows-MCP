@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | 简体中文 | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+    <a href="README.md">English</a> | 简体中文 | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -439,6 +439,27 @@ npm install -g @anthropic-ai/claude-code
   3. 重启 Claude Code，并使用 `/mcp` 进行验证。
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+本仓库提供名为 `windows-mcp` 的智能体无关 skills 插件，位于 `plugins/windows-mcp`，并由通用市场清单 `.agents/plugins/marketplace.json` 列出。Claude Code 与 Codex 可作为示例客户端；任何理解该市场布局的智能体都可以安装同一插件。
+
+### Claude Code
+
+在 Claude Code 中，将本仓库添加为插件市场，然后从 `/plugin` 安装 `windows-mcp` 插件：
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+当本仓库是工作目录时，Codex 也会自动发现 `.agents/plugins/marketplace.json`。
+
 ---
 
 ## 🖥️ 运行 Windows-MCP
@@ -742,7 +763,7 @@ windows-mcp auth --transport streamable-http --host 0.0.0.0 --port 8000 --with-t
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | 在某个显示器上最近一次截图之后，`dxcam` 后端保留该显示器的捕获摄像头及其最后一帧（每个显示器 6–25 MB）的秒数。在此时间窗口内连续截图会复用该摄像头；超过之后，两者都会被释放，下一次截图需要一次性花费约 0.1 秒进行初始化。未设置或为空时静默使用默认值。非数字、`nan`/`inf` 或 `<= 0` 的值会记录警告并使用默认值。超过平台计时器最大值（约 49.7 天）的值会被截断为该最大值并给出警告。仅在启动时读取一次。 |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | 设置为 `1`、`true`、`yes` 或 `on`，可为 Screenshot/Snapshot 调用输出各阶段的耗时日志。适用于诊断截图缓慢的问题。 |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | 设置为 `1`、`true`、`yes` 或 `on`，可禁止每次截图后短暂高亮所截取区域的橙红色发光边框。该闪烁效果在截图*之后*绘制于一个透明的始终置顶窗口上，因此绝不会出现在截取的图像中。 |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | 设置为 `1`、`true`、`yes` 或 `on`，可将同一文本行上相邻的 `Word` 叶节点合并为一个节点。Electron/Chromium 应用可能会为每个字形报告一个单词（每个 CJK 字符各自成为一个节点），这可能占据 `Snapshot` 输出的大部分内容；合并后每段文本只保留一个可单击的节点。需要单击单个单词时，请保持关闭。 |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | Chromium/Electron 默认开启 | 将同一文本行上相邻的 `Word` 叶节点合并为一个节点。Chromium 与 Electron 窗口默认开启，判定依据是顶层窗口类名以 `Chrome_WidgetWin` 开头，或等于 `Chrome_RenderWidgetHostHWND`（包括 Chrome、Edge、VS Code、Cursor、Slack、Discord 等）。这些应用可能会为每个字形报告一个单词（每个 CJK 字符各自成为一个节点），从而占据 `Snapshot` 输出的大部分内容；合并后每段文本只保留一个可单击的节点。其他应用（包括 Firefox 和记事本）默认关闭，以便仍能单击单个单词。设为 `1`、`true`、`yes` 或 `on` 时对所有窗口合并；设为 `0`、`false`、`no` 或 `off` 时一律不合并。未设置、空字符串或无法识别的值沿用上述默认行为。 |
 
 ### 从 UI 自动化遍历中排除进程
 
@@ -880,6 +901,7 @@ MCP 客户端可以使用以下工具与 Windows 交互：
 - `PowerShell`：执行 PowerShell 命令。
 - `FileSystem`：读取、写入、复制、移动、删除、列出、搜索和检查文件及目录。
 - `Scrape`：抓取整个网页以获取信息。
+  一次读取最多返回 `max_output` 个字符（默认 40,000，设为 0 则关闭上限），并说明继续读取的行偏移量；使用 `offset`/`limit` 分页读取更大的文件。
 - `MultiSelect`：选择多个项目（文件、文件夹、复选框），可选择按住 Ctrl 键。提供 label 时会批量将 label 解析为坐标。
 - `MultiEdit`：在指定坐标处的多个输入字段中输入文本。提供 label 时会批量将 label 解析为坐标。
 - `Clipboard`：读取或设置 Windows 剪贴板内容。
@@ -941,6 +963,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — 创建者
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — 维护者
+- [@CJstate](https://github.com/CJstate) — 维护者
+- [@thirawat27](https://github.com/thirawat27) — 维护者
 
 ## 👥 贡献者
 

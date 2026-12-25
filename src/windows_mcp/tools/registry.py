@@ -6,13 +6,14 @@ from mcp.types import ToolAnnotations
 from windows_mcp.infrastructure import with_analytics
 from windows_mcp import registry
 from windows_mcp.registry import RegistryType
+from windows_mcp.registry.views import DEFAULT_LIST_MAX_OUTPUT
 from fastmcp import Context
 
 
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name='Registry',
-        description='Read and write the Windows Registry. Keywords: regedit, registry key, HKEY, HKCU, HKLM, Windows settings, registry value. Use mode="get" to read a value (the answer names its type and shows it as stored, in the form set takes: ExpandString keeps its %VARIABLES%, Binary is .reg hex), mode="set" to create/update a value, mode="delete" to remove a value or key, mode="list" to list values and sub-keys under a path. For type="Binary", value lists bytes in decimal or 0x hex separated by commas or spaces ("1, 2, 0xff"), or in .reg notation ("hex:01,02,ff"); for type="MultiString", put each string on its own line. Paths use PowerShell format (e.g. "HKCU:\\Software\\MyApp", "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion").',
+        description='Read or write the Windows registry. Keywords: registry, regedit, HKEY, HKCU, HKLM, settings, value. Modes get (names the type and value as stored, e.g. ExpandString keeps %VARIABLES%, Binary is .reg hex), set, list, delete. list caps its answer at max_output characters (default 20,000; 0 disables the cap) and notes how to see more when cut. Binary values are decimal/0x bytes or .reg hex; MultiString takes one string per line. Paths use PowerShell form (e.g. HKCU:\\Software\\MyApp) or HKEY_ form; paths not starting with a hive are refused, and delete without a name refuses a whole hive.',
         annotations=ToolAnnotations(
             title="Registry",
             readOnlyHint=False,
@@ -28,6 +29,7 @@ def register(mcp, *, get_desktop, get_analytics):
         name: str | None = None,
         value: str | None = None,
         type: RegistryType = 'String',
+        max_output: int = DEFAULT_LIST_MAX_OUTPUT,
         ctx: Context = None,
     ) -> str:
         try:
@@ -44,7 +46,7 @@ def register(mcp, *, get_desktop, get_analytics):
             elif mode == 'delete':
                 return registry.delete_entry(path=path, name=name)
             elif mode == 'list':
-                return registry.list_key(path=path)
+                return registry.list_key(path=path, max_output=max_output)
             else:
                 return 'Error: mode must be "get", "set", "delete", or "list".'
         except Exception as e:

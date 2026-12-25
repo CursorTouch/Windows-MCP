@@ -14,7 +14,6 @@ This module probes both locations and returns the first one that exists.
 """
 
 from pathlib import Path
-import glob
 import logging
 import os
 
@@ -74,10 +73,10 @@ def _find_msix_claude_dir() -> Path | None:
         return None
 
     # Match directories like Claude_pzs8sxrjxfjjc (the publisher-id suffix
-    # varies, so we use a glob).
-    pattern = str(packages_dir / f"{_CLAUDE_PACKAGE_PREFIX}*")
-    for match in glob.glob(pattern):
-        candidate = Path(match) / "LocalCache" / "Roaming" / "Claude"
+    # varies, so we use a glob). Only the package name is a pattern: brackets
+    # or other glob characters in %LOCALAPPDATA% belong to the folder name.
+    for match in packages_dir.glob(f"{_CLAUDE_PACKAGE_PREFIX}*"):
+        candidate = match / "LocalCache" / "Roaming" / "Claude"
         if candidate.is_dir():
             return candidate
 

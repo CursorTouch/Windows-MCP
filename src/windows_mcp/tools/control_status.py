@@ -9,7 +9,7 @@ from windows_mcp.infrastructure.thread_affinity import uia_worker_status
 def register(mcp, *, get_desktop, get_analytics):
     @mcp.tool(
         name="ControlStatus",
-        description="Get the desktop control owner (state), enabled, policy, idle_timeout_seconds and wait_seconds. AI control has no time limit: once AI has the desktop it keeps it until the user takes over or release=true hands it back, so release when the desktop work is done or before waiting on the user. idle_timeout_seconds is a different setting: after the user takes the desktop back, AI may take it again only once the user has been idle that many seconds; wait_seconds is the time left. These settings are read when the server starts and cannot be changed at runtime: set them in the [control] table of ~/.windows-mcp/config.toml (enabled, policy, idle_timeout_seconds), with the serve options --control/--no-control, --control-policy and --control-idle-timeout, or with WINDOWS_MCP_CONTROL, WINDOWS_MCP_CONTROL_POLICY and WINDOWS_MCP_CONTROL_IDLE_TIMEOUT, then restart the server.",
+        description='Report desktop control ownership: state, enabled, policy, idle_timeout_seconds, wait_seconds. idle_timeout_seconds is how long the user must be idle after taking the desktop back before AI may take it again; wait_seconds is the time left. release=true hands the desktop back, so call it when desktop work is done or before waiting on the user. state="disabled" means control coordination is off, not that tools may not act. Settings are read at start-up from config.toml [control], --control* flags or WINDOWS_MCP_CONTROL* and cannot change at runtime.',
         annotations=ToolAnnotations(
             title="ControlStatus",
             readOnlyHint=False,

@@ -24,7 +24,11 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-VERSIONED_FILES = ("pyproject.toml", "uv.lock", "manifest.json", "server.json")
+PLUGIN_FILES = (
+    "plugins/windows-mcp/.claude-plugin/plugin.json",
+    "plugins/windows-mcp/.codex-plugin/plugin.json",
+)
+VERSIONED_FILES = ("pyproject.toml", "uv.lock", "manifest.json", "server.json", *PLUGIN_FILES)
 
 
 def _load_module():
@@ -43,6 +47,7 @@ check_versions = _load_module()
 def repo(tmp_path):
     """A throwaway copy of the repo's version-bearing files."""
     for filename in VERSIONED_FILES:
+        (tmp_path / filename).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO_ROOT / filename, tmp_path / filename)
     return tmp_path
 
@@ -62,6 +67,7 @@ class TestCollectVersions:
             "uv.lock:windows-mcp",
             "manifest.json:version",
             "server.json:packages[0].version",
+            *(f"{name}:version" for name in PLUGIN_FILES),
         }
 
     def test_top_level_server_version_is_not_collected(self, repo):

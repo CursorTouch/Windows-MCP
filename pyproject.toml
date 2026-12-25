@@ -19,11 +19,12 @@ classifiers = [
     "Topic :: System :: Shells",
 ]
 dependencies = [
+    # aiofile 3.14 needs caio 1.0, which has no Windows ARM64 wheel and is built with Rust there.
+    "aiofile<3.14 ; sys_platform == 'win32' and platform_machine == 'ARM64'",
     "click>=8.2.1",
     "comtypes>=1.4.15",
     "dxcam>=0.3.0",
-    "fastmcp>=3.0",
-    "fuzzywuzzy>=0.18.0",
+    "fastmcp>=4.2",
     "markdownify>=1.1.0",
     "pillow>=11.2.1",
     "platformdirs>=4.3.8",
@@ -32,9 +33,9 @@ dependencies = [
     "pygments>=2.20.0",
     "python-levenshtein>=0.27.1",
     "pywin32>=311",
+    "rapidfuzz>=4.0.1",
     "requests>=2.33.0",
     "tabulate>=0.9.0",
-    "thefuzz>=0.22.1",
     "uuid7>=0.1.0",
 ]
 
@@ -62,6 +63,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "windows_mcp.language" = ["*.json"]
+"windows_mcp" = ["skills/README.md", "skills/*/SKILL.md", "skills/*/references/*.md"]
 
 [tool.ruff]
 line-length = 100

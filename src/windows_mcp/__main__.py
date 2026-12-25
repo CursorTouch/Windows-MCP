@@ -20,13 +20,20 @@ from windows_mcp.infrastructure import (
     write_config,
     OAuthStore,
     build_oauth_routes,
+    build_protected_resource_metadata_url,
+    oauth_public_url_host,
+    parse_oauth_redirect_uris,
+    validate_oauth_public_url,
     validate_oauth_token,
     install_selfpipe_guard,
 )
 from click.core import ParameterSource
-from fastmcp import FastMCP
+from fastmcp import FastMCP, settings as fastmcp_settings
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import Receive, Scope, Send
 from textwrap import dedent
 from enum import Enum
 from typing import Any, NoReturn
@@ -37,10 +44,14 @@ import secrets
 import subprocess
 import threading
 import click
+import psutil
 import os
 import sys
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+_CONTROL_INDICATOR_SHUTDOWN_TIMEOUT = 2.0
 
 
 def _echo_section(title: str) -> None:
@@ -94,6 +105,8 @@ Workflow:
 - AI control lasts until released: call ControlStatus with release=true when the desktop
   work is done or before waiting on the user. If the user takes back control, stop and
   check ControlStatus; do not fight the user for the mouse or keyboard.
+  If ControlStatus reports enabled=false (state="disabled"), control coordination is off:
+  every listed tool still works and there is nothing to take or release.
 
 PowerShell, FileSystem, Registry, and Process act on the real system with no undo. Confirm
 destructive changes with the user first.
@@ -108,21 +121,40 @@ def _get_analytics():
     return analytics
 
 
+class _OAuthTrustedHostMiddleware(TrustedHostMiddleware):
+    """Compare public DNS names case-insensitively, retaining Starlette validation."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            scope = dict(
+                scope,
+                headers=[
+                    (key, value.lower() if key == b"host" else value)
+                    for key, value in scope["headers"]
+                ],
+            )
+        await super().__call__(scope, receive, send)
+
+
 def _http_middleware(
     auth_key: str | None = None,
     ip_allowlist: list | None = None,
     oauth_validator=None,
     cors_origins: list[str] | None = None,
     allowed_hosts: list[str] | None = None,
+    oauth_resource_metadata_url: str | None = None,
+    oauth_public_paths: tuple[str, ...] | None = None,
 ) -> list:
     """Return ASGI middleware for HTTP transports."""
     middleware: list = [
         Middleware(OptionsMiddleware, allowed_origins=cors_origins or []),
     ]
     if allowed_hosts:
-        from starlette.middleware.trustedhost import TrustedHostMiddleware
-
-        middleware.append(Middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts))
+        host_guard = TrustedHostMiddleware
+        if oauth_resource_metadata_url:
+            host_guard = _OAuthTrustedHostMiddleware
+            allowed_hosts = [host.lower() for host in allowed_hosts]
+        middleware.append(Middleware(host_guard, allowed_hosts=allowed_hosts))
     if cors_origins:
         middleware.append(
             Middleware(
@@ -137,11 +169,33 @@ def _http_middleware(
         middleware.append(Middleware(IPAllowlistMiddleware, allowlist=ip_allowlist))
     if auth_key:
         middleware.append(
-            Middleware(AuthKeyMiddleware, auth_key=auth_key, oauth_validator=oauth_validator)
+            Middleware(
+                AuthKeyMiddleware,
+                auth_key=auth_key,
+                oauth_validator=oauth_validator,
+                resource_metadata_url=oauth_resource_metadata_url,
+                public_paths=oauth_public_paths,
+            )
         )
     elif oauth_validator:
-        middleware.append(Middleware(OAuthOnlyMiddleware, oauth_validator=oauth_validator))
+        middleware.append(
+            Middleware(
+                OAuthOnlyMiddleware,
+                oauth_validator=oauth_validator,
+                resource_metadata_url=oauth_resource_metadata_url,
+                public_paths=oauth_public_paths,
+            )
+        )
     return middleware
+
+
+class _OAuthOption(click.Option):
+    """Preserve an explicit empty environment value instead of falling back to TOML."""
+
+    def value_from_envvar(self, ctx: click.Context) -> str | None:
+        if isinstance(self.envvar, str):
+            return os.environ.get(self.envvar)
+        return super().value_from_envvar(ctx)
 
 
 def _param_explicit(ctx: click.Context, name: str) -> bool:
@@ -304,8 +358,15 @@ def _build_mcp() -> FastMCP:
     notifier = ControlNotifier(controller)
     _control_notifier = notifier
     control_loop: asyncio.AbstractEventLoop | None = None
+    indicator_updates: set[asyncio.Task] = set()
+    shutting_down = False
+    server_epoch = 0
+    # Serialize lifespan transitions with fail-open actions from indicator workers.
+    transition_lock = threading.Lock()
 
-    def apply_control_state(status: dict) -> None:
+    def apply_control_state(status: dict, update_epoch: int, overlay_epoch: int) -> None:
+        if shutting_down or update_epoch != server_epoch:
+            return
         try:
             # Queued input-thread updates can arrive after a later takeover.
             # Never let an old AI event re-show the indicator in user mode.
@@ -315,16 +376,21 @@ def _build_mcp() -> FastMCP:
                 return
             generation = status.get("generation")
             if status["state"] == "ai":
-                applied = control_overlay.set_active(True, generation=generation)
+                applied = control_overlay.set_active(
+                    True, generation=generation, epoch=overlay_epoch
+                )
                 if applied and generation is not None:
                     controller.arm_visible(status["generation"])
             elif status["state"] == "takeover_pending":
-                control_overlay.set_pending(True, generation=generation)
+                control_overlay.set_pending(True, generation=generation, epoch=overlay_epoch)
             else:
-                control_overlay.set_active(False, generation=generation)
+                control_overlay.set_active(False, generation=generation, epoch=overlay_epoch)
         except Exception as exc:
-            # A missing visual indicator invalidates the AI control lease.
-            release_control(f"AI control indicator failed: {describe_failure(exc)}")
+            with transition_lock:
+                if shutting_down or update_epoch != server_epoch:
+                    return
+                # A missing visual indicator invalidates the AI control lease.
+                release_control(f"AI control indicator failed: {describe_failure(exc)}")
             logger.exception("AI control indicator failed; releasing physical input")
 
     def release_control(reason: str) -> None:
@@ -337,6 +403,8 @@ def _build_mcp() -> FastMCP:
             controller._fail_open()
 
     def show_control_state(status: dict) -> None:
+        if shutting_down:
+            return
         if threading.current_thread() is controller._thread or not (
             status["state"] == "ai" and controller.visible_ack_required()
         ):
@@ -344,22 +412,56 @@ def _build_mcp() -> FastMCP:
             # A capture may hold the overlay lock for an unbounded backend call;
             # only a new MCP lease may wait for the visible AI acknowledgement.
             # Other state transitions must not block the MCP event loop.
+            update_epoch = server_epoch
             try:
-                if control_loop is None or control_loop.is_closed():
+                loop = control_loop
+                if loop is None or loop.is_closed():
                     raise RuntimeError("server event loop unavailable")
-                control_loop.call_soon_threadsafe(
-                    lambda: asyncio.create_task(
-                        asyncio.to_thread(apply_control_state, status.copy())
+
+                def schedule() -> None:
+                    if shutting_down or update_epoch != server_epoch:
+                        return
+                    task = asyncio.create_task(
+                        asyncio.to_thread(
+                            apply_control_state,
+                            status.copy(),
+                            update_epoch,
+                            control_overlay.instance_epoch(),
+                        )
                     )
-                )
+                    indicator_updates.add(task)
+                    task.add_done_callback(indicator_updates.discard)
+
+                loop.call_soon_threadsafe(schedule)
             except RuntimeError as exc:
-                release_control(f"Could not schedule AI control indicator: {describe_failure(exc)}")
+                with transition_lock:
+                    if shutting_down or update_epoch != server_epoch:
+                        return
+                    release_control(
+                        f"Could not schedule AI control indicator: {describe_failure(exc)}"
+                    )
                 logger.exception("Could not schedule AI control indicator update")
         else:
             # begin_call waits for the visible AI indicator before any tool runs.
-            apply_control_state(status)
+            apply_control_state(status, server_epoch, control_overlay.instance_epoch())
 
     controller.subscribe(show_control_state)
+
+    async def settle_indicator_updates() -> None:
+        try:
+            if indicator_updates:
+                _, pending = await asyncio.wait(
+                    tuple(indicator_updates),
+                    timeout=_CONTROL_INDICATOR_SHUTDOWN_TIMEOUT,
+                )
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            for task in tuple(indicator_updates):
+                task.cancel()
+            indicator_updates.clear()
 
     def ask_consent(seconds: int) -> str:
         from windows_mcp.desktop import control_consent
@@ -374,8 +476,11 @@ def _build_mcp() -> FastMCP:
     async def lifespan(app: FastMCP):
         """Runs initialization code before the server starts and cleanup code after it shuts down."""
         global desktop, watchdog, analytics, screen_size
-        nonlocal control_loop
+        nonlocal control_loop, shutting_down, server_epoch
         control_loop = asyncio.get_running_loop()
+        with transition_lock:
+            server_epoch += 1
+            shutting_down = False
 
         if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
             analytics = PostHogAnalytics()
@@ -402,22 +507,32 @@ def _build_mcp() -> FastMCP:
             logger.debug("Server started, entering main loop")
             yield
         finally:
-            await notifier.close()
             try:
-                controller.stop()
+                await notifier.close()
             finally:
                 try:
-                    if controller.enabled:
-                        control_overlay.stop()
+                    controller.stop()
                 finally:
-                    logger.debug("Shutting down: stopping watchdog and analytics")
-                    if watchdog:
-                        watchdog.stop()
-                    if analytics:
-                        await analytics.close()
-                    control_loop = None
+                    with transition_lock:
+                        shutting_down = True
+                    try:
+                        if controller.enabled:
+                            control_overlay.stop()
+                    finally:
+                        try:
+                            await settle_indicator_updates()
+                        finally:
+                            logger.debug("Shutting down: stopping watchdog and analytics")
+                            if watchdog:
+                                watchdog.stop()
+                            if analytics:
+                                await analytics.close()
+                            control_loop = None
 
     _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    skills_root = Path(__file__).parent / "skills"
+    if skills_root.is_dir():
+        _mcp.add_provider(SkillsDirectoryProvider(skills_root))
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
     return _mcp
@@ -456,6 +571,8 @@ _LEGACY_SERVE_FLAGS = {
     "--ssl-keyfile",
     "--oauth-client-id",
     "--oauth-client-secret",
+    "--oauth-public-url",
+    "--oauth-allowed-redirect-uris",
     "--tools",
     "--exclude-tools",
     "--allow-insecure-remote",
@@ -570,8 +687,15 @@ def _run_server(
     allowed_hosts: list[str] | None = None,
     stateless_http: bool = False,
     language: str = text_language.ENGLISH,
+    oauth_resource_metadata_url: str | None = None,
+    oauth_public_paths: tuple[str, ...] | None = None,
 ) -> None:
     mcp = _build_mcp()
+    from windows_mcp.tree import host_process
+
+    # Only a stdio server is started by its client: the client's windows are kept out of
+    # UI Automation by default there, and nowhere else (#383).
+    host_process.set_transport(transport)
     if _control_notifier is not None:
         # stdio has one session until process exit; stateless HTTP has no
         # durable session to which a later ownership event can be pushed.
@@ -605,7 +729,13 @@ def _run_server(
                     oauth_validator=oauth_validator,
                     cors_origins=cors_origins,
                     allowed_hosts=allowed_hosts,
+                    oauth_resource_metadata_url=oauth_resource_metadata_url,
+                    oauth_public_paths=oauth_public_paths,
                 ),
+                # On localhost FastMCP checks Host and Origin itself, before the middleware
+                # above, so it needs the same lists. No host list means no Host check.
+                allowed_hosts=allowed_hosts or ["*"],
+                allowed_origins=cors_origins,
                 uvicorn_config=uvicorn_config or None,
                 stateless_http=stateless_http,
             )
@@ -736,6 +866,24 @@ def main():
     show_default=False,
 )
 @click.option(
+    "--oauth-public-url",
+    help="Public HTTPS base URL for OAuth discovery (HTTP only for loopback).",
+    default=None,
+    cls=_OAuthOption,
+    envvar="WINDOWS_MCP_OAUTH_PUBLIC_URL",
+    type=str,
+    show_default=False,
+)
+@click.option(
+    "--oauth-allowed-redirect-uris",
+    help="Additional exact HTTPS callbacks, comma-separated. Empty clears extras, keeping loopback.",
+    default=None,
+    cls=_OAuthOption,
+    envvar="WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+    type=str,
+    show_default=False,
+)
+@click.option(
     "--stateless-http",
     help="Run the streamable-http transport in stateless mode (no Mcp-Session-Id header). Lets reconnecting clients survive a server restart without re-handshaking, and removes the per-connection state that prevents horizontal scaling. Has no effect on stdio/sse transports.",
     is_flag=True,
@@ -792,6 +940,8 @@ def serve(
     ssl_keyfile,
     oauth_client_id,
     oauth_client_secret,
+    oauth_public_url,
+    oauth_allowed_redirect_uris,
     stateless_http,
     control,
     control_idle_timeout,
@@ -856,6 +1006,14 @@ def serve(
     oauth_client_secret = _choose_value(
         ctx, "oauth_client_secret", oauth_client_secret, cfg.security.oauth_client_secret, None
     )
+    raw_oauth_public_url = _choose_value(
+        ctx, "oauth_public_url", oauth_public_url, cfg.security.oauth_public_url, None
+    )
+    cli_oauth_redirect_uris = cfg.security.oauth_allowed_redirect_uris
+    if oauth_allowed_redirect_uris is not None:
+        cli_oauth_redirect_uris = (
+            oauth_allowed_redirect_uris.split(",") if oauth_allowed_redirect_uris else []
+        )
 
     cli_tools = [t.strip() for t in tools.split(",") if t.strip()] if tools else []
     cli_exclude = (
@@ -877,7 +1035,13 @@ def serve(
     if bool(ssl_certfile) != bool(ssl_keyfile):
         raise click.ClickException("--ssl-certfile and --ssl-keyfile must be provided together.")
 
-    if bool(oauth_client_id) != bool(oauth_client_secret):
+    # Check the effective values after explicit clears have overridden TOML.
+    configured_oauth = transport != Transport.STDIO.value and any(
+        (oauth_client_id, oauth_client_secret, raw_oauth_public_url, cli_oauth_redirect_uris)
+    )
+    if configured_oauth and not (
+        (oauth_client_id or "").strip() and (oauth_client_secret or "").strip()
+    ):
         raise click.ClickException(
             "OAuth requires both --oauth-client-id and --oauth-client-secret."
         )
@@ -889,7 +1053,21 @@ def serve(
         except ValueError as exc:
             raise click.ClickException(f"Invalid ip_allowlist: {exc}")
 
-    configured_oauth = bool(oauth_client_id and oauth_client_secret)
+    parsed_oauth_public_url = None
+    if configured_oauth and raw_oauth_public_url is not None:
+        try:
+            parsed_oauth_public_url = validate_oauth_public_url(raw_oauth_public_url)
+        except ValueError as exc:
+            raise click.ClickException(f"Invalid --oauth-public-url: {exc}")
+
+    parsed_oauth_redirect_uris: list[str] = []
+    if configured_oauth and cli_oauth_redirect_uris:
+        try:
+            parsed_oauth_redirect_uris = parse_oauth_redirect_uris(cli_oauth_redirect_uris)
+            if not parsed_oauth_redirect_uris:
+                raise ValueError("expected at least one redirect URI")
+        except ValueError as exc:
+            raise click.ClickException(f"Invalid --oauth-allowed-redirect-uris: {exc}")
 
     if (
         transport != Transport.STDIO.value
@@ -920,21 +1098,46 @@ def serve(
     else:
         computed_allowed_hosts = None
 
+    if configured_oauth and parsed_oauth_public_url and computed_allowed_hosts is not None:
+        public_host = oauth_public_url_host(parsed_oauth_public_url)
+        if public_host and public_host not in computed_allowed_hosts:
+            computed_allowed_hosts.append(public_host)
+
     # Set up OAuth routes if configured (HTTP transports only)
     oauth_validator = None
-    if configured_oauth and transport != Transport.STDIO.value:
+    oauth_resource_metadata_url = None
+    oauth_public_paths = None
+    if configured_oauth:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
         scheme = "https" if (ssl_certfile and ssl_keyfile) else "http"
-        issuer = f"{scheme}://{host}:{port}"
+        issuer = parsed_oauth_public_url or f"{scheme}://{_client_host(host)}:{port}"
+        # A bind host cannot identify the client's resource (localhost vs 127.0.0.1).
+        # Preserve legacy discovery unless the operator supplies a canonical URL.
+        resource_path = None
+        if parsed_oauth_public_url:
+            resource_path = (
+                fastmcp_settings.streamable_http_path
+                if transport == Transport.STREAMABLE_HTTP.value
+                else fastmcp_settings.sse_path
+            )
+            try:
+                oauth_resource_metadata_url = build_protected_resource_metadata_url(
+                    issuer, resource_path
+                )
+            except ValueError as exc:
+                raise click.ClickException(f"Invalid OAuth transport path: {exc}") from None
         routes = build_oauth_routes(
             store=oauth_store,
             issuer=issuer,
             configured_client_id=oauth_client_id,
             configured_client_secret=oauth_client_secret,
+            allowed_redirect_uris=parsed_oauth_redirect_uris,
+            resource_path=resource_path,
         )
         for path, (handler, methods) in routes.items():
             mcp.custom_route(path, methods=methods)(handler)
+        oauth_public_paths = tuple(routes.keys())
         oauth_validator = lambda tok: validate_oauth_token(oauth_store, tok)  # noqa: E731
 
     scheme = "https" if ssl_certfile else "http"
@@ -966,6 +1169,8 @@ def serve(
             allowed_hosts=computed_allowed_hosts,
             stateless_http=stateless_http,
             language=language_tag,
+            oauth_resource_metadata_url=oauth_resource_metadata_url,
+            oauth_public_paths=oauth_public_paths,
         )
         logger.debug("Server shut down normally")
     except click.ClickException:
@@ -1058,6 +1263,9 @@ def _gen_tls(host: str, cert_path, key_path) -> None:
 _TASK_NAME = "windows-mcp-server"
 _START_SCRIPT_PATH = CONFIG_DIR / "start-server.cmd"
 
+#: Seconds to wait for the background server to exit after it was ended.
+_STOP_TIMEOUT = 5.0
+
 
 def _resolve_program() -> list[str]:
     """Return the argv prefix to invoke `windows-mcp serve` from Task Scheduler.
@@ -1098,6 +1306,68 @@ def _headless_task_argument(script_path: str) -> str:
     return f'--headless cmd.exe /c "{script_path}"'
 
 
+def _server_processes(parent: psutil.Process) -> list[psutil.Process]:
+    """Return the server among the children of ``parent``, with the launchers in between.
+
+    uvx, windows-mcp.exe and the python.exe of a virtual environment each run the next program
+    with the same arguments at the end. A program that the server opened has others. Processes
+    that can't be read, such as an elevated program or one that just ended, are skipped.
+    """
+    try:
+        arguments = parent.cmdline()[1:]
+        children = parent.children()
+    except psutil.Error:
+        return []
+    found: list[psutil.Process] = []
+    for child in children:
+        try:
+            child_arguments = child.cmdline()[1:]
+        except psutil.Error:
+            continue
+        shared = min(len(arguments), len(child_arguments))
+        if shared > 1 and arguments[-shared:] == child_arguments[-shared:]:
+            found += [child, *_server_processes(child)]
+    return found
+
+
+def _find_background_server() -> list[psutil.Process]:
+    """Return the processes of the server that the scheduled task started.
+
+    ``schtasks /End`` only ends the program that the task runs: conhost.exe, or in older
+    versions the cmd.exe of the start script. The server keeps running and keeps its port.
+    Call this before /End, since the server is found through that cmd.exe.
+    """
+    command = f"/c {_START_SCRIPT_PATH}".casefold()
+    processes: list[psutil.Process] = []
+    for process in psutil.process_iter():
+        try:
+            if process.name().casefold() != "cmd.exe":
+                continue
+            # Older versions ran the script directly, which Windows quotes twice.
+            if " ".join(process.cmdline()[1:]).replace('"', "").casefold() != command:
+                continue
+            processes.append(process)
+            for server in process.children():
+                processes += [server, *_server_processes(server)]
+        except psutil.Error:
+            continue
+    return processes
+
+
+def _stop_processes(processes: list[psutil.Process]) -> bool:
+    """End ``processes``, and return True if there were any and all of them are gone."""
+    for process in processes:
+        try:
+            process.kill()
+        except psutil.Error:
+            continue
+    _, alive = psutil.wait_procs(processes, timeout=_STOP_TIMEOUT)
+    if alive:
+        pids = ", ".join(str(process.pid) for process in alive)
+        click.echo(f"Could not stop the running server (PID {pids}).", err=True)
+    return bool(processes) and not alive
+
+
 def _register_task_powershell(task_name: str, script_path: str) -> subprocess.CompletedProcess:
     """Register an ONLOGON scheduled task via PowerShell at RunLevel Limited.
 
@@ -1108,12 +1378,16 @@ def _register_task_powershell(task_name: str, script_path: str) -> subprocess.Co
     server gets a hidden console. Executing the .cmd directly allocates a visible
     console (a Windows Terminal window on Windows 11) that stays open for the whole
     session, and closing it kills the server.
+
+    Without an ExecutionTimeLimit of zero, Task Scheduler ends the task after 72 hours, while
+    the server keeps running without it.
     """
     ps = (
         f"$action  = New-ScheduledTaskAction -Execute 'conhost.exe'"
         f" -Argument '{_headless_task_argument(script_path)}';"
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
-        f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;"
+        f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries"
+        f" -ExecutionTimeLimit ([TimeSpan]::Zero);"
         f"Register-ScheduledTask -TaskName '{task_name}' -Action $action"
         f" -Trigger $trigger -Settings $set -RunLevel Limited -Force"
     )
@@ -1138,6 +1412,12 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
         click.echo(f"Scheduled task '{_TASK_NAME}' is already installed.")
         click.echo("Use --force to reinstall.")
         return
+
+    # Deleting a task does not stop its program, and the old server would keep the port. Stop
+    # it before the start script changes, since cmd.exe reads a batch file while it runs.
+    old_server = _find_background_server()
+    _schtasks("/End", "/TN", _TASK_NAME)
+    _stop_processes(old_server)
 
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1172,18 +1452,29 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
 @main.command()
 def uninstall() -> None:
     """Remove the windows-mcp scheduled task and stop the background server."""
-    stop_result = _schtasks("/End", "/TN", _TASK_NAME)
-    if stop_result.returncode == 0:
-        click.echo("Stopped the running server.")
-
+    server = _find_background_server()
+    _schtasks("/End", "/TN", _TASK_NAME)
     delete_result = _schtasks("/Delete", "/TN", _TASK_NAME, "/F")
+    # Before the script is removed, since cmd.exe can have it open.
+    stopped = _stop_processes(server)
+    script_existed = _START_SCRIPT_PATH.exists()
+    script_error = None
+    try:
+        _START_SCRIPT_PATH.unlink(missing_ok=True)
+    except OSError as error:
+        script_error = error
+
+    # Print last, because this command may itself run in the server's PowerShell tool, and then
+    # it can't print anything more once the server is gone.
+    if stopped:
+        click.echo("Stopped the running server.")
     if delete_result.returncode == 0:
         click.echo(f"Removed scheduled task '{_TASK_NAME}'.")
     else:
         click.echo("No scheduled task found.")
-
-    if _START_SCRIPT_PATH.exists():
-        _START_SCRIPT_PATH.unlink()
+    if script_error:
+        click.echo(f"Could not remove {_START_SCRIPT_PATH}: {script_error.strerror}", err=True)
+    elif script_existed:
         click.echo(f"Removed {_START_SCRIPT_PATH}")
 
     click.echo("windows-mcp will no longer start at login.")

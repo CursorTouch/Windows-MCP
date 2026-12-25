@@ -17,6 +17,7 @@ text and interactive elements in the same shape used by the UIA path:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Optional
 
 from _ctypes import COMError
@@ -76,6 +77,7 @@ CHILDID_SELF = 0
 # MSAA role / state constants (oleacc.h)
 # ---------------------------------------------------------------------------
 
+ROLE_MENUITEM = 0x0C
 ROLE_DOCUMENT = 0x0F
 ROLE_GROUPING = 0x14
 ROLE_TOOLBAR = 0x16
@@ -95,18 +97,28 @@ ROLE_RADIOBUTTON = 0x2D
 ROLE_COMBOBOX = 0x2E
 ROLE_DROPLIST = 0x2F
 ROLE_SLIDER = 0x33
+ROLE_SPINBUTTON = 0x34
 ROLE_BUTTONDROPDOWN = 0x38
 ROLE_PAGETABLIST = 0x3C
 ROLE_SPLITBUTTON = 0x3E
 
+STATE_SYSTEM_UNAVAILABLE = 0x00000001
+STATE_SYSTEM_SELECTED = 0x00000002
 STATE_SYSTEM_FOCUSED = 0x00000004
+STATE_SYSTEM_PRESSED = 0x00000008
+STATE_SYSTEM_CHECKED = 0x00000010
+STATE_SYSTEM_MIXED = 0x00000020
+# Firefox sets this for everything that can be ticked.
+STATE_SYSTEM_MARQUEED = 0x00002000
 STATE_SYSTEM_INVISIBLE = 0x00008000
 STATE_SYSTEM_OFFSCREEN = 0x00010000
 STATE_SYSTEM_FOCUSABLE = 0x00100000
 STATE_SYSTEM_LINKED = 0x00400000
+STATE_SYSTEM_PROTECTED = 0x20000000
 
 
 ROLE_NAMES: dict[int, str] = {
+    ROLE_MENUITEM: "menu item",
     ROLE_DOCUMENT: "document",
     ROLE_GROUPING: "grouping",
     ROLE_TOOLBAR: "toolbar",
@@ -126,6 +138,7 @@ ROLE_NAMES: dict[int, str] = {
     ROLE_COMBOBOX: "combo box",
     ROLE_DROPLIST: "drop list",
     ROLE_SLIDER: "slider",
+    ROLE_SPINBUTTON: "spinner",
     ROLE_BUTTONDROPDOWN: "button",
     ROLE_PAGETABLIST: "tab list",
     ROLE_SPLITBUTTON: "button",
@@ -134,6 +147,7 @@ ROLE_NAMES: dict[int, str] = {
 # Disambiguated from windows_mcp.tree.config.INTERACTIVE_ROLES which holds UIA
 # (string) roles. These are MSAA integer roles for the IA2 fallback path.
 INTERACTIVE_MSAA_ROLES: set[int] = {
+    ROLE_MENUITEM,
     ROLE_LINK,
     ROLE_PUSHBUTTON,
     ROLE_CHECKBUTTON,
@@ -141,6 +155,7 @@ INTERACTIVE_MSAA_ROLES: set[int] = {
     ROLE_COMBOBOX,
     ROLE_DROPLIST,
     ROLE_SLIDER,
+    ROLE_SPINBUTTON,
     ROLE_LISTITEM,
     ROLE_OUTLINEITEM,
     ROLE_PAGETAB,
@@ -305,6 +320,20 @@ def _is_visible(state: int, location: Optional[tuple[int, int, int, int]]) -> bo
     return width > 0 and height > 0
 
 
+def _chosen_metadata(role: int, state: int) -> dict[str, object]:
+    """Tell whether an element is ticked, pressed or selected, under the keys of the UIA walk."""
+    tickable_entry = role == ROLE_MENUITEM and state & STATE_SYSTEM_MARQUEED
+    if role == ROLE_CHECKBUTTON or tickable_entry:
+        if state & STATE_SYSTEM_MIXED:
+            return {}
+        return {"toggle_state": "on" if state & STATE_SYSTEM_CHECKED else "off"}
+    if role == ROLE_PUSHBUTTON:
+        # A toggle button that isn't pressed has the same state as any other button.
+        return {"toggle_state": "on"} if state & STATE_SYSTEM_PRESSED else {}
+    chosen = STATE_SYSTEM_CHECKED if role == ROLE_RADIOBUTTON else STATE_SYSTEM_SELECTED
+    return {"is_selected": True} if state & chosen else {}
+
+
 class _Walker:
     """Encapsulates traversal state (caps, counts, output buffers).
 
@@ -319,9 +348,15 @@ class _Walker:
        ``traverse_window`` as the DOM bounding box.
     """
 
-    def __init__(self, window_name: str, dom_clip: Optional[BoundingBox]):
+    def __init__(
+        self,
+        window_name: str,
+        dom_clip: Optional[BoundingBox],
+        out_of_time: Optional[Callable[[], bool]] = None,
+    ):
         self.window_name = window_name
         self.dom_clip = dom_clip
+        self.out_of_time = out_of_time
         self.informative: list[TextElementNode] = []
         self.interactive: list[TreeElementNode] = []
         self.seen = 0
@@ -354,6 +389,8 @@ class _Walker:
             self._record(iacc, role, state, location)
 
         for child in _iter_children(iacc, iface):
+            if self.out_of_time is not None and self.out_of_time():
+                break
             try:
                 self.walk(child, iface, depth + 1)
             except COMError as e:
@@ -377,22 +414,37 @@ class _Walker:
         role_label = role_name(role)
         name = _acc_name(iacc)
 
+        if role_int == ROLE_TEXT and state & STATE_SYSTEM_FOCUSABLE:
+            self._add_text_field(iacc, name, state, location)
+            return
+
         if role_int in INFORMATIVE_MSAA_ROLES:
             if name:
-                self.informative.append(TextElementNode(text=name))
+                self._add_text(name, location)
             return
 
         if role_int in INTERACTIVE_MSAA_ROLES or (state & STATE_SYSTEM_LINKED):
+            # The UIA walk doesn't list disabled elements either, and WaitFor relies on that.
+            if state & STATE_SYSTEM_UNAVAILABLE:
+                if name:
+                    self._add_text(name, location)
+                return
             bbox = _bounding_box_from_location(location, self.dom_clip)
             if bbox.width <= 0 or bbox.height <= 0:
                 return
             metadata: dict[str, object] = {
                 "has_focused": bool(state & STATE_SYSTEM_FOCUSED),
             }
+            metadata.update(_chosen_metadata(role_int, state))
             value = _acc_value(iacc)
             if value and role_int == ROLE_LINK:
                 metadata["url"] = value
-            elif value and role_int in {ROLE_COMBOBOX, ROLE_DROPLIST, ROLE_SLIDER}:
+            elif value and role_int in {
+                ROLE_COMBOBOX,
+                ROLE_DROPLIST,
+                ROLE_SLIDER,
+                ROLE_SPINBUTTON,
+            }:
                 metadata["value"] = value
             self.interactive.append(
                 TreeElementNode(
@@ -408,7 +460,34 @@ class _Walker:
 
         # ROLE_GRAPHIC with a non-empty alt text — surface as informative text.
         if role_int == ROLE_GRAPHIC and name:
-            self.informative.append(TextElementNode(text=name))
+            self._add_text(name, location)
+
+    def _add_text_field(
+        self, iacc, name: str, state: int, location: tuple[int, int, int, int]
+    ) -> None:
+        """Record a field to type in. It has the role of plain text, which can't take focus."""
+        bbox = _bounding_box_from_location(location, self.dom_clip)
+        if bbox.width <= 0 or bbox.height <= 0:
+            return
+        metadata: dict[str, object] = {"has_focused": bool(state & STATE_SYSTEM_FOCUSED)}
+        if state & STATE_SYSTEM_PROTECTED:
+            metadata["is_password"] = True
+        else:
+            metadata["value"] = _acc_value(iacc) or "(empty)"
+        self.interactive.append(
+            TreeElementNode(
+                name=name or "edit",
+                control_type="Edit",
+                bounding_box=bbox,
+                center=bbox.get_center(),
+                window_name=self.window_name,
+                metadata=metadata,
+            )
+        )
+
+    def _add_text(self, text: str, location: tuple[int, int, int, int]) -> None:
+        box = _bounding_box_from_location(location, None)
+        self.informative.append(TextElementNode(text=text, bounding_box=box))
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +531,7 @@ def traverse_window(
     hwnd: int,
     window_name: str,
     window_bounding_box: Optional[BoundingBox] = None,
+    out_of_time: Optional[Callable[[], bool]] = None,
 ) -> IA2TraversalResult:
     """Walk the IAccessible tree of ``hwnd`` and return DOM-shaped node lists.
 
@@ -465,6 +545,7 @@ def traverse_window(
         window_bounding_box: Outer window rectangle. Used to clip element
             rectangles to the visible area, matching what the UIA path does
             via :py:meth:`Tree.iou_bounding_box`. ``None`` disables clipping.
+        out_of_time: Asked before each element. The walk ends when it returns True.
 
     Returns:
         :class:`IA2TraversalResult` containing the (possibly empty)
@@ -482,7 +563,9 @@ def traverse_window(
         logger.warning("IA2 acquisition failed for hwnd %#x: %s", hwnd, e)
         return IA2TraversalResult(window_bounding_box, [], [])
 
-    walker = _Walker(window_name=window_name, dom_clip=window_bounding_box)
+    walker = _Walker(
+        window_name=window_name, dom_clip=window_bounding_box, out_of_time=out_of_time
+    )
     try:
         walker.walk(root, iface)
     except COMError as e:

@@ -149,3 +149,37 @@ def test_successful_chord_keeps_existing_event_order(keyboard):
 @pytest.mark.parametrize("text", ["{{}", "{}}", "{a 3}", "{日}", "{Ctrl}{OEM_COMMA}"])
 def test_valid_braced_keys_remain_supported(keyboard, text):
     core.SendKeys(text, waitTime=0)
+
+
+@pytest.mark.parametrize(
+    ("modifier", "vk"),
+    [
+        ("LControl", Keys.VK_LCONTROL),
+        ("RControl", Keys.VK_RCONTROL),
+        ("RCtrl", Keys.VK_RCONTROL),
+    ],
+)
+def test_control_modifier_variants_hold_during_chord(keyboard, modifier, vk):
+    core.SendKeys("{" + modifier + "}a", waitTime=0)
+
+    down = KeyboardEventFlag.KeyDown | KeyboardEventFlag.ExtendedKey
+    assert keyboard == [
+        (vk, vk, down, 0),
+        (ord("A"), ord("A"), down, 0),
+        key_up(ord("A")),
+        key_up(vk),
+    ]
+
+
+def test_rcontrol_grouped_chord_holds_modifier_across_group(keyboard):
+    core.SendKeys("{RControl}(ab)", waitTime=0)
+
+    down = KeyboardEventFlag.KeyDown | KeyboardEventFlag.ExtendedKey
+    assert keyboard == [
+        (Keys.VK_RCONTROL, Keys.VK_RCONTROL, down, 0),
+        (ord("A"), ord("A"), down, 0),
+        (ord("B"), ord("B"), down, 0),
+        key_up(ord("B")),
+        key_up(ord("A")),
+        key_up(Keys.VK_RCONTROL),
+    ]

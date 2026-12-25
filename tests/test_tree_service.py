@@ -13,7 +13,7 @@ from windows_mcp.tree.service import (
     _window_process_name,
 )
 from windows_mcp.tree.views import BoundingBox, SemanticNode, TreeState
-from windows_mcp.uia import EditControl, PropertyId, Rect
+from windows_mcp.uia import ButtonControl, ComboBoxControl, EditControl, PropertyId, Rect
 
 
 @pytest.fixture
@@ -21,7 +21,8 @@ def tree_instance():
     mock_desktop = MagicMock()
     mock_desktop.get_screen_size.return_value = Size(width=1920, height=1080)
     mock_desktop.get_screen_box.return_value = make_box(0, 0, 1920, 1080)
-    return Tree(mock_desktop)
+    # Tree has only a weak reference to the desktop, so it has to stay here during the test.
+    yield Tree(mock_desktop)
 
 
 def make_box(left: int, top: int, right: int, bottom: int):
@@ -231,7 +232,7 @@ class TestTreeTraversal:
         )
         monkeypatch.setattr(
             "windows_mcp.tree.service.random_point_within_bounding_box",
-            lambda node, scale_factor: (60, 35),
+            lambda box, scale_factor: (60, 35),
         )
         monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {43: "PushButton"})
 
@@ -250,6 +251,43 @@ class TestTreeTraversal:
 
         assert interactive_nodes == []
         assert semantic_root.children == []
+
+    @staticmethod
+    def _scroll_points(tree_instance, monkeypatch, box):
+        """Return the points of 50 captures of a scroll area in a window that is as large."""
+        area = MagicMock()
+        area.CachedIsOffscreen = False
+        area.CachedControlTypeName = "PaneControl"
+        area.CachedIsControlElement = True
+        area.CachedBoundingRectangle = area.BoundingRectangle = box
+        area.CachedIsEnabled = True
+        area.CachedIsKeyboardFocusable = False
+        area.CachedName = "Messages"
+        area.CachedLocalizedControlType = "pane"
+        area.GetCachedPattern.return_value = MagicMock(
+            VerticallyScrollable=True,
+            VerticalScrollPercent=0.0,
+            HorizontallyScrollable=False,
+        )
+        monkeypatch.setattr(
+            "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
+            lambda node, cache_request: [],
+        )
+        scrollable_nodes = []
+        for _ in range(50):
+            tree_instance.tree_traversal(area, box, "Chat", False, [], scrollable_nodes, [], [])
+        return [(node.center.x, node.center.y) for node in scrollable_nodes]
+
+    def test_scroll_area_past_the_edge_of_the_screen_gets_a_point_on_it(
+        self, tree_instance, monkeypatch
+    ):
+        points = self._scroll_points(tree_instance, monkeypatch, Rect(1670, 900, 2420, 1500))
+
+        assert len(points) == 50
+        assert all(1670 <= x < 1920 and 900 <= y < 1080 for x, y in points)
+
+    def test_scroll_area_off_the_screen_is_left_out(self, tree_instance, monkeypatch):
+        assert self._scroll_points(tree_instance, monkeypatch, Rect(2000, 100, 2600, 600)) == []
 
     def test_stale_uia_subtree_is_pruned(self, tree_instance):
         class StaleNode:
@@ -406,6 +444,106 @@ class TestTreeTraversal:
         expected = f'(60,25) {localized_control_type} "Dark"  [action: {action}]'
         assert line.endswith(expected + ("  [selected]" if is_selected else ""))
 
+    @pytest.mark.parametrize(
+        "help_text", ["Save the file", "Сохранить файл", "Öffnet die Übersicht"]
+    )
+    def test_help_text_keeps_letters_outside_english(self, tree_instance, monkeypatch, help_text):
+        button = MagicMock(spec=ButtonControl)
+        button.CachedIsOffscreen = False
+        button.CachedControlTypeName = "ButtonControl"
+        button.CachedIsControlElement = True
+        button.CachedBoundingRectangle = Rect(10, 10, 110, 40)
+        button.CachedIsEnabled = True
+        button.CachedIsKeyboardFocusable = True
+        button.CachedHasKeyboardFocus = False
+        button.CachedName = "Toolbar button"
+        button.CachedLocalizedControlType = "button"
+        button.CachedAcceleratorKey = ""
+        button.CachedHelpText = help_text
+        button.GetCachedPropertyValue.side_effect = {
+            PropertyId.LegacyIAccessibleRoleProperty: 43
+        }.get
+        monkeypatch.setattr(
+            "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
+            lambda node, cache_request: [],
+        )
+        monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {43: "PushButton"})
+
+        interactive_nodes = []
+        tree_instance.tree_traversal(
+            button, Rect(0, 0, 500, 100), "Editor", False, interactive_nodes, [], [], []
+        )
+
+        assert interactive_nodes[0].metadata["help_text"] == help_text
+
+    def test_combobox_records_can_select_multiple_and_is_selection_required_separately(
+        self, tree_instance, monkeypatch
+    ):
+        combo = MagicMock(spec=ComboBoxControl)
+        combo.CachedIsOffscreen = False
+        combo.CachedControlTypeName = "ComboBoxControl"
+        combo.CachedIsControlElement = True
+        combo.CachedBoundingRectangle = Rect(10, 10, 210, 50)
+        combo.CachedIsEnabled = True
+        combo.CachedIsKeyboardFocusable = True
+        combo.CachedHasKeyboardFocus = False
+        combo.CachedName = "Theme"
+        combo.CachedLocalizedControlType = "combo box"
+        combo.CachedAcceleratorKey = ""
+        combo.CachedHelpText = ""
+        cached_values = {
+            PropertyId.LegacyIAccessibleRoleProperty: 46,
+            PropertyId.LegacyIAccessibleValueProperty: "Dark",
+            PropertyId.SelectionCanSelectMultipleProperty: True,
+            PropertyId.SelectionIsSelectionRequiredProperty: False,
+        }
+        combo.GetCachedPropertyValue.side_effect = cached_values.get
+
+        monkeypatch.setattr(
+            "windows_mcp.tree.service.CachedControlHelper.get_cached_children",
+            lambda node, cache_request: [],
+        )
+        monkeypatch.setattr("windows_mcp.tree.service.AccessibleRoleNames", {46: "ComboBox"})
+
+        interactive_nodes = []
+        tree_instance.tree_traversal(
+            combo,
+            Rect(0, 0, 500, 100),
+            "Settings",
+            False,
+            interactive_nodes,
+            [],
+            [],
+            [],
+        )
+
+        assert len(interactive_nodes) == 1
+        assert interactive_nodes[0].metadata["can_select_multiple"] is True
+        assert interactive_nodes[0].metadata["is_selection_required"] is False
+
+        # If SelectionIsSelectionRequiredProperty raises, can_select_multiple must not leak into it.
+        def _raise_on_required(prop_id):
+            if prop_id == PropertyId.SelectionIsSelectionRequiredProperty:
+                raise COMError(-2147467259, "E_FAIL", (None, None, None, 0, None))
+            return cached_values.get(prop_id)
+
+        combo.GetCachedPropertyValue.side_effect = _raise_on_required
+        interactive_nodes_err = []
+        tree_instance.tree_traversal(
+            combo,
+            Rect(0, 0, 500, 100),
+            "Settings",
+            False,
+            interactive_nodes_err,
+            [],
+            [],
+            [],
+        )
+
+        assert len(interactive_nodes_err) == 1
+        assert interactive_nodes_err[0].metadata["can_select_multiple"] is True
+        assert "is_selection_required" not in interactive_nodes_err[0].metadata
+
     @pytest.mark.parametrize("is_dom", [False, True], ids=["window", "web page"])
     def test_field_scrolled_out_of_view_is_not_listed_at_the_origin(
         self, tree_instance, monkeypatch, is_dom
@@ -500,7 +638,7 @@ class TestTreeTraversal:
         )
         monkeypatch.setattr(
             "windows_mcp.tree.service.random_point_within_bounding_box",
-            lambda node, scale_factor: (250, 250),
+            lambda box, scale_factor: (250, 250),
         )
         monkeypatch.setattr(
             "windows_mcp.tree.service.AccessibleRoleNames", {42: "Text", 43: "PushButton"}
@@ -601,6 +739,25 @@ def _make_pane_parent() -> MagicMock:
     # would otherwise call random_point_within_bounding_box on an unconfigured mock.
     parent.GetCachedPattern.return_value = None
     return parent
+
+
+class TestPerCallElementBudget:
+    """Snapshot passes a budget for one capture; the environment stays the fallback."""
+
+    def test_get_state_uses_the_requested_limit(self, tree_instance):
+        state = tree_instance.get_state(None, [], max_tree_elements=3)
+
+        assert tree_instance.element_budget.limit == 3
+        assert state.element_limit == 3
+
+    def test_get_state_uses_the_environment_without_a_request(self, tree_instance, monkeypatch):
+        monkeypatch.setenv("WINDOWS_MCP_MAX_TREE_ELEMENTS", "7")
+
+        assert tree_instance.get_state(None, []).element_limit == 7
+
+    def test_get_state_rejects_a_zero_limit(self, tree_instance):
+        with pytest.raises(ValueError):
+            tree_instance.get_state(None, [], max_tree_elements=0)
 
 
 class TestElementBudgetStopsTraversal:
@@ -712,11 +869,7 @@ class TestElementBudgetStopsTraversal:
         tree_instance.element_budget.try_consume(1)
         assert tree_instance.element_budget.exhausted is True
 
-        # `tree_instance.desktop` is a weakref.proxy to a mock that only lives for the
-        # duration of the fixture — swap in a plain, still-alive mock before touching it.
-        live_desktop = MagicMock()
-        live_desktop.is_window_browser.return_value = False
-        tree_instance.desktop = live_desktop
+        tree_instance.desktop.is_window_browser.return_value = False
 
         calls = []
         monkeypatch.setattr(
@@ -881,11 +1034,7 @@ def _traversal_recorder(
         point into a window's accessibility provider), and the handles whose
         process name was resolved (`lookups`).
     """
-    live_desktop = MagicMock()
-    live_desktop.is_window_browser.return_value = False
-    # `tree_instance.desktop` is a weakref.proxy to a mock that only lives for the
-    # duration of the fixture — swap in a plain, still-alive mock before touching it.
-    tree_instance.desktop = live_desktop
+    tree_instance.desktop.is_window_browser.return_value = False
 
     if excluded is None:
         monkeypatch.delenv("WINDOWS_MCP_EXCLUDE_PROCESSES", raising=False)

@@ -7,6 +7,8 @@ integration testing.
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from windows_mcp.tree import ia2
 from windows_mcp.tree.views import BoundingBox, TextElementNode, TreeElementNode
 
@@ -119,6 +121,7 @@ class TestWalkerRecord:
         assert len(walker.informative) == 1
         assert isinstance(walker.informative[0], TextElementNode)
         assert walker.informative[0].text == "hello world"
+        assert walker.informative[0].bounding_box.xyxy_to_string() == "(0,0,100,20)"
         assert walker.interactive == []
 
     def test_link_becomes_interactive(self, monkeypatch):
@@ -150,6 +153,63 @@ class TestWalkerRecord:
         assert len(walker.interactive) == 1
         assert walker.interactive[0].metadata["has_focused"] is True
 
+    @pytest.mark.parametrize(
+        ("name", "value", "state", "shown_name", "metadata"),
+        [
+            ("Email", "", 0, "Email", {"value": "(empty)"}),
+            ("Notes", "line one", 0, "Notes", {"value": "line one"}),
+            ("", "Ada", 0, "edit", {"value": "Ada"}),
+            ("Password", "●●●", ia2.STATE_SYSTEM_PROTECTED, "Password", {"is_password": True}),
+        ],
+    )
+    def test_text_field_becomes_interactive(
+        self, monkeypatch, name, value, state, shown_name, metadata
+    ):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: name)
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: value)
+
+        walker._record(
+            MagicMock(),
+            role=ia2.ROLE_TEXT,
+            state=state | ia2.STATE_SYSTEM_FOCUSABLE,
+            location=(10, 20, 200, 30),
+        )
+
+        assert walker.informative == []
+        assert [(n.name, n.control_type) for n in walker.interactive] == [(shown_name, "Edit")]
+        assert walker.interactive[0].metadata == {"has_focused": False, **metadata}
+        assert walker.interactive[0].center.to_string() == "(110,35)"
+
+    def test_text_that_cannot_take_focus_stays_text(self, monkeypatch):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Plain text")
+
+        walker._record(MagicMock(), role=ia2.ROLE_TEXT, state=0, location=(0, 0, 100, 20))
+
+        assert walker.interactive == []
+        assert [node.text for node in walker.informative] == ["Plain text"]
+
+    @pytest.mark.parametrize(
+        ("name", "value", "shown_name", "metadata"),
+        [
+            ("Count", "3", "Count", {"value": "3"}),
+            ("Month", "", "Month", {}),
+            ("", "7", "7", {"value": "7"}),
+        ],
+    )
+    def test_number_or_date_field_becomes_spinner(
+        self, monkeypatch, name, value, shown_name, metadata
+    ):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: name)
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: value)
+
+        walker._record(MagicMock(), role=0x34, state=0, location=(10, 20, 200, 30))
+
+        assert [(n.name, n.control_type) for n in walker.interactive] == [(shown_name, "Spinner")]
+        assert walker.interactive[0].metadata == {"has_focused": False, **metadata}
+
     def test_graphic_with_alt_text_becomes_informative(self, monkeypatch):
         walker = self._build_walker()
         iacc = MagicMock()
@@ -160,6 +220,45 @@ class TestWalkerRecord:
         assert walker.interactive == []
         assert len(walker.informative) == 1
         assert walker.informative[0].text == "Company logo"
+        assert walker.informative[0].bounding_box is not None
+
+    @pytest.mark.parametrize(
+        ("role", "state", "shown"),
+        [
+            (ia2.ROLE_CHECKBUTTON, ia2.STATE_SYSTEM_CHECKED, {"toggle_state": "on"}),
+            (ia2.ROLE_CHECKBUTTON, 0, {"toggle_state": "off"}),
+            (ia2.ROLE_CHECKBUTTON, ia2.STATE_SYSTEM_MIXED, {}),
+            (ia2.ROLE_PUSHBUTTON, ia2.STATE_SYSTEM_PRESSED, {"toggle_state": "on"}),
+            (ia2.ROLE_PUSHBUTTON, 0, {}),
+            (ia2.ROLE_RADIOBUTTON, ia2.STATE_SYSTEM_CHECKED, {"is_selected": True}),
+            (ia2.ROLE_RADIOBUTTON, 0, {}),
+            (ia2.ROLE_PAGETAB, ia2.STATE_SYSTEM_SELECTED, {"is_selected": True}),
+            (ia2.ROLE_LISTITEM, ia2.STATE_SYSTEM_SELECTED, {"is_selected": True}),
+            (ia2.ROLE_LISTITEM, 0, {}),
+            (0x0C, 0x2000 | ia2.STATE_SYSTEM_CHECKED, {"toggle_state": "on"}),
+            (0x0C, 0x2000, {"toggle_state": "off"}),
+            (0x0C, 0, {}),
+        ],
+    )
+    def test_ticked_and_selected_elements_say_so(self, monkeypatch, role, state, shown):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Item")
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: "")
+
+        walker._record(MagicMock(), role=role, state=state, location=(0, 0, 80, 20))
+
+        assert walker.interactive[0].metadata == {"has_focused": False, **shown}
+
+    @pytest.mark.parametrize("role", [ia2.ROLE_PUSHBUTTON, ia2.ROLE_CHECKBUTTON, ia2.ROLE_LINK])
+    def test_disabled_element_is_only_text(self, monkeypatch, role):
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Save")
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: "")
+
+        walker._record(MagicMock(), role=role, state=0x1, location=(0, 0, 80, 20))
+
+        assert walker.interactive == []
+        assert [node.text for node in walker.informative] == ["Save"]
 
     def test_graphic_without_alt_is_skipped(self, monkeypatch):
         walker = self._build_walker()

@@ -17,7 +17,7 @@ Tool names are defined by the `name=` argument of each `@mcp.tool(...)` in `src/
 
 The English tool descriptions, `Field` parameter descriptions and server instructions (`instructions` in `__main__.py`) are mirrored in `src/windows_mcp/language/en.json`, which translations fall back to; `tests/test_language_en.py` fails when the two differ, so change both together. The other `language/*.json` files (zh, ja, ko, es, pt, de, fr, ru) are not checked against later English changes: when changing English text, update the matching entries there too, or say in the PR which translations are now out of date. Keep code tokens (tool and parameter names, `key=value`, quoted literals, key names, paths) byte-identical in every translation; `python scripts/check_language.py` checks this. `language/__init__.py` applies a translation for the Windows display language at startup (`serve --language`, `[server] language`, `WINDOWS_MCP_LANGUAGE`).
 
-`README.md` has translations `README.<tag>.md` (zh-CN, zh-TW, ja, ko, es, pt-BR, de, fr, ru), linked from the language switcher at the top of each. They say the English README is the up-to-date one, so a README change does not have to update them; when one is updated, `python scripts/check_readme.py` checks that its code blocks, links, tables, switcher and anchors still match `README.md`.
+`README.md` has translations `README.<tag>.md` (zh-CN, zh-TW, ja, ko, es, pt-BR, de, fr, ru, ar, th), linked from the language switcher at the top of each. They say the English README is the up-to-date one, so a README change does not have to update them; when one is updated, `python scripts/check_readme.py` checks that its code blocks, links, tables, switcher and anchors still match `README.md`.
 
 ## Build & Development Commands
 
@@ -41,7 +41,7 @@ The codebase follows a layered service architecture under `src/windows_mcp/`:
 
 **Tools layer** — `tools/`: One module per tool group, each exposing `register(mcp, *, get_desktop, get_analytics)`. `tools/__init__.py` holds the module list and `register_all()`. Tool functions are thin — they normalize arguments and delegate to a service package. The `@with_analytics` decorator wraps each one for telemetry, making it the existing precedent for cross-cutting concerns at the tool boundary.
 
-**Desktop service** — `desktop/service.py`: High-level orchestrator. Manages window operations (launch, resize, switch), screenshots, mouse/keyboard actions, and clipboard. Interfaces with Tree service for UI element discovery. `desktop/views.py` defines data models: `DesktopState`, `Window`, `Size`, `BoundingBox`, `Status`.
+**Desktop service** — `desktop/service.py`: High-level orchestrator. Manages window operations (launch, resize, switch), screenshots, mouse/keyboard actions, and clipboard. Interfaces with Tree service for UI element discovery. `desktop/views.py` defines data models: `DesktopState`, `Window`, `Size`, `BoundingBox`, `Status`. `desktop/window_list.py` lists the top-level windows with Win32 and DWM only (position, status, owner, Z-order, visible share), for callers that must not wait for UI Automation, such as `Screenshot`.
 
 **Tree service** — `tree/service.py`: Captures the Windows accessibility tree from active and background windows. Identifies interactive elements and scrollable areas. Uses `ThreadPoolExecutor` for multi-threaded UI traversal. `tree/views.py` defines `TreeElementNode`, `ScrollElementNode`, `TreeState`. `tree/config.py` has control type configurations.
 
@@ -67,8 +67,8 @@ The codebase follows a layered service architecture under `src/windows_mcp/`:
 - Screenshots are capped to 1920x1080 for token efficiency
 - Mouse/keyboard input uses UIA (same coordinate space as BoundingRectangle; no DPI mismatch)
 - Screenshot is the preferred fast visual-context tool; Snapshot is the heavier path for UI element ids and DOM extraction
-- Browser detection (Chrome, Edge, Firefox) triggers special DOM extraction mode in Snapshot
-- Fuzzy string matching (`thefuzz`) is used for element name matching
+- Browser detection (Chrome, Edge, Firefox, Brave, Comet, Opera, Vivaldi) triggers special DOM extraction mode in Snapshot
+- Fuzzy string matching (`rapidfuzz`) is used for element name matching
 - UI element fetching has retry logic (`THREAD_MAX_RETRIES=3` in tree service)
 - The server supports stdio, SSE, and streamable HTTP transports
 

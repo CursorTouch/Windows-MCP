@@ -123,6 +123,119 @@ class TestNoComCallbackOnFocusPath:
         assert "AddStructureChangedEventHandler" in uia.calls
         assert pump_calls == [0.1]
 
+    def test_default_structure_and_property_handlers_do_not_churn_across_ticks(
+        self, watchdog, pump_calls, monkeypatch
+    ):
+        monkeypatch.setattr(watchdog_service, "StructureChangedEventHandler", lambda parent: object())
+        monkeypatch.setattr(watchdog_service, "PropertyChangedEventHandler", lambda parent: object())
+        root = FakeElement(0)
+
+        class RootFakeUIA(FakeUIA):
+            def GetRootElement(self):
+                self.calls.append("GetRootElement")
+                return root
+
+        watchdog.set_focus_callback(lambda element: None)
+        watchdog.set_structure_callback(lambda *a: None)
+        watchdog.set_property_callback(lambda *a: None)
+        uia = RootFakeUIA([], on_poll=stop_after(3))
+
+        run_event_loop(watchdog, uia)
+
+        assert uia.calls.count("AddStructureChangedEventHandler") == 1
+        assert uia.calls.count("RemoveStructureChangedEventHandler") == 0
+        assert uia.calls.count("AddPropertyChangedEventHandler") == 1
+        assert uia.calls.count("RemovePropertyChangedEventHandler") == 0
+        assert len(pump_calls) == 3
+
+    def test_explicit_config_change_re_registers_once_and_removes_prior_target(
+        self, watchdog, pump_calls, monkeypatch
+    ):
+        monkeypatch.setattr(watchdog_service, "StructureChangedEventHandler", lambda parent: object())
+        monkeypatch.setattr(watchdog_service, "PropertyChangedEventHandler", lambda parent: object())
+        root = FakeElement(0)
+        custom = FakeElement(99)
+        events = []
+
+        class RecordingUIA(FakeUIA):
+            def GetRootElement(self):
+                return root
+
+            def AddStructureChangedEventHandler(self, target, scope, cache, handler):
+                events.append(("add_s", target))
+
+            def RemoveStructureChangedEventHandler(self, target, handler):
+                events.append(("rem_s", target))
+
+            def AddPropertyChangedEventHandler(self, target, scope, cache, handler, prop_ids):
+                events.append(("add_p", target, list(prop_ids)))
+
+            def RemovePropertyChangedEventHandler(self, target, handler):
+                events.append(("rem_p", target))
+
+        def on_poll(uia):
+            if uia.polls == 2:
+                watchdog.set_structure_callback(lambda *a: None, element=custom)
+                watchdog.set_property_callback(lambda *a: None, element=custom)
+            elif uia.polls == 4:
+                watchdog.set_structure_callback(lambda *a: None, element=None)
+                watchdog.set_property_callback(lambda *a: None, element=None, property_ids=[30005])
+            elif uia.polls >= 5:
+                uia.watchdog.is_running.clear()
+
+        watchdog.set_focus_callback(lambda element: None)
+        watchdog.set_structure_callback(lambda *a: None)
+        watchdog.set_property_callback(lambda *a: None)
+        uia = RecordingUIA([], on_poll=on_poll)
+
+        run_event_loop(watchdog, uia)
+
+        assert events == [
+            ("add_s", root),
+            ("add_p", root, [30005, 30045, 30093, 30128]),
+            ("rem_s", root),
+            ("add_s", custom),
+            ("rem_p", root),
+            ("add_p", custom, [30005, 30045, 30093, 30128]),
+            ("rem_s", custom),
+            ("add_s", root),
+            ("rem_p", custom),
+            ("add_p", root, [30005]),
+        ]
+
+    def test_failed_handler_registration_leaves_no_dangling_handler_or_pump(
+        self, watchdog, pump_calls, monkeypatch
+    ):
+        monkeypatch.setattr(watchdog_service, "StructureChangedEventHandler", lambda parent: object())
+        monkeypatch.setattr(watchdog_service, "PropertyChangedEventHandler", lambda parent: object())
+        root = FakeElement(0)
+
+        class FailingAddUIA(FakeUIA):
+            def GetRootElement(self):
+                return root
+
+            def AddStructureChangedEventHandler(self, *args):
+                self.calls.append("AddStructureChangedEventHandler")
+                raise e_unexpected()
+
+            def AddPropertyChangedEventHandler(self, *args):
+                self.calls.append("AddPropertyChangedEventHandler")
+                raise e_unexpected()
+
+        watchdog.set_focus_callback(lambda element: None)
+        watchdog.set_structure_callback(lambda *a: None)
+        watchdog.set_property_callback(lambda *a: None)
+        uia = FailingAddUIA([], on_poll=stop_after(2))
+
+        run_event_loop(watchdog, uia)
+        watchdog._teardown_handlers()
+
+        assert watchdog._structure_handler is None
+        assert watchdog._property_handler is None
+        assert pump_calls == []
+        assert "RemoveStructureChangedEventHandler" not in uia.calls
+        assert "RemovePropertyChangedEventHandler" not in uia.calls
+
 
 class TestFocusChangesAndDedup:
     def test_callback_fires_once_per_focused_element(self, watchdog, pump_calls):
@@ -218,7 +331,7 @@ class TestEUnexpectedIsCaughtAndCounted:
         waits = []
         monkeypatch.setattr(watchdog, "_create_uia", create_uia)
         monkeypatch.setattr(
-            watchdog.is_running, "wait", lambda timeout: waits.append(timeout) or False
+            watchdog._stop_event, "wait", lambda timeout: waits.append(timeout) or False
         )
         watchdog.set_focus_callback(lambda element: None)
         watchdog.is_running.set()

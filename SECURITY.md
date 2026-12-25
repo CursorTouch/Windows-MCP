@@ -16,6 +16,12 @@ Windows-MCP is **NOT** a sandboxed or isolated tool. It interacts **directly wit
 - **No Safety Net**: There is no intermediate layer, simulation, or preview mode
 - **User Permissions**: The MCP server operates on behalf of the user running it
 
+### OAuth access
+
+The built-in `/oauth/authorize` endpoint has no separate user login or consent screen. Anyone with the client ID and secret can complete the OAuth flow and use enabled tools with the Windows account's privileges, potentially taking full control of the PC. Use a unique, high-entropy secret, protect the credentials, and rotate them immediately if exposed. Use TLS and allow only exact, trusted HTTPS callbacks for hosted clients.
+
+Access tokens expire after one hour. The server issues no refresh tokens, so clients must repeat authorization every hour.
+
 ### Irreversible and Destructive Changes
 
 Many operations performed by Windows-MCP **CANNOT BE UNDONE**:
@@ -156,7 +162,7 @@ These tools only read information without making changes:
 ### 5. **Data Protection**
 
 - Be aware that **Snapshot** captures screenshots that may contain sensitive information
-- **Scrape** may fetch content from untrusted websites
+- **Scrape** may fetch content from untrusted websites. A page can carry text written to steer the AI agent (indirect prompt injection), for example into running commands with Shell or writing files. Scrape returns page text inside `<untrusted_web_content>` tags and marks it as data, not instructions, which lowers this risk but cannot remove it: keep your MCP client's confirmation step on for high-risk tools when the agent browses the web
 - Avoid using Windows-MCP in environments with highly sensitive data
 - Consider disabling screenshot functionality (`use_vision=False`) when handling confidential information
 
@@ -274,6 +280,7 @@ Windows-MCP does not implement comprehensive audit logging by default. For compl
   - Execution duration
   - Tool name
   - Client name and version (e.g., Claude Desktop, etc.)
+  - Error type of a failed tool call (the exception class name, never its message)
   - Anonymized session IDs
 - **We DO NOT collect:**
   - **Tool arguments** (text typed, coordinates, file paths, etc.)
@@ -281,7 +288,7 @@ Windows-MCP does not implement comprehensive audit logging by default. For compl
   - **Personal Information**:
     - **No User Identifiers** beyond a randomly generated UUID stored locally.
 - **Privacy Considerations:**
-  - **Error Messages**: In rare cases, system error messages (which are captured) may include local file paths if they are part of the OS error description.
+  - **Error Messages**: Tool error messages stay on your machine and only the error type is sent. An uncaught crash may still send a traceback through exception autocapture.
   - Telemetry is **enabled by default** to help maintainers understand usage patterns and prioritize features, but can be disabled at any time by setting the `ANONYMIZED_TELEMETRY` environment variable to `false`.
   - Windows-MCP processes all commands locally on your machine.
   - Screenshots and state captures remain strictly on your local system.

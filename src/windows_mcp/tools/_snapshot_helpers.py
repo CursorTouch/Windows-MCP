@@ -15,6 +15,7 @@ from textwrap import dedent
 from windows_mcp.desktop.service import Desktop, Size
 from windows_mcp.desktop.utils import remove_private_use_chars, repair_surrogates
 from windows_mcp.desktop.views import DesktopState
+from windows_mcp.desktop.window_list import windows_to_string
 
 
 logger = logging.getLogger(__name__)
@@ -113,7 +114,7 @@ def _as_region(value: list | str | None) -> list | None:
     return json.loads(value)
 
 
-WINDOWS_NOT_LISTED = "Not listed: Screenshot skips window enumeration. Call Snapshot for windows."
+WINDOWS_NOT_LISTED = "Not listed: the windows could not be read. Call Snapshot for windows."
 UI_TREE_NOT_LISTED = (
     "Not listed: use_ui_tree=False skips the UI tree. Call Snapshot with use_ui_tree=True "
     "for elements."
@@ -151,6 +152,7 @@ def capture_desktop_state(
     display: list[int] | None,
     region: list[int] | None,
     tool_name: str,
+    max_tree_elements: int | None = None,
 ):
     profile_enabled = _snapshot_profile_enabled()
     profile_started_at = time.perf_counter()
@@ -184,23 +186,28 @@ def capture_desktop_state(
         # Labels number the elements a capture lists. Without the UI tree it lists none,
         # so the labels of the last Snapshot that did stay valid.
         update_labels=use_ui_tree,
+        max_tree_elements=max_tree_elements,
     )
     _log_capped_scale(scale, desktop_state, max_image_size)
     if profile_enabled:
         desktop_state_ms = (time.perf_counter() - stage_started_at) * 1000
         stage_started_at = time.perf_counter()
 
-    interactive_elements = desktop_state.tree_state.interactive_elements_to_string()
-    scrollable_elements = desktop_state.tree_state.scrollable_elements_to_string()
-    semantic_tree = desktop_state.tree_state.semantic_tree_to_string()
     if use_ui_tree:
+        semantic_tree = desktop_state.tree_state.semantic_tree_to_string()
         windows = desktop_state.windows_to_string()
         active_window = desktop_state.active_window_to_string()
     else:
-        # The fast path never enumerates windows or walks the UI tree (see
-        # Desktop.get_state), so empty lists here mean "not looked at", not "there are none".
-        windows = active_window = WINDOWS_NOT_LISTED
+        # The fast path reads the windows with Win32 and never walks the UI tree (see
+        # Desktop.get_state), so an empty tree means "not looked at", not "there are none".
         semantic_tree = UI_TREE_NOT_LISTED
+        window_list = desktop_state.window_list
+        if window_list is None:
+            windows = active_window = WINDOWS_NOT_LISTED
+        else:
+            focused = [window for window in window_list if window.is_foreground]
+            active_window = windows_to_string(focused) if focused else "No active window found"
+            windows = windows_to_string([w for w in window_list if not w.is_foreground])
     active_desktop = desktop_state.active_desktop_to_string()
     all_desktops = desktop_state.desktops_to_string()
     if profile_enabled:
@@ -235,8 +242,6 @@ def capture_desktop_state(
 
     return {
         "desktop_state": desktop_state,
-        "interactive_elements": interactive_elements,
-        "scrollable_elements": scrollable_elements,
         "semantic_tree": semantic_tree,
         "windows": windows,
         "active_window": active_window,
@@ -255,8 +260,6 @@ def build_snapshot_response(
     saved_path: str | None = None,
 ):
     desktop_state = capture_result["desktop_state"]
-    interactive_elements = capture_result["interactive_elements"]
-    scrollable_elements = capture_result["scrollable_elements"]
     semantic_tree = capture_result["semantic_tree"]
     windows = capture_result["windows"]
     active_window = capture_result["active_window"]
@@ -267,16 +270,12 @@ def build_snapshot_response(
     # Some applications (e.g. VS Code) embed Unicode Private Use Area characters in the
     # Automation Element Name property of certain UI elements (e.g. navigation bar items in VS Code).
     # These characters can cause display issues, so we strip them out before rendering.
-    interactive_elements = remove_private_use_chars(interactive_elements)
-    scrollable_elements = remove_private_use_chars(scrollable_elements)
     semantic_tree = remove_private_use_chars(semantic_tree)
 
     # Emoji reach us from UIA as raw UTF-16 surrogate pairs. Left alone they make
     # the strict UTF-8 JSON encoder reject the entire response, so every string
     # heading into it is repaired -- window titles included, since an emoji in a
     # window title is enough to take the whole snapshot down.
-    interactive_elements = repair_surrogates(interactive_elements)
-    scrollable_elements = repair_surrogates(scrollable_elements)
     semantic_tree = repair_surrogates(semantic_tree)
     windows = repair_surrogates(windows)
     active_window = repair_surrogates(active_window)

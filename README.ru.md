@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | Русский
+    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | Русский | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -439,6 +439,27 @@ npm install -g @anthropic-ai/claude-code
   3. Перезапустите Claude Code и проверьте с помощью `/mcp`.
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+В этом репозитории есть независимый от агента skills-плагин `windows-mcp` в каталоге `plugins/windows-mcp`; он указан в общем marketplace-файле `.agents/plugins/marketplace.json`. Claude Code и Codex приведены как примеры; любой агент, понимающий такой layout marketplace, может установить тот же плагин.
+
+### Claude Code
+
+В Claude Code добавьте этот репозиторий как marketplace плагинов, затем установите плагин `windows-mcp` через `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+Если этот репозиторий — ваш рабочий каталог, Codex также автоматически обнаруживает `.agents/plugins/marketplace.json`.
+
 ---
 
 ## 🖥️ Запуск Windows-MCP
@@ -814,7 +835,7 @@ windows-mcp auth --transport streamable-http --host 0.0.0.0 --port 8000 --with-t
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | Сколько секунд серверная часть `dxcam` хранит камеру захвата дисплея и её последний кадр (6–25 МБ на дисплей) после последнего снимка экрана на нём. Снимки, сделанные подряд в пределах этого окна, повторно используют камеру; по его истечении оба ресурса освобождаются, и следующий захват требует однократной настройки (~0,1 с). Если переменная не задана или пуста, без предупреждений используется значение по умолчанию. Нечисловое значение, `nan`/`inf` или значение `<= 0` приводят к записи предупреждения в журнал и использованию значения по умолчанию. Значение выше максимума системного таймера (около 49,7 дня) ограничивается им с предупреждением. Считывается один раз при запуске. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | Задайте `1`, `true`, `yes` или `on`, чтобы выводить журналы с временем выполнения каждого этапа для вызовов Screenshot/Snapshot. Помогает диагностировать медленный захват. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | Задайте `1`, `true`, `yes` или `on`, чтобы отключить оранжево-красную светящуюся рамку, которая на мгновение подсвечивает захваченную область после каждого снимка экрана. Вспышка отображается в прозрачном окне поверх всех окон *после* захвата, поэтому никогда не попадает на снимок. |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | Задайте `1`, `true`, `yes` или `on`, чтобы объединять соседние листья `Word` в одной текстовой строке в один узел. Приложения Electron/Chromium могут сообщать по одному слову на глиф (каждый иероглиф CJK становится отдельным узлом), что может переполнять вывод `Snapshot`; объединение оставляет один доступный для щелчка узел на фрагмент текста. Не включайте этот параметр, если нужно щёлкать по отдельным словам. |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | включено для Chromium/Electron | Объединяет соседние листья `Word` в одной текстовой строке в один узел. Для окон Chromium и Electron это включено по умолчанию: класс окна верхнего уровня начинается с `Chrome_WidgetWin` или равен `Chrome_RenderWidgetHostHWND` (Chrome, Edge, VS Code, Cursor, Slack, Discord и похожие приложения). Такие приложения могут сообщать по одному слову на глиф (каждый иероглиф CJK становится отдельным узлом), что может переполнять вывод `Snapshot`; объединение оставляет один доступный для щелчка узел на фрагмент текста. В остальных приложениях, включая Firefox и Блокнот, параметр выключен, чтобы по-прежнему можно было щёлкнуть отдельное слово. `1`, `true`, `yes` или `on` объединяет во всех окнах, `0`, `false`, `no` или `off` оставляет каждое слово отдельно. Незаданное, пустое или нераспознанное значение сохраняет это поведение по умолчанию. |
 
 ### Исключение процессов из обхода UI Automation
 
@@ -962,6 +983,7 @@ MCP-клиент может использовать следующие инст
 - `PowerShell`: выполнение команд PowerShell.
 - `FileSystem`: чтение, запись, копирование, перемещение, удаление, перечисление, поиск и просмотр сведений о файлах и каталогах.
 - `Scrape`: получение всего содержимого веб-страницы.
+  Чтение возвращает не более `max_output` символов (по умолчанию 40 000; 0 отключает ограничение) и указывает смещение строки для продолжения; используйте `offset`/`limit`, чтобы читать большой файл постранично.
 - `MultiSelect`: выбор нескольких элементов (файлов, папок, флажков) с необязательным удержанием клавиши Ctrl. Если указаны метки, использует пакетное преобразование меток в координаты.
 - `MultiEdit`: ввод текста в несколько полей ввода по заданным координатам. Если указаны метки, использует пакетное преобразование меток в координаты.
 - `Clipboard`: чтение или установка содержимого буфера обмена Windows.
@@ -1027,6 +1049,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — создатель
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — сопровождающий
+- [@CJstate](https://github.com/CJstate) — сопровождающий
+- [@thirawat27](https://github.com/thirawat27) — сопровождающий
 
 ## 👥 Участники
 

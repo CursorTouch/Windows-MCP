@@ -118,8 +118,9 @@ def _truncation_note(element_limit: int) -> str:
     return (
         f"... [truncated: reached the {element_limit}-element capture limit — "
         "some elements were not visited. Narrow the view (filter by window, scroll to "
-        "the area of interest, use_dom=True for a browser page) or raise "
-        "WINDOWS_MCP_MAX_TREE_ELEMENTS for a complete tree.]"
+        "the area of interest, use_dom=True for a browser page), pass a larger "
+        "max_tree_elements on the next Snapshot, or raise WINDOWS_MCP_MAX_TREE_ELEMENTS "
+        "for every capture.]"
     )
 
 
@@ -144,6 +145,24 @@ def _failed_capture_note(failed_handles: list[int], failed_windows: dict[int, st
         "omitted. Retry once the window finishes loading, raise "
         "WINDOWS_MCP_UIA_TRANSACTION_TIMEOUT_MS, or set WINDOWS_MCP_EXCLUDE_PROCESSES "
         "to skip it.]"
+    )
+
+
+def _covered_windows_note(covered_windows: dict[int, str]) -> str:
+    listed = ", ".join(_format_failed_window(h, covered_windows) for h in covered_windows)
+    return (
+        f"... [not read: {listed} — completely hidden behind other windows. Bring a window to "
+        'the front with the App tool (mode="switch") to get its elements.]'
+    )
+
+
+def _background_browsers_note(background_browsers: dict[int, str]) -> str:
+    listed = ", ".join(_format_failed_window(h, background_browsers) for h in background_browsers)
+    return (
+        f"... [not read: {listed} — a browser that is not in front, because reading it would "
+        "slow it down until it is restarted. To get its elements, set use_dom=True (web page "
+        'only), bring it to the front with the App tool (mode="switch"), or set a region= '
+        "in which it is in front.]"
     )
 
 
@@ -246,11 +265,21 @@ class TreeState:
     semantic_tree_root: "SemanticNode | None" = None
     truncated: bool = False
     element_limit: int = 0
+    # The capture ended at its deadline. The window is the one it was reading, or empty if it
+    # was between two windows.
+    timed_out: bool = False
+    timed_out_window: str = ""
     failed_handles: list[int] = field(default_factory=list)
     failed_windows: dict[int, str] = field(default_factory=dict)
+    covered_windows: dict[int, str] = field(default_factory=dict)
+    background_browsers: dict[int, str] = field(default_factory=dict)
 
     def _capture_notes(self) -> list[str]:
         notes: list[str] = []
+        if self.covered_windows:
+            notes.append(_covered_windows_note(self.covered_windows))
+        if self.background_browsers:
+            notes.append(_background_browsers_note(self.background_browsers))
         if self.truncated:
             notes.append(_truncation_note(self.element_limit))
         if self.failed_handles:
@@ -369,6 +398,7 @@ class ScrollElementNode:
 @dataclass
 class TextElementNode:
     text: str
+    bounding_box: BoundingBox | None = None
 
 
 ElementNode = TreeElementNode | ScrollElementNode | TextElementNode

@@ -14,6 +14,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 import psutil
 
+from windows_mcp.desktop.utils import repair_surrogates
+
 __all__ = [
     "run_with_graceful_timeout",
     "ps_quote",
@@ -48,23 +50,40 @@ def ps_quote_for_xml(value: str) -> str:
 # write to the same handle in plain text, so their output can sit between the
 # "#< CLIXML" marker and the <Objs> document.
 _CLIXML_MARKER = "#< CLIXML"
+_CLIXML_MARKER_LINE = re.compile(
+    r"(?:^|(?<=</Objs>))" + re.escape(_CLIXML_MARKER) + r"(?:\r?\n|(?=<Objs)|\Z)",
+    re.MULTILINE,
+)
 _CLIXML_DOCUMENT = re.compile(r"<Objs\b.*?</Objs>", re.DOTALL)
 _CLIXML_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+# What a PowerShell console prints before the message of these records. Unlike
+# the lines of an error, their serialized text has neither this nor a line break.
+_CLIXML_LABELS = {"warning": "WARNING: ", "verbose": "VERBOSE: ", "debug": "DEBUG: "}
+# PowerShell 7 colors the errors it serializes even when NO_COLOR is set.
+_ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _clixml_unescape(text: str) -> str:
-    # PowerShell writes characters XML cannot hold (CR, LF, other controls) as
-    # _xHHHH_, and a literal "_x" as _x005F_x.
-    return _CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    # PowerShell escapes UTF-16 code units as _xHHHH_ and a literal "_x" as
+    # _x005F_x. Unescape once, then combine any surrogate pairs.
+    return repair_surrogates(_CLIXML_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text))
+
+
+def _clixml_record(node: ElementTree.Element) -> str:
+    """Return a string record as a PowerShell console would print it, without colors."""
+    text = _ANSI_COLOR.sub("", _clixml_unescape(node.text or ""))
+    label = _CLIXML_LABELS.get(node.get("S", ""))
+    return f"{label}{text}\r\n" if label else text
 
 
 def decode_clixml(text: str) -> str:
     """Return the text of PowerShell stream records in *text* if it is CLIXML.
 
-    Keeps the string records (error, warning, verbose, debug) in order, drops
-    progress records such as "Preparing modules for first use.", and keeps any
-    plain text around the documents. Text that is not CLIXML, or a document
-    that does not parse, is returned unchanged.
+    Keeps the string records (error, warning, verbose, debug) in order, one per
+    line and labeled as in a console, drops progress records such as "Preparing
+    modules for first use.", and keeps any plain text around the documents.
+    Text that is not CLIXML, or a document that does not parse, is returned
+    unchanged.
     """
     if _CLIXML_MARKER not in text:
         return text
@@ -74,13 +93,9 @@ def decode_clixml(text: str) -> str:
             root = ElementTree.fromstring(match.group(0))
         except ElementTree.ParseError:
             return match.group(0)
-        return "".join(
-            _clixml_unescape(node.text or "")
-            for node in root
-            if node.tag.rpartition("}")[2] == "S"
-        )
+        return "".join(_clixml_record(node) for node in root if node.tag.rpartition("}")[2] == "S")
 
-    text = text.replace(_CLIXML_MARKER + "\r\n", "", 1).replace(_CLIXML_MARKER, "", 1)
+    text = _CLIXML_MARKER_LINE.sub("", text)
     return _CLIXML_DOCUMENT.sub(records, text)
 
 
@@ -109,6 +124,7 @@ def _is_gui_program(process: psutil.Process) -> bool:
             # whose Subsystem field sits at offset 68 in PE32 and PE32+ alike.
             nt_headers = image.read(4 + 20 + 70)
     except (OSError, psutil.Error):
+        logger.debug("Could not read the program of %d", process.pid, exc_info=True)
         return False
     if nt_headers[:4] != b"PE\0\0" or len(nt_headers) < 94:
         return False
@@ -130,8 +146,44 @@ def _runs_on_its_own(process: psutil.Process) -> bool:
         if any(child.name().lower() in _CONSOLE_HOSTS for child in process.children()):
             return True
     except psutil.Error:
+        logger.debug("Could not read the children of %d", process.pid, exc_info=True)
         return False
     return _is_gui_program(process)
+
+
+def _suspend(process: psutil.Process) -> None:
+    """Keep the process from starting another program after its children were listed."""
+    try:
+        process.suspend()
+    except (OSError, psutil.Error):
+        logger.debug("Could not suspend %d", process.pid, exc_info=True)
+
+
+def _resume(process: psutil.Process) -> None:
+    """Let a process that couldn't be ended go on, rather than hang for good."""
+    try:
+        process.resume()
+    except (OSError, psutil.Error):
+        logger.debug("Could not resume %d", process.pid, exc_info=True)
+
+
+def _suspend_tree(process: psutil.Process) -> list[psutil.Process]:
+    """Suspend the process and its descendants, and return all of them.
+
+    Each process is asked for its own children. ``children(recursive=True)`` can also
+    return a program of another command, if its parent has ended and a descendant of
+    *process* has got the PID of that parent.
+    """
+    _suspend(process)
+    tree = [process]
+    try:
+        children = process.children()
+    except (OSError, psutil.Error):
+        logger.debug("Could not list the processes of %d", process.pid, exc_info=True)
+        children = []
+    for child in children:
+        tree += _suspend_tree(child)
+    return tree
 
 
 def kill_command_tree(pid: int) -> None:
@@ -150,29 +202,30 @@ def kill_command_tree(pid: int) -> None:
     """
     try:
         root = psutil.Process(pid)
+        _suspend(root)
         children = root.children()
     except psutil.NoSuchProcess:
         return
-    except psutil.Error:
+    except (OSError, psutil.Error):
         logger.debug("Could not list the processes of %d", pid, exc_info=True)
         children = []
     victims = [root]
-    for child in children:
-        if _runs_on_its_own(child):
-            logger.debug("Leaving %d running after the timeout", child.pid)
-            continue
-        victims.append(child)
-        try:
-            victims.extend(child.children(recursive=True))
-        except psutil.Error:
-            pass
-    for victim in victims:
-        try:
-            victim.kill()
-        except psutil.NoSuchProcess:
-            pass
-        except psutil.Error:
-            logger.debug("Could not end %d", victim.pid, exc_info=True)
+    try:
+        for child in children:
+            if _runs_on_its_own(child):
+                logger.debug("Leaving %d running after the timeout", child.pid)
+                continue
+            victims += _suspend_tree(child)
+    finally:
+        # Whatever happens, nothing stays suspended.
+        for victim in victims:
+            try:
+                victim.kill()
+            except psutil.NoSuchProcess:
+                pass
+            except (OSError, psutil.Error):
+                logger.debug("Could not end %d", victim.pid, exc_info=True)
+                _resume(victim)
 
 
 #: How long to keep reading the output pipes after the process has exited. A
@@ -409,15 +462,7 @@ def run_with_graceful_timeout(
 
             try:
                 process.wait(timeout=grace_period)
-                exc1.stdout, exc1.stderr = collect_output()
-                logger.debug("Process exited after CTRL_BREAK, re-raising original TimeoutExpired.")
-                exc1.add_note("Process exited after graceful CTRL_BREAK shutdown.")
-                raise exc1  # (1)
-            except subprocess.TimeoutExpired as exc2:
-                if exc2 is exc1:  # Raised from the previous attempt (1)
-                    # No need to try further shutdown
-                    raise exc2
-
+            except subprocess.TimeoutExpired:
                 # Kill the command and the console programs it runs as a last resort
                 logger.debug(
                     f"Process {process.pid} (exist: {check_pid_exists(process.pid)}) did not exit gracefully after {grace_period} seconds, killing it and the console programs it runs..."
@@ -429,12 +474,17 @@ def run_with_graceful_timeout(
                 except subprocess.TimeoutExpired:
                     # Do not replace the original timeout exception
                     pass
-                exc2.stdout, exc2.stderr = collect_output()
+                exc1.stdout, exc1.stderr = collect_output()
 
-                exc2.add_note(
+                exc1.add_note(
                     f"Process killed after failing to exit gracefully within {grace_period} seconds."
                 )
-                raise exc2
+                raise exc1 from None
+            else:
+                exc1.stdout, exc1.stderr = collect_output()
+                logger.debug("Process exited after CTRL_BREAK, re-raising original TimeoutExpired.")
+                exc1.add_note("Process exited after graceful CTRL_BREAK shutdown.")
+                raise exc1
 
         except BaseException:
             # Keep cleanup strategy consistent with timeout path

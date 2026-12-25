@@ -13,6 +13,7 @@ from collections.abc import Callable
 from unittest.mock import Mock
 
 import pytest
+import win32con
 
 from windows_mcp.desktop import service
 from windows_mcp.desktop.control_ledger import InputLedger
@@ -70,6 +71,8 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     owner.physical_mouse_down.return_value = False
     monkeypatch.setattr(service, "get_controller", lambda: owner)
     monkeypatch.setattr(service.uia, "GetVirtualScreenRect", lambda: SINGLE_MONITOR)
+    monkeypatch.setattr("win32api.MonitorFromPoint", lambda point, flags: 1)
+    monkeypatch.setattr(service.win32gui, "WindowFromPoint", lambda point: 0)
     monkeypatch.setattr(service.uia, "GetCursorPos", lambda: (100, 100))
     # Keep Type's focus checks off the real desktop's UIA tree.
     monkeypatch.setattr(service.uia, "GetFocusedControl", lambda: None)
@@ -106,8 +109,19 @@ def recorder(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> list[tuple[st
 
 @pytest.fixture
 def spanning_desktop(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> Desktop:
-    """The same Desktop on SPANNING_MONITORS."""
+    """Two 1920x1080 monitors with the left one raised by 200 pixels."""
+
+    def monitor_from_point(point: tuple[int, int], flags: int) -> int | None:
+        assert flags == win32con.MONITOR_DEFAULTTONULL
+        x, y = point
+        if -1920 <= x < 0 and -200 <= y < 880:
+            return 1
+        if 0 <= x < 1920 and 0 <= y < 1080:
+            return 2
+        return None
+
     monkeypatch.setattr(service.uia, "GetVirtualScreenRect", lambda: SPANNING_MONITORS)
+    monkeypatch.setattr("win32api.MonitorFromPoint", monitor_from_point)
     return desktop
 
 
@@ -187,6 +201,39 @@ def test_move_reaches_a_point_on_a_secondary_monitor(
     spanning_desktop.move((-1000, -100))
 
     assert recorder[-1] == ("SetCursorPos", (-1000, -100))
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("Click", {"loc": [100, -1]}),
+        ("Type", {"loc": [100, -1], "text": "hello"}),
+        ("Move", {"loc": [100, -1]}),
+        ("Scroll", {"loc": [100, -1]}),
+        ("Move", {"loc": [100, -1], "drag": True, "from_loc": [100, 0]}),
+        ("Move", {"loc": [100, 0], "drag": True, "from_loc": [100, -1]}),
+        ("MultiSelect", {"locs": [[100, 0], [100, -1]]}),
+        ("MultiEdit", {"locs": [[100, 0, "first"], [100, -1, "second"]]}),
+    ],
+)
+def test_tools_reject_a_gap_between_monitors_before_any_input(
+    spanning_desktop: Desktop, tool: str, arguments: dict[str, object]
+) -> None:
+    """The pixel above the primary monitor is inside the virtual screen but unreachable."""
+    with pytest.raises(ValueError, match=r"Coordinates \(100,-1\) are not on any monitor"):
+        asyncio.run(_tools(spanning_desktop)[tool](**arguments))
+
+
+def test_click_checks_the_monitor_under_the_point(
+    spanning_desktop: Desktop, recorder: list[tuple[str, tuple]]
+) -> None:
+    """The last row on the left monitor is 879. Row 880 exists only on the right."""
+    spanning_desktop.click((-1, 879))
+    with pytest.raises(ValueError, match=r"Coordinates \(-1,880\) are not on any monitor"):
+        spanning_desktop.click((-1, 880))
+    spanning_desktop.click((0, 880))
+
+    assert recorder == [("Click", (-1, 879)), ("Click", (0, 880))]
 
 
 def test_scroll_reaches_a_point_on_a_secondary_monitor(

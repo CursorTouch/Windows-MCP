@@ -1,6 +1,13 @@
 from datetime import datetime
 
-from windows_mcp.filesystem.views import File, Directory, format_size, MAX_READ_SIZE, MAX_RESULTS
+from windows_mcp.filesystem.views import (
+    File,
+    Directory,
+    format_size,
+    MAX_READ_CHARS,
+    MAX_READ_SIZE,
+    MAX_RESULTS,
+)
 
 
 class TestFormatSize:
@@ -20,12 +27,19 @@ class TestFormatSize:
 
     def test_gigabytes(self):
         assert format_size(1024 ** 3) == "1.0 GB"
+
+    def test_rounding_up_moves_to_next_unit(self):
+        assert format_size(1024 ** 2 - 1) == "1.0 MB"
+        assert format_size(1024 ** 3 - 1) == "1.0 GB"
         assert format_size(2 * 1024 ** 3) == "2.0 GB"
 
 
 class TestConstants:
     def test_max_read_size(self):
         assert MAX_READ_SIZE == 10 * 1024 * 1024
+
+    def test_max_read_chars(self):
+        assert MAX_READ_CHARS == 40_000
 
     def test_max_results(self):
         assert MAX_RESULTS == 500

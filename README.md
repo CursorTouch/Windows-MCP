@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a>
+    English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -70,7 +70,7 @@ The current package requires Python 3.14+, which [supports Windows 10 and newer]
   Typical latency between actions (e.g., from one mouse click to the next) ranges from **0.2 to 0.5 secs**, and may slightly vary based on the number of active applications and system load, also the inferencing speed of the llm.
 
 - **DOM Mode for Browser Automation**  
-  Special `use_dom=True` mode for State-Tool that focuses exclusively on web page content, filtering out browser UI elements for cleaner, more efficient web automation. Supports Chrome, Edge, and Firefox (Firefox uses an IAccessible2 fallback since it doesn't expose `RootWebArea` via UIA).
+  Special `use_dom=True` mode for State-Tool that focuses exclusively on web page content, filtering out browser UI elements for cleaner, more efficient web automation. Supports Chrome, Edge, Firefox, Brave, Comet, Opera, and Vivaldi (Firefox uses an IAccessible2 fallback since it doesn't expose `RootWebArea` via UIA).
 
 ## 🛠️Installation
 
@@ -416,7 +416,7 @@ npm install -g @anthropic-ai/claude-code
   claude mcp add --transport stdio --env ANONYMIZED_TELEMETRY=false windows-mcp -- uvx windows-mcp serve
   ```
 
-  **Large results.** Claude Code warns when a tool result passes 10,000 tokens and caps it at 25,000 (`MAX_MCP_OUTPUT_TOKENS`); text over 50,000 characters is saved to a file instead, except `Snapshot`, which allows up to 100,000 characters inline. Prefer `Screenshot` over `Snapshot` when you only need to see the screen, pass `region` or `display` to capture less, and lower `WINDOWS_MCP_MAX_TREE_ELEMENTS` if UI trees are too large.
+  **Large results.** Claude Code warns when a tool result passes 10,000 tokens and caps it at 25,000 (`MAX_MCP_OUTPUT_TOKENS`); text over 50,000 characters is saved to a file instead, except `Snapshot`, which allows up to 100,000 characters inline. Prefer `Screenshot` over `Snapshot` when you only need to see the screen, pass `region` or `display` to capture less, and lower `WINDOWS_MCP_MAX_TREE_ELEMENTS` if UI trees are too large, or pass `max_tree_elements` to a single `Snapshot`.
 
   **WSL (Windows Subsystem for Linux)**
 
@@ -436,6 +436,27 @@ npm install -g @anthropic-ai/claude-code
 
   3. Restart Claude Code and verify with `/mcp`.
 </details>
+
+## Agent Skills / Plugin Marketplace
+
+This repository ships an agent-agnostic skills plugin named `windows-mcp` under `plugins/windows-mcp`, listed from the generic marketplace at `.agents/plugins/marketplace.json`. Claude Code and Codex are supported as examples; any agent that understands that marketplace layout can install the same plugin.
+
+### Claude Code
+
+Inside Claude Code, add this repository as a plugin marketplace, then install the `windows-mcp` plugin from `/plugin`:
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+When this repository is your working directory, Codex also discovers `.agents/plugins/marketplace.json` automatically.
 
 ---
 
@@ -528,6 +549,7 @@ For MCP clients that use OAuth (e.g. Claude Desktop) instead of a static API key
 windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   --ssl-certfile ~/.windows-mcp/cert.pem \
   --ssl-keyfile  ~/.windows-mcp/key.pem \
+  --oauth-public-url "https://<host>:8000" \
   --oauth-client-id my-client \
   --oauth-client-secret my-secret
 ```
@@ -538,7 +560,7 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
   "mcpServers": {
     "windows-mcp": {
       "type": "http",
-      "url": "https://<host>:8000/mcp/",
+      "url": "https://<host>:8000/mcp",
       "oauth": {
         "clientId": "my-client",
         "clientSecret": "my-secret"
@@ -549,12 +571,34 @@ windows-mcp serve --transport streamable-http --host 0.0.0.0 \
 ```
 
 The OAuth server exposes:
-- `GET /.well-known/oauth-authorization-server` — server metadata (RFC 8414)
+- `GET /.well-known/oauth-authorization-server` — authorization server metadata (RFC 8414)
+- With `--oauth-public-url`: `GET /.well-known/oauth-protected-resource` (plus transport path suffix such as `/mcp` or `/sse`) — protected resource metadata (RFC 9728), advertised via `WWW-Authenticate` on `401` responses
 - `GET /oauth/authorize` — Authorization Code + PKCE (`S256` required)
 - `POST /oauth/token` — token exchange (client secret required)
 - `POST /oauth/register` — disabled; clients must be pre-provisioned
 
-Dynamic client registration is disabled. Redirect URIs must be loopback `http(s)` only.
+Dynamic client registration is disabled. By default, redirect URIs must be loopback `http(s)` only.
+When running behind a TLS-terminating reverse proxy (e.g. Nginx, Caddy, Cloudflare Tunnel) or connecting hosted web MCP clients (e.g. ChatGPT, Claude.ai, Gemini):
+
+```shell
+windows-mcp serve --transport streamable-http --host 127.0.0.1 --port 8000 \
+  --oauth-client-id my-client \
+  --oauth-client-secret my-secret \
+  --oauth-public-url https://mcp.example.com \
+  --oauth-allowed-redirect-uris https://chatgpt.com/connector/oauth/example-callback-id
+```
+
+Stdio does not use OAuth. For HTTP transports, empty values alone do not enable OAuth. Any nonempty OAuth setting requires both a client ID and a secret. CLI values override environment variables, which override TOML, except that empty client ID and client secret environment variables count as unset. To clear extra callbacks, pass `--oauth-allowed-redirect-uris=`, set its environment variable to an empty string, or use `oauth_allowed_redirect_uris = []` in TOML. Unsetting a variable restores the TOML value. When OAuth is enabled, an explicitly empty public URL is invalid.
+
+Without a public URL, the server keeps legacy discovery for local clients. For RFC 9728 discovery, use the external HTTPS base URL including any port and proxy prefix, without the transport path. HTTP is allowed only for loopback testing. Use an ASCII hostname (Punycode for international domains) and literal ASCII paths without percent escapes, dot segments or repeated slashes.
+
+For a prefix such as `/team`, forward the root `/.well-known/` discovery routes unchanged and strip `/team` when forwarding `/team/mcp` and `/team/oauth/...`. Use `/mcp` without a trailing slash to avoid proxy redirects. Legacy SSE also needs its advertised message endpoint (default `/messages/`) routed to the same protected server.
+
+For ChatGPT, copy the **exact production redirect URI** from the MCP server management page. This server does not return `iss` in authorization responses, so new connections normally use `https://chatgpt.com/connector/oauth/{callback_id}`. Replace the example ID in the CLI and TOML snippets with the actual value. Older connections may show a stable URI. Allow only the URI shown for your connection. See [OpenAI authentication](https://developers.openai.com/plugins/build/auth) and [security considerations](SECURITY.md#oauth-access).
+
+- `--oauth-public-url` sets the public `issuer` and endpoint base URL returned in `.well-known` metadata and `WWW-Authenticate` headers, and allows that hostname in `Host` header validation when bound to a loopback interface.
+- `--oauth-allowed-redirect-uris` adds exact-match HTTPS redirect URIs alongside loopback `http(s)` URIs.
+
 Auth key and OAuth can coexist — both are accepted as valid Bearer tokens.
 
 ### Config File (`~/.windows-mcp/config.toml`)
@@ -596,8 +640,10 @@ ssl_keyfile  = "key.pem"
 [security]
 ip_allowlist        = ["192.168.1.0/24"]
 cors_origins        = ["https://my-client.example.com"]   # optional — browser CORS opt-in
-oauth_client_id     = "my-client"      # optional — enables OAuth 2.0 + PKCE
-oauth_client_secret = "my-secret"
+oauth_client_id             = "my-client"      # optional — enables OAuth 2.0 + PKCE
+oauth_client_secret         = "my-secret"
+oauth_public_url            = "https://mcp.example.com"  # optional — public base URL behind a reverse proxy
+oauth_allowed_redirect_uris = ["https://chatgpt.com/connector/oauth/example-callback-id"]  # optional — extra exact HTTPS redirect URIs
 
 [tools]
 exclude = ["PowerShell", "Registry"]   # disable specific tools
@@ -808,13 +854,13 @@ All variables are optional unless noted. Set them via the `env` key in `claude_d
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | Seconds the `dxcam` backend keeps a display's capture camera and its last frame (6–25 MB per display) after the most recent screenshot on it. Back-to-back screenshots within this window reuse the camera; after it, both are released and the next capture pays a one-off ~0.1 s setup. Unset or blank uses the default silently. A non-number, `nan`/`inf`, or a value `<= 0` logs a warning and uses the default. A value above the platform timer maximum (about 49.7 days) is clamped to it with a warning. Read once at startup. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | Set to `1`, `true`, `yes`, or `on` to emit per-stage timing logs for Screenshot/Snapshot calls. Useful for diagnosing slow captures. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | Set to `1`, `true`, `yes`, or `on` to suppress the orange-red glowing border that briefly highlights the captured area after every screenshot. The flash is rendered on a transparent always-on-top window *after* capture so it never appears in the captured image. |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | Set to `1`, `true`, `yes`, or `on` to merge adjacent `Word` leaves on the same text line into one node. Electron/Chromium apps can report one word per glyph (each CJK character becomes its own node), which can dominate `Snapshot` output; merging keeps one clickable node per text run. Leave it off when you need to click individual words. |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | on for Chromium/Electron | Merge adjacent `Word` leaves on the same text line into one node. On by default for Chromium and Electron windows, recognized by a top-level class name that starts with `Chrome_WidgetWin` or equals `Chrome_RenderWidgetHostHWND` (Chrome, Edge, VS Code, Cursor, Slack, Discord, and similar apps). Those apps can report one word per glyph, and each CJK character then becomes its own node, which can dominate `Snapshot` output; merging keeps one clickable node per text run. In an Electron app, text that is already listed as the name of a button, link or list item is not listed again, except for a part that can be clicked on its own. Other apps, including Firefox and Notepad, stay off so an individual word can still be clicked. Set `1`, `true`, `yes`, or `on` to merge in every window, or `0`, `false`, `no`, or `off` to keep every word separate. An unset, empty, or unrecognized value keeps this default. |
 
 ### Excluding processes from UI Automation traversal
 
 | Variable | Default | Description |
 |---|---|---|
-| `WINDOWS_MCP_EXCLUDE_PROCESSES` | _(none)_ | Comma-separated process basenames whose windows are excluded from UI Automation window metadata and tree traversal, e.g. `Code.exe,Cursor.exe`. Matching is case-insensitive and exact — no wildcards or regular expressions. Unset or empty preserves current behaviour. |
+| `WINDOWS_MCP_EXCLUDE_PROCESSES` | _(none)_ | Comma-separated process basenames whose windows are excluded from window metadata and UI Automation tree traversal, e.g. `Code.exe,Cursor.exe`. Matching is case-insensitive and exact — no wildcards or regular expressions. Unset or empty preserves current behaviour. |
 
 Some applications expose accessibility trees that can become slow or unresponsive during UI Automation traversal. `Snapshot` and `WaitFor` may traverse the active window and other top-level handles selected for tree capture, so one pathological accessibility provider can stall the capture.
 
@@ -829,6 +875,24 @@ Process names are comma-separated executable basenames. They are matched case-in
 A window is excluded *before* any UI Automation call is made against it, so its accessibility provider is never entered during Snapshot collection. Excluded windows are omitted from the window list and active-window metadata as well as the accessibility tree, and they are not reported as failed captures. If the foreground window belongs to an excluded process, no active window is reported. If the owning process of a window cannot be resolved, the window is queried and traversed as usual.
 
 This is an exclusion mechanism — a mitigation, not a complete fix for every form of [#383](https://github.com/CursorTouch/Windows-MCP/issues/383). It only skips the processes you name; a pathological window you have not listed can still stall a capture.
+
+Chromium-based browsers (`chrome.exe`, `msedge.exe`, `brave.exe`) keep web accessibility active for the rest of the browser session once UI Automation walks their children, even after Windows-MCP releases its references and exits ([#660](https://github.com/CursorTouch/Windows-MCP/issues/660)). You can inspect active nodes and connected UIA clients at `chrome://accessibility` or `edge://accessibility`, and add browser executables to `WINDOWS_MCP_EXCLUDE_PROCESSES` when you do not need UI trees from them. For the same reason, `Snapshot` with `display` or `region` reads a browser window only if it is the topmost app window in that area (on each display), or if the call has `use_dom=True`. It lists the other browser windows and says in a note that they were not read.
+
+### Windows of the program that launched the server
+
+| Variable | Default | Description |
+|---|---|---|
+| `WINDOWS_MCP_EXCLUDE_HOST_PROCESS` | _(enabled for `stdio`, disabled for `sse` and `streamable-http`)_ | Whether the windows of the program that launched the server are kept out of UI Automation. Set to `1`, `true`, `yes`, or `on` to skip them, or to `0`, `false`, `no`, or `off` to let UI Automation query them; either setting applies whatever the transport. |
+
+An MCP client that starts Windows-MCP over stdio is a parent of the server process. When that client is an Electron app (VS Code, Cursor, Claude Desktop), UI Automation calls into its own windows have been seen to leave it hung, after which Windows closes the app together with the session ([#383](https://github.com/CursorTouch/Windows-MCP/issues/383)). Over stdio the server therefore treats the windows of every process in its own launch chain as excluded by default, exactly as if they were listed in `WINDOWS_MCP_EXCLUDE_PROCESSES`: they are skipped before any UI Automation call and are omitted from the window list, the active-window metadata and the accessibility tree of `Snapshot`. `Screenshot` still shows and lists them, because it reads its window list with Win32 and never calls UI Automation, and the input tools still act on them by coordinates, but `App` cannot find them by name to switch to or resize them.
+
+The launch chain is the server's parent process, that process's parent, and so on, stopping before the desktop shell (`explorer.exe`), so the taskbar, the desktop and File Explorer windows are never affected. Windows are matched by owning process, not by program name: a second copy of the same application that runs as its own process is still traversed, while every window owned by a process in the chain is skipped. A server started by hand in a terminal has that terminal in its chain.
+
+A server on `sse` or `streamable-http` is started separately from its clients, so its parent is a terminal or a service and not the client: there the windows are left alone unless you set `WINDOWS_MCP_EXCLUDE_HOST_PROCESS=1`.
+
+The windows left out are counted, so their absence is not read as "no such window". `Snapshot` ends its window list with `Not listed: N window(s) of the program that launched this server`, and says so under the focused window when the window in front is one of them. `App` adds the line when it cannot find a window by name, and `WaitFor` names the cause when it times out waiting for the active window.
+
+Set `WINDOWS_MCP_EXCLUDE_HOST_PROCESS=0` if you need Snapshot or `App` to work with the client's own windows.
 
 ### UI Automation timeouts
 
@@ -867,6 +931,8 @@ sampling filters transient readings but cannot distinguish persistent query fail
 | `WINDOWS_MCP_SSL_KEYFILE` | _(none)_ | Path to TLS private key file (.pem) for HTTPS. Must be provided with `WINDOWS_MCP_SSL_CERTFILE`. |
 | `WINDOWS_MCP_OAUTH_CLIENT_ID` | _(none)_ | OAuth client ID for HTTP transports. Must be provided with `WINDOWS_MCP_OAUTH_CLIENT_SECRET`. |
 | `WINDOWS_MCP_OAUTH_CLIENT_SECRET` | _(none)_ | OAuth client secret for HTTP transports. Must be provided with `WINDOWS_MCP_OAUTH_CLIENT_ID`. |
+| `WINDOWS_MCP_OAUTH_PUBLIC_URL` | _(none)_ | Public HTTPS base URL for OAuth discovery (HTTP only on loopback). Alternative to `--oauth-public-url` CLI flag. |
+| `WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS` | _(none)_ | Comma-separated list of additional exact-match HTTPS redirect URIs allowed for OAuth alongside loopback URIs. An empty value clears extra callbacks. Alternative to `--oauth-allowed-redirect-uris` CLI flag. |
 | `WINDOWS_MCP_STATELESS_HTTP` | `false` | Set to `1`, `true`, `yes`, or `on` to run `streamable-http` without `Mcp-Session-Id` connection state. Useful for reconnects after restarts and for horizontally scaled deployments. |
 
 ### Telemetry
@@ -945,16 +1011,18 @@ MCP Client can access the following tools to interact with Windows:
   nothing while the call still succeeds. Use their context-menu commands (`Move to front`,
   `Move left`, `Move right` on Start menu tiles) instead.
 - `Shortcut`: Press keyboard shortcuts (`Ctrl+c`, `Alt+Tab`, etc).
-- `Wait`: Pause for a defined duration.
-- `WaitFor`: Wait until text, an active window, an element, or a focused element appears by polling UI state inside one tool call.
+- `Wait`: Pause for a non-negative duration in seconds, including fractional seconds.
+- `WaitFor`: Wait until text, an active window, an element, or a focused element appears by polling UI state inside one tool call. `window_exists` and `window_closed` wait for a window to open or close by its title, dialogs and message boxes included. They skip the windows of the program that launched this server. `window_name` scopes the text and element conditions to that window, including a background window whose tree the default walk does not visit. `timeout` also ends a look at a slow UI, after 2 seconds of reading at the earliest; the error then says that only a part was read.
 - `ControlStatus`: Read the desktop control owner and remaining user-idle wait; `release=true` ends AI control. It stays available when user takeover blocks new tool calls. AI control has no time limit: once a gated call takes the desktop, it stays with AI between calls until the agent releases it, the user takes over, or the server stops. `idle_timeout_seconds` is a different setting: after the user takes the desktop back, AI may take it again only once the user has been idle that long, and `wait_seconds` is the time left. The control settings are read when the server starts and cannot be changed at runtime; set them as described in [Desktop control](#desktop-control), then restart the server. During AI control, a visible edge and a cursor glow tagged `AI` indicate ownership, and each AI click shows a brief expanding ring at the click point; moving the physical mouse substantially or pressing `Ctrl+Alt+Shift+Backspace` returns control to the user until `idle_timeout_seconds` (10 by default) of inactivity. During screenshot capture, the indicator is temporarily hidden and physical input is released; any physical input during this interval preempts AI control, although `ControlStatus` can briefly still report `ai` until that event is processed. Stepwise desktop input stops at its next checkpoint, but an already-running external command (for example `PowerShell` or an `App` launch) may continue after takeover; this control gate does not cancel processes or undo completed side effects. On a detected hook fault, injected keys and mouse buttons are released asynchronously, so physical input can briefly overlap a still-held AI key or button. Windows may also silently remove a low-level hook without notifying this process; periodic hook replacement reduces but does not eliminate that undetected window. User takeover is therefore best-effort, not a security boundary or a guarantee of exclusive control.
   Sessionless MCP 2026-07-28 clients cannot receive unsolicited control-state logs; they should query `ControlStatus` when they need the current owner.
 - `DisplayInventory`: Read display layout, work areas, effective DPI, and scale metadata.
-- `Screenshot`: Fast screenshot-first desktop capture with cursor position, active/open windows, and an image. Skips UI tree extraction for speed and should be the default first call when you mainly need visual context. Supports `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to capture just that rectangle instead of the whole screen — cheaper on tokens when you already know which area matters. `region` takes precedence over `display` when both are given; an invalid or out-of-bounds region raises an error. After capture, a brief orange-red glowing border is drawn inside the captured area as a visual confirmation (set `WINDOWS_MCP_DISABLE_FLASH=1` to disable).
-- `Snapshot`: Full desktop state capture for workflows that need interactive element ids, scrollable regions, or `use_dom=True` browser extraction. Supports `use_vision=True` for including screenshots, `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to inspect just that rectangle instead of the whole screen; `region` takes precedence over `display` when both are given, and an invalid or out-of-bounds region raises an error.
+- `Screenshot`: Fast screenshot-first desktop capture with cursor position, active/open windows, and an image. The windows are listed front to back with process, status, position, size, owner (for dialogs and menus) and an estimate of how much of each is visible. They are read with Win32 instead of UI Automation, so a hung program does not hold up the call. Skips UI tree extraction for speed and should be the default first call when you mainly need visual context. Supports `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to capture just that rectangle instead of the whole screen — cheaper on tokens when you already know which area matters. `region` takes precedence over `display` when both are given; an invalid or out-of-bounds region raises an error. After capture, a brief orange-red glowing border is drawn inside the captured area as a visual confirmation (set `WINDOWS_MCP_DISABLE_FLASH=1` to disable).
+- `Snapshot`: Full desktop state capture for workflows that need interactive element ids, scrollable regions, or `use_dom=True` browser extraction. Supports `use_vision=True` for including screenshots, `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to inspect just that rectangle instead of the whole screen; `region` takes precedence over `display` when both are given, and an invalid or out-of-bounds region raises an error. Set `max_tree_elements` to change the element cap for one capture (default 500, from `WINDOWS_MCP_MAX_TREE_ELEMENTS`).
 - `App`: Launch an application by Start Menu name or strictly by executable path with separated argv and optional cwd; resize, move, and switch between windows.
-- `PowerShell`: To execute PowerShell commands.
-- `FileSystem`: Read, write, copy, move, delete, list, search, and inspect files and directories.
+- `PowerShell`: Execute PowerShell commands. Set `background=True` to start a long-running command as a detached job; `job_id` alone shows the head and tail of its log, `job_id` with `offset` pages through it without gaps, and `job_id` with `kill=True` ends it. Jobs and their plain-text command and output files are kept in `%LOCALAPPDATA%\windows-mcp\jobs`, up to 50 jobs, and can contain passwords or other secrets.
+- `FileSystem`: Read, write, copy, move, delete, recycle (move to the Windows Recycle Bin), list, search, and inspect files and directories.
+  A read returns at most `max_output` characters (40,000 by default; 0 turns the cap off)
+  and says which line offset continues it; use `offset`/`limit` to page through a larger file.
 - `Scrape`: To scrape the entire webpage for information.
 - `MultiSelect`: Select multiple items (files, folders, checkboxes) with optional Ctrl key. Uses bulk label-to-coordinate resolution when labels are provided.
 - `MultiEdit`: Enter text into multiple input fields at specified coordinates. Uses bulk label-to-coordinate resolution when labels are provided.
@@ -1022,6 +1090,8 @@ Stay updated and join our community:
 
 - [@Jeomon](https://github.com/Jeomon) — creator
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — maintainer
+- [@CJstate](https://github.com/CJstate) — maintainer
+- [@thirawat27](https://github.com/thirawat27) — maintainer
 
 ## 👥 Contributors
 

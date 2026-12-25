@@ -458,13 +458,14 @@ class TestCapture:
         assert image.size == (800, 600)
         assert image.getbbox() is not None
 
-    def test_backend_exception_triggers_fallback(self, monkeypatch):
+    @pytest.mark.parametrize("error", [OSError("backend failure"), ModuleNotFoundError("cv2")])
+    def test_backend_exception_triggers_fallback(self, monkeypatch, error):
         """When an available backend's capture() raises, fall through to the next."""
         monkeypatch.setattr(screenshot, "dxcam", None)
 
         # Make mss available but its capture raises
         fake_mss = MagicMock()
-        fake_mss.mss.return_value.__enter__ = MagicMock(side_effect=OSError("mss broken"))
+        fake_mss.mss.return_value.__enter__ = MagicMock(side_effect=error)
         monkeypatch.setattr(screenshot, "mss", fake_mss)
 
         fake_img = Image.new("RGB", (1920, 1080), "white")

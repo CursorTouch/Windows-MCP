@@ -2,7 +2,7 @@
   <h1>🪟 Windows-MCP</h1>
 
   <p>
-    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | Français | <a href="README.ru.md">Русский</a>
+    <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.de.md">Deutsch</a> | Français | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.th.md">ไทย</a>
   </p>
 
   <a href="https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md">
@@ -439,6 +439,27 @@ npm install -g @anthropic-ai/claude-code
   3. Redémarrez Claude Code et vérifiez avec `/mcp`.
 </details>
 
+## Agent Skills / Plugin Marketplace
+
+Ce dépôt fournit un plugin de skills indépendant de l’agent nommé `windows-mcp` sous `plugins/windows-mcp`, répertorié depuis le marketplace générique `.agents/plugins/marketplace.json`. Claude Code et Codex sont des exemples pris en charge ; tout agent qui comprend cette structure de marketplace peut installer le même plugin.
+
+### Claude Code
+
+Dans Claude Code, ajoutez ce dépôt comme marketplace de plugins, puis installez le plugin `windows-mcp` depuis `/plugin` :
+
+```shell
+/plugin marketplace add CursorTouch/Windows-MCP
+```
+
+### Codex
+
+```shell
+codex plugin marketplace add CursorTouch/Windows-MCP
+codex plugin add windows-mcp@windows-mcp
+```
+
+Lorsque ce dépôt est votre répertoire de travail, Codex découvre aussi `.agents/plugins/marketplace.json` automatiquement.
+
 ---
 
 ## 🖥️ Exécution de Windows-MCP
@@ -815,7 +836,7 @@ Toutes les variables sont facultatives, sauf mention contraire. Définissez-les 
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | Nombre de secondes pendant lesquelles le back-end `dxcam` conserve la caméra de capture d'un écran et sa dernière image (6 à 25 Mo par écran) après la capture d'écran la plus récente sur celui-ci. Les captures successives dans cet intervalle réutilisent la caméra ; au-delà, les deux sont libérées et la capture suivante subit une initialisation ponctuelle d'environ 0,1 s. Une valeur non définie ou vide utilise silencieusement la valeur par défaut. Une valeur non numérique, `nan`/`inf` ou une valeur `<= 0` journalise un avertissement et utilise la valeur par défaut. Une valeur supérieure au maximum du minuteur de la plateforme (environ 49,7 jours) est ramenée à ce maximum avec un avertissement. Lue une seule fois au démarrage. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | Définissez `1`, `true`, `yes` ou `on` pour émettre des journaux de durée par étape pour les appels Screenshot/Snapshot. Utile pour diagnostiquer des captures lentes. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | Définissez `1`, `true`, `yes` ou `on` pour supprimer la bordure lumineuse rouge orangé qui met brièvement en évidence la zone capturée après chaque capture d'écran. Ce flash est dessiné dans une fenêtre transparente toujours au premier plan *après* la capture : il n'apparaît donc jamais dans l'image capturée. |
-| `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | Définissez `1`, `true`, `yes` ou `on` pour fusionner en un seul nœud les feuilles `Word` adjacentes situées sur la même ligne de texte. Les applications Electron/Chromium peuvent signaler un mot par glyphe (chaque caractère CJK devient son propre nœud), ce qui peut envahir la sortie de `Snapshot` ; la fusion conserve un seul nœud cliquable par segment de texte. Laissez-le désactivé si vous devez cliquer sur des mots individuels. |
+| `WINDOWS_MCP_MERGE_WORD_NODES` | activé pour Chromium/Electron | Fusionne en un seul nœud les feuilles `Word` adjacentes situées sur la même ligne de texte. Activé par défaut pour les fenêtres Chromium et Electron, reconnues par un nom de classe de premier niveau qui commence par `Chrome_WidgetWin` ou qui vaut `Chrome_RenderWidgetHostHWND` (Chrome, Edge, VS Code, Cursor, Slack, Discord et applications similaires). Ces applications peuvent signaler un mot par glyphe (chaque caractère CJK devient son propre nœud), ce qui peut envahir la sortie de `Snapshot` ; la fusion conserve un seul nœud cliquable par segment de texte. Les autres applications, dont Firefox et le Bloc-notes, restent désactivées afin de pouvoir cliquer sur un mot isolé. `1`, `true`, `yes` ou `on` fusionne dans toutes les fenêtres ; `0`, `false`, `no` ou `off` laisse chaque mot séparé. Une valeur absente, vide ou non reconnue conserve ce comportement par défaut. |
 
 ### Exclusion de processus du parcours UI Automation
 
@@ -963,6 +984,7 @@ Le client MCP peut accéder aux outils suivants pour interagir avec Windows :
 - `PowerShell` : exécuter des commandes PowerShell.
 - `FileSystem` : lire, écrire, copier, déplacer, supprimer, lister, rechercher et inspecter des fichiers et des dossiers.
 - `Scrape` : extraire les informations de toute une page web.
+  Une lecture renvoie au maximum `max_output` caractères (40 000 par défaut ; 0 désactive la limite) et indique l'offset de ligne qui la poursuit ; utilisez `offset`/`limit` pour parcourir un fichier plus volumineux par pages.
 - `MultiSelect` : sélectionner plusieurs éléments (fichiers, dossiers, cases à cocher), avec la touche Ctrl en option. Résout les labels en coordonnées en une seule fois lorsque des labels sont fournis.
 - `MultiEdit` : saisir du texte dans plusieurs champs de saisie aux coordonnées indiquées. Résout les labels en coordonnées en une seule fois lorsque des labels sont fournis.
 - `Clipboard` : lire ou définir le contenu du Presse-papiers Windows.
@@ -1028,6 +1050,8 @@ Restez informé et rejoignez notre communauté :
 
 - [@Jeomon](https://github.com/Jeomon) — créateur
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — mainteneur
+- [@CJstate](https://github.com/CJstate) — mainteneur
+- [@thirawat27](https://github.com/thirawat27) — mainteneur
 
 ## 👥 Contributeurs
 

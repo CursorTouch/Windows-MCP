@@ -13,6 +13,7 @@ This means that the code can be freely copied and distributed, and costs nothing
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -40,6 +41,11 @@ MAX_PATH = 260
 DEBUG_SEARCH_TIME = False
 DEBUG_EXIST_DISAPPEAR = False
 S_OK = 0
+
+logger = logging.getLogger(__name__)
+_MAX_SIBLING_WALK = 10_000
+_MAX_WORD_STEPS = 50_000
+_WORD_PROGRESS_CHECK_INTERVAL = 100
 
 IsPy38OrHigher = sys.version_info[:2] >= (3, 8)
 IsNT6orHigher = os.sys.getwindowsversion().major >= 6
@@ -339,14 +345,16 @@ class Control:
     @staticmethod
     def CreateControlFromElement(
         element: "ctypes.POINTER(IUIAutomationElement)",
+        useCache: bool = False,
     ) -> "Control" | None:
         """
         Create a concreate `Control` from a com type `IUIAutomationElement`.
         element: `ctypes.POINTER(IUIAutomationElement)`.
+        useCache: bool, take the control type from the element's cache instead of asking the application.
         Return a subclass of `Control`, an instance of the control's real type.
         """
         if element:
-            controlType = element.CurrentControlType
+            controlType = element.CachedControlType if useCache else element.CurrentControlType
             if controlType in ControlConstructors:
                 return ControlConstructors[controlType](element=element)
             else:
@@ -1237,7 +1245,9 @@ class Control:
         value = wordRange.GetAttributeValue(TextAttributeId.FontSizeAttribute)
         return float(value) if isinstance(value, (int, float)) else None
 
-    def _iter_word_ranges(self, textPattern) -> Generator[Tuple[str, "TextRange"], None, None]:
+    def _iter_word_ranges(
+        self, textPattern, outOfTime: Callable[[], bool] | None = None
+    ) -> Generator[Tuple[str, "TextRange"], None, None]:
         """
         Foundation for every word-level `TextPattern` feature (bounding boxes, attributes,
         selection): yields (word_text, word_range) for each word in the control's visible text.
@@ -1250,23 +1260,57 @@ class Control:
         The yielded `word_range` is a single mutable COM range reused across iterations (moved
         forward each time) -- callers must fully consume it (read text/rects/attributes) before
         requesting the next word, never retain it past that iteration.
+
+        outOfTime: Callable[[], bool], asked before each word. The walk ends when it returns True.
         """
         for visibleRange in textPattern.GetVisibleRanges():
             wordRange = visibleRange.Clone()
             wordRange.ExpandToEnclosingUnit(TextUnit.Word, waitTime=0)
-            while wordRange.CompareEndpoints(
-                TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
-            ) < 0:
+            checkpoint = None
+            for step in range(_MAX_WORD_STEPS):
+                if (
+                    wordRange.CompareEndpoints(
+                        TextPatternRangeEndpoint.Start, visibleRange, TextPatternRangeEndpoint.End
+                    )
+                    >= 0
+                ):
+                    break
+                if outOfTime is not None and outOfTime():
+                    return
                 text = wordRange.GetText(-1).strip()
                 if text:
                     yield text, wordRange
                 moved = wordRange.Move(TextUnit.Word, 1, waitTime=0)
-                if moved == 0:
+                if moved <= 0:
                     break
+                if (step + 1) % _WORD_PROGRESS_CHECK_INTERVAL == 0:
+                    if (
+                        checkpoint is not None
+                        and wordRange.CompareEndpoints(
+                            TextPatternRangeEndpoint.Start,
+                            checkpoint,
+                            TextPatternRangeEndpoint.Start,
+                        )
+                        <= 0
+                    ):
+                        logger.warning(
+                            "TextRange.Move stopped advancing in _iter_word_ranges after %d steps; aborting.",
+                            step + 1,
+                        )
+                        break
+                    checkpoint = wordRange.Clone()
+            else:
+                logger.warning(
+                    "Word step cap (%d) exceeded in _iter_word_ranges; aborting.",
+                    _MAX_WORD_STEPS,
+                )
 
-    def GetAllWordBoundingBoxes(self) -> List[Tuple[str, List[Rect]]] | None:
+    def GetAllWordBoundingBoxes(
+        self, outOfTime: Callable[[], bool] | None = None
+    ) -> List[Tuple[str, List[Rect]]] | None:
         """
         Return (word, bounding boxes) for every word in the control's visible text (via `TextPattern`).
+        outOfTime: Callable[[], bool], asked before each word. If it returns True, the rest is left out.
         Return List[Tuple[str, List[Rect]]] or None if the control has no `TextPattern`.
             Bounding boxes is usually a single `Rect`; more than one if the word wraps across lines.
             Boxes are vertically shrunk to the glyph's font-size (in place of the raw
@@ -1282,7 +1326,7 @@ class Control:
         doc_font_size = textPattern.DocumentRange.GetAttributeValue(TextAttributeId.FontSizeAttribute)
         uniform_font_size = doc_font_size if isinstance(doc_font_size, (int, float)) else None
         words: List[Tuple[str, List[Rect]]] = []
-        for text, wordRange in self._iter_word_ranges(textPattern):
+        for text, wordRange in self._iter_word_ranges(textPattern, outOfTime):
             rects = wordRange.GetBoundingRectangles()
             font_size = uniform_font_size
             if font_size is None:
@@ -1621,21 +1665,30 @@ class Control:
         """
         if not forward:
             prev = self
-            while True:
+            for _ in range(_MAX_SIBLING_WALK):
                 prev = prev.GetPreviousSiblingControl()
-                if prev:
-                    if condition(prev):
-                        return prev
-                else:
+                if not prev:
                     break
-        next_ = self
-        while True:
-            next_ = next_.GetNextSiblingControl()
-            if next_:
-                if condition(next_):
-                    return next_
+                if condition(prev):
+                    return prev
             else:
+                logger.warning(
+                    "Sibling walk cap (%d) exceeded in GetSiblingControl (previous).",
+                    _MAX_SIBLING_WALK,
+                )
+        next_ = self
+        for _ in range(_MAX_SIBLING_WALK):
+            next_ = next_.GetNextSiblingControl()
+            if not next_:
                 break
+            if condition(next_):
+                return next_
+        else:
+            logger.warning(
+                "Sibling walk cap (%d) exceeded in GetSiblingControl (next).",
+                _MAX_SIBLING_WALK,
+            )
+        return None
 
     def GetChildren(self) -> List["Control"]:
         """
@@ -1645,9 +1698,17 @@ class Control:
             return self._FindChildren()
         children = []
         child = self.GetFirstChildControl()
-        while child:
+        for _ in range(_MAX_SIBLING_WALK):
+            if not child:
+                break
             children.append(child)
             child = child.GetNextSiblingControl()
+        else:
+            if child:
+                logger.warning(
+                    "Sibling walk cap (%d) exceeded in GetChildren; truncating children.",
+                    _MAX_SIBLING_WALK,
+                )
         if not children and _ViewWalkerState.should_probe():
             # The RawViewWalker returns nothing for every element on some
             # configurations (observed on Windows ARM64 running x86-emulated
@@ -1982,9 +2043,10 @@ class Control:
         DoubleClick(10, 10): double click left+10, top+10.
         DoubleClick(-10, -10): double click right-10, bottom-10.
         """
-        x, y = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
-        Click(x, y, GetDoubleClickTime() * 1.0 / 2000)
-        Click(x, y, waitTime)
+        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
+        if point:
+            Click(point[0], point[1], GetDoubleClickTime() * 1.0 / 2000)
+            Click(point[0], point[1], waitTime)
 
     def DragDrop(
         self,

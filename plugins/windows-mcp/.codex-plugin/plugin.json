@@ -1,0 +1,46 @@
+{
+  "name": "windows-mcp",
+  "version": "0.9.1",
+  "description": "Skills and MCP packaging for Windows-MCP: automate Windows desktops with Screenshot, Snapshot, Click, Type, App, FileSystem, and related tools.",
+  "author": {
+    "name": "CursorTouch",
+    "url": "https://cursortouch.com/"
+  },
+  "homepage": "https://cursortouch.com/",
+  "repository": "https://github.com/CursorTouch/Windows-MCP",
+  "license": "MIT",
+  "keywords": [
+    "windows",
+    "mcp",
+    "desktop",
+    "automation",
+    "ui-automation",
+    "ai-agent"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Windows-MCP",
+    "shortDescription": "Automate Windows desktops through the Windows-MCP MCP server",
+    "longDescription": "Windows-MCP bridges AI agents and the Windows OS. This plugin packages skills for install, tool use, and troubleshooting, plus an MCP server entry that runs `uvx windows-mcp serve` (stdio). Prefer Screenshot for fast visual context; use Snapshot when you need UI element labels/ids, then Click/Type/Scroll/Move/Shortcut. Desktop control (relaxed by default) gates direct input while you use the machine; run in a VM or Windows Sandbox when possible.",
+    "developerName": "CursorTouch",
+    "category": "Coding",
+    "capabilities": [
+      "MCP",
+      "Skills",
+      "Desktop Automation"
+    ],
+    "websiteURL": "https://cursortouch.com/",
+    "defaultPrompt": [
+      "Take a Screenshot, then click the Start button with Click.",
+      "Launch Notepad with App mode=launch, Type Hello, save with FileSystem.",
+      "Configure Windows-MCP for my agent with uvx windows-mcp serve."
+    ],
+    "brandColor": "#584048",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png",
+    "screenshots": [
+      "./assets/screenshots/screenshot_1.png"
+    ]
+  }
+}
