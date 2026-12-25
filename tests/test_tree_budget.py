@@ -2,9 +2,11 @@ import pytest
 
 from windows_mcp.tree.budget import (
     DEFAULT_MAX_TREE_ELEMENTS,
+    DEFAULT_MAX_TREE_SECONDS,
     MAX_TREE_ELEMENTS_CEILING,
     TreeElementBudget,
     resolve_max_tree_elements,
+    resolve_max_tree_seconds,
 )
 
 
@@ -82,6 +84,25 @@ class TestResolveMaxTreeElements:
 
     def test_negative_falls_back_to_default(self):
         assert resolve_max_tree_elements({"WINDOWS_MCP_MAX_TREE_ELEMENTS": "-5"}) == DEFAULT_MAX_TREE_ELEMENTS
+
+
+class TestResolveMaxTreeSeconds:
+    @pytest.mark.parametrize("env", [{}, {"WINDOWS_MCP_MAX_TREE_SECONDS": "  "}])
+    def test_default_when_unset_or_blank(self, env, caplog):
+        assert resolve_max_tree_seconds(env) == DEFAULT_MAX_TREE_SECONDS
+        assert not caplog.records
+
+    @pytest.mark.parametrize(("value", "seconds"), [("90", 90), (" 2.5 ", 2.5), ("0", None)])
+    def test_valid_override(self, value, seconds):
+        assert resolve_max_tree_seconds({"WINDOWS_MCP_MAX_TREE_SECONDS": value}) == seconds
+
+    @pytest.mark.parametrize("value", ["soon", "-5", "nan", "inf"])
+    def test_invalid_value_is_logged_and_falls_back_to_default(self, value, caplog):
+        assert (
+            resolve_max_tree_seconds({"WINDOWS_MCP_MAX_TREE_SECONDS": value})
+            == DEFAULT_MAX_TREE_SECONDS
+        )
+        assert "WINDOWS_MCP_MAX_TREE_SECONDS" in caplog.text
 
 
 class TestPerCallOverride:

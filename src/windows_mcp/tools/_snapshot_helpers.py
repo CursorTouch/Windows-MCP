@@ -16,6 +16,7 @@ from windows_mcp.desktop.service import Desktop, Size
 from windows_mcp.desktop.utils import remove_private_use_chars, repair_surrogates
 from windows_mcp.desktop.views import DesktopState
 from windows_mcp.desktop.window_list import windows_to_string
+from windows_mcp.tree.budget import resolve_max_tree_seconds
 
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,7 @@ def capture_desktop_state(
 
     scale = _screenshot_scale()
     max_image_size = _max_image_size()
+    max_tree_seconds = resolve_max_tree_seconds()
     desktop_state = desktop.get_state(
         use_vision=use_vision,
         use_dom=use_dom,
@@ -186,6 +188,7 @@ def capture_desktop_state(
         # Labels number the elements a capture lists. Without the UI tree it lists none,
         # so the labels of the last Snapshot that did stay valid.
         update_labels=use_ui_tree,
+        tree_deadline=time.monotonic() + max_tree_seconds if max_tree_seconds else None,
         max_tree_elements=max_tree_elements,
     )
     _log_capped_scale(scale, desktop_state, max_image_size)
