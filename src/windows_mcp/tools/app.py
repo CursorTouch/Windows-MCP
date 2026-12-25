@@ -58,9 +58,9 @@ def _launch_executable(
         # and a PYTHONHOME that uv has set for the server breaks every other Python (#350).
         env=_prepare_env(),
         shell=False,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        # A console program gets a window of its own, as from the Start Menu. Otherwise it shares
+        # the server's console, which is usually hidden, and writes into the MCP pipes.
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
         close_fds=True,
     )
     return json.dumps(

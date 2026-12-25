@@ -41,6 +41,23 @@ class FakeDesktop:
         return "legacy app result"
 
 
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen]:
+    """The programs that App starts, with their console window hidden during the tests."""
+    processes: list[subprocess.Popen] = []
+    real_popen = subprocess.Popen
+
+    def popen(*args: object, **kwargs: object) -> subprocess.Popen:
+        hidden = subprocess.STARTUPINFO(
+            dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE
+        )
+        processes.append(real_popen(*args, **kwargs, startupinfo=hidden))
+        return processes[-1]
+
+    monkeypatch.setattr(app.subprocess, "Popen", popen)
+    return processes
+
+
 def _mcp(desktop: FakeDesktop | None = None) -> FakeMCP:
     mcp = FakeMCP()
     resolved_desktop = desktop or FakeDesktop()
@@ -99,9 +116,7 @@ def test_launch_executable_preserves_argv_and_uses_no_shell(
             "cwd": str(cwd.resolve()),
             "env": {"NAME": "value"},
             "shell": False,
-            "stdin": app.subprocess.DEVNULL,
-            "stdout": app.subprocess.DEVNULL,
-            "stderr": app.subprocess.DEVNULL,
+            "creationflags": subprocess.CREATE_NEW_CONSOLE,
             "close_fds": True,
         }
     ]
@@ -140,18 +155,11 @@ def test_launch_executable_accepts_json_string_args(
 def test_launch_executable_drops_the_python_home_of_the_server(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    started: list[subprocess.Popen],
 ) -> None:
     # uv can set it for the server (#350), and any other Python ends at once with it.
     monkeypatch.setenv("PYTHONHOME", str(tmp_path / "server"))
     done = tmp_path / "done.txt"
-    processes: list[subprocess.Popen] = []
-
-    def popen(*args: object, **kwargs: object) -> subprocess.Popen:
-        processes.append(real_popen(*args, **kwargs))
-        return processes[-1]
-
-    real_popen = subprocess.Popen
-    monkeypatch.setattr(app.subprocess, "Popen", popen)
 
     asyncio.run(
         _mcp().tools["App"](
@@ -161,8 +169,48 @@ def test_launch_executable_drops_the_python_home_of_the_server(
         )
     )
 
-    assert processes[0].wait(timeout=60) == 0
+    assert started[0].wait(timeout=60) == 0
     assert done.exists()
+
+
+def test_launch_executable_gives_a_console_program_a_console_of_its_own(
+    tmp_path: Path,
+    started: list[subprocess.Popen],
+) -> None:
+    # With DEVNULL as its input, cmd.exe or a script that asks a question ended at once.
+    # The input and output of the server itself are the MCP connection.
+    report = tmp_path / "report.json"
+    script = tmp_path / "console_program.py"
+    script.write_text(
+        """
+import ctypes, json, sys
+from ctypes import wintypes
+
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.GetStdHandle.restype = wintypes.HANDLE
+kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.LPDWORD]
+
+def is_console(handle):
+    return bool(kernel32.GetConsoleMode(kernel32.GetStdHandle(handle), wintypes.DWORD()))
+
+programs = kernel32.GetConsoleProcessList((wintypes.DWORD * 8)(), 8)
+with open(sys.argv[1], "w") as file:
+    json.dump({"input": is_console(-10), "output": is_console(-11), "programs": programs}, file)
+""",
+        encoding="utf-8",
+    )
+
+    asyncio.run(
+        _mcp().tools["App"](
+            mode="launch_executable",
+            # Not the launcher in a virtual environment: it would be a second program in there.
+            executable=getattr(sys, "_base_executable", sys.executable),
+            args=[str(script), str(report)],
+        )
+    )
+
+    assert started[0].wait(timeout=60) == 0
+    assert json.loads(report.read_text()) == {"input": True, "output": True, "programs": 1}
 
 
 @pytest.mark.parametrize("folder", ["%WinMcpApps%", "$env:WinMcpApps"])
