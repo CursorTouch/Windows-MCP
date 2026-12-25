@@ -1694,6 +1694,7 @@ name = "windows-mcp"
 version = "0.9.1"
 source = { editable = "." }
 dependencies = [
+    { name = "aiofile", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'" },
     { name = "click" },
     { name = "comtypes" },
     { name = "dxcam" },
@@ -1722,6 +1723,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiofile", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'", specifier = "<3.14" },
     { name = "click", specifier = ">=8.2.1" },
     { name = "comtypes", specifier = ">=1.4.15" },
     { name = "dxcam", specifier = ">=0.3.0" },
