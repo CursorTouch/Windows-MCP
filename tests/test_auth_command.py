@@ -86,6 +86,18 @@ def test_auth_prints_a_client_url_for_the_bind_host(
     assert f'"url": "{url}"' in result.output
 
 
+def test_auth_force_prints_an_https_url_when_the_config_has_tls(config_dir: Path) -> None:
+    (config_dir / "config.toml").write_text(
+        '[server]\nauth_key = "old"\nssl_certfile = "cert.pem"\nssl_keyfile = "key.pem"\n',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["auth", "--force", "--transport", "streamable-http"])
+
+    assert result.exit_code == 0, result.output
+    assert '"url": "https://127.0.0.1:8000/mcp/"' in result.output
+
+
 @pytest.mark.parametrize("host", ["0.0.0.0", "::"])
 def test_auth_still_saves_the_wildcard_host_to_bind(config_dir: Path, host: str) -> None:
     result = CliRunner().invoke(main, ["auth", "--host", host])

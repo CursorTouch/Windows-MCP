@@ -1549,7 +1549,8 @@ def auth(transport: str, host: str, port: int, with_tls: bool, force: bool) -> N
         )
         return
 
-    scheme = "https" if with_tls else "http"
+    # The config keeps the certificate of an earlier --with-tls, so serve still uses it.
+    scheme = "https" if cfg.server.ssl_certfile and cfg.server.ssl_keyfile else "http"
     url_host = _client_host(host)
     mcp_url = f"{scheme}://{url_host}:{port}/mcp/"
     sse_url = f"{scheme}://{url_host}:{port}/sse"
