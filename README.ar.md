@@ -941,6 +941,8 @@ Get-StartApps | Select-Object Name, AppID
 
 - [@Jeomon](https://github.com/Jeomon) — المنشئ
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — مشرف
+- [@CJstate](https://github.com/CJstate) — مشرف
+- [@thirawat27](https://github.com/thirawat27) — مشرف
 
 ## 👥 المساهمون
 
