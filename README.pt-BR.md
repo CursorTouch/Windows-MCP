@@ -1049,6 +1049,8 @@ Fique por dentro das novidades e participe da nossa comunidade:
 
 - [@Jeomon](https://github.com/Jeomon) — criador
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — mantenedor
+- [@CJstate](https://github.com/CJstate) — mantenedor
+- [@thirawat27](https://github.com/thirawat27) — mantenedor
 
 ## 👥 Colaboradores
 

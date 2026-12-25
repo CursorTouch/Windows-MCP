@@ -1048,6 +1048,8 @@ Bleiben Sie auf dem Laufenden und treten Sie unserer Community bei:
 
 - [@Jeomon](https://github.com/Jeomon) — Ersteller
 - [@tanishqbaweja](https://github.com/tanishqbaweja) — Maintainer
+- [@CJstate](https://github.com/CJstate) — Maintainer
+- [@thirawat27](https://github.com/thirawat27) — Maintainer
 
 ## 👥 Mitwirkende
 
