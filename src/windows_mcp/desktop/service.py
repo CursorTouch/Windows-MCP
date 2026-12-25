@@ -1613,8 +1613,7 @@ class Desktop:
         instead of the field (#655), so the field reads back empty although
         nothing was lost. Only TSF-based editors (Notepad, Word, WinUI text
         boxes) implement IUIAutomationTextEditPattern: Chromium and classic Edit
-        controls answer False, where a pending composition goes unreported
-        rather than guessed at.
+        controls answer False, and _read_back goes by the keyboard layout there.
         """
         if control is None:
             return False
@@ -1624,6 +1623,18 @@ class Desktop:
         except Exception:
             return False
 
+    #: Primary language IDs of Chinese, Japanese and Korean, whose layouts are IMEs.
+    _IME_LANGUAGES = frozenset({0x04, 0x11, 0x12})
+
+    def _ime_layout_active(self) -> bool:
+        """Whether the foreground window types through a Chinese, Japanese or Korean layout."""
+        try:
+            thread = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())[0]
+            # The low word of the layout handle is a language ID; its low 10 bits
+            # are the primary language.
+            return win32api.GetKeyboardLayout(thread) & 0x3FF in self._IME_LANGUAGES
+        except Exception:
+            return False
     def _read_back(
         self, control, text: str, clear: bool, has_control_chars: bool
     ) -> tuple[str, bool]:
@@ -1687,6 +1698,14 @@ class Desktop:
                     " An IME composition may be pending: the keys went to the IME's"
                     " candidate window, not the field. Switch the IME to English mode,"
                     " or type 20 or more characters, then try again."
+                )
+            elif self._ime_layout_active():
+                # The Run dialog of #655 is a classic Edit control, which cannot say
+                # whether a composition is pending, so go by the keyboard layout.
+                note += (
+                    " The keyboard layout is Chinese, Japanese or Korean: its input method"
+                    " editor (IME) can hold the typed keys back. Switch it to English mode"
+                    " and try again."
                 )
             return note, False
         if clear and value != text:

@@ -109,6 +109,8 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     instance = Desktop.__new__(Desktop)
     instance.desktop_state = None
     monkeypatch.setattr(service, "sleep", lambda seconds: None)
+    # The real keyboard layout of the machine running the tests must not decide a message.
+    monkeypatch.setattr(instance, "_ime_layout_active", lambda: False)
     monkeypatch.setattr(service.uia, "GetVirtualScreenRect", lambda: SINGLE_MONITOR)
     for name in ("Click", "RightClick", "MiddleClick", "SetCursorPos"):
         monkeypatch.setattr(service.uia, name, lambda *args, **kwargs: None)
@@ -426,6 +428,97 @@ def test_a_field_that_changes_the_text_around_it_does_not_fail(
 
     assert f"reads back '{read_back}'" in note
     assert keys[-1] == "{Enter}"
+
+
+def test_a_failed_type_under_a_cjk_layout_points_at_the_ime(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    # #655: the Run dialog is a classic Edit control, which cannot report a pending
+    # composition, so the hint goes by the keyboard layout.
+    monkeypatch.setattr(desktop, "_ime_layout_active", lambda: True)
+    focus(FakeField("", on_type=lambda key: ""))
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.type(loc=(100, 100), text="notepad")
+
+    assert str(error.value) == (
+        "The typed text did not arrive: the field reads back ''."
+        " The keyboard layout is Chinese, Japanese or Korean: its input method"
+        " editor (IME) can hold the typed keys back. Switch it to English mode"
+        " and try again."
+    )
+
+
+def test_a_failed_type_under_another_layout_does_not_mention_the_ime(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    focus(FakeField("", on_type=lambda key: ""))
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.type(loc=(100, 100), text="notepad")
+
+    assert str(error.value) == "The typed text did not arrive: the field reads back ''."
+
+
+def test_a_landed_type_under_a_cjk_layout_does_not_mention_the_ime(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    monkeypatch.setattr(desktop, "_ime_layout_active", lambda: True)
+    focus(FakeField(""))
+
+    assert "IME" not in desktop.type(loc=(100, 100), text="notepad")
+
+
+def test_a_detected_composition_is_named_once_under_a_cjk_layout(
+    monkeypatch: pytest.MonkeyPatch, desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    # The detected composition is the more exact message, so the layout hint stays out.
+    monkeypatch.setattr(desktop, "_ime_layout_active", lambda: True)
+    focus(FakeField("", on_type=lambda key: "", composition="no't"))
+
+    with pytest.raises(RuntimeError) as error:
+        desktop.type(loc=(100, 100), text="notepad")
+
+    assert "An IME composition may be pending" in str(error.value)
+    assert "keyboard layout" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        (0x08040804, True),  # Chinese (Simplified, China)
+        (0x04040404, True),  # Chinese (Traditional, Taiwan)
+        (0x04110411, True),  # Japanese
+        (0x04120412, True),  # Korean
+        (-0x1FEFF7FC, True),  # an IME handle (0xE0100804) as the signed value pywin32 returns
+        (0x04090409, False),  # English (United States)
+        (0x04070407, False),  # German
+        (0x041E041E, False),  # Thai
+    ],
+)
+def test_ime_layout_is_read_from_the_foreground_window(
+    monkeypatch: pytest.MonkeyPatch, layout: int, expected: bool
+) -> None:
+    threads: list[int] = []
+    monkeypatch.setattr(service.win32gui, "GetForegroundWindow", lambda: 1234)
+    monkeypatch.setattr(service.win32process, "GetWindowThreadProcessId", lambda hwnd: (77, 99))
+    monkeypatch.setattr(
+        service.win32api, "GetKeyboardLayout", lambda thread: threads.append(thread) or layout
+    )
+
+    assert Desktop.__new__(Desktop)._ime_layout_active() is expected
+    assert threads == [77]
+
+
+def test_ime_layout_that_cannot_be_read_counts_as_not_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*args: object) -> int:
+        raise OSError("no foreground window")
+
+    monkeypatch.setattr(service.win32gui, "GetForegroundWindow", fail)
+
+    assert Desktop.__new__(Desktop)._ime_layout_active() is False
 
 
 def _separated(after: dict[int, str], replace: dict[int, str] | None = None):
