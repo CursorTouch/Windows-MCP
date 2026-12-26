@@ -414,7 +414,11 @@ class _Walker:
         role_label = role_name(role)
         name = _acc_name(iacc)
 
-        if role_int == ROLE_TEXT and state & STATE_SYSTEM_FOCUSABLE:
+        if (
+            role_int == ROLE_TEXT
+            and (state & STATE_SYSTEM_FOCUSABLE)
+            and not (state & STATE_SYSTEM_UNAVAILABLE)
+        ):
             self._add_text_field(iacc, name, state, location)
             return
 
