@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit, urlunsplit
 
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
@@ -23,6 +24,10 @@ AUDIT_LOG_ENV = "WINDOWS_MCP_AUDIT_LOG"
 
 # Free-text arguments that may carry typed text, file content or commands.
 REDACTED_KEYS = frozenset({"text", "content", "value", "command", "message"})
+# URL arguments: the query string and fragment often carry tokens or signed links.
+URL_KEYS = frozenset({"url"})
+# List arguments that clients may also send as a JSON string (Claude Desktop workaround).
+JSON_LIST_KEYS = frozenset({"labels", "locs", "args"})
 MAX_VALUE_LENGTH = 200
 
 
@@ -51,19 +56,52 @@ def _mask_nested(value: Any) -> Any:
     return f"<{type(value).__name__}>"
 
 
+def _redact_url(value: str) -> str:
+    """Keep scheme, host and path of *value*; replace its query string and fragment."""
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return f"<redacted {len(value)} chars>"
+    if not parts.query and not parts.fragment:
+        return _truncate(value)
+    query = "<redacted query>" if parts.query else ""
+    fragment = "<redacted fragment>" if parts.fragment else ""
+    return _truncate(urlunsplit((parts.scheme, parts.netloc, parts.path, query, fragment)))
+
+
+def _parse_json_list(value: str) -> list[Any] | dict[str, Any] | None:
+    """Parse *value* as a JSON list or object, or return None when it is neither."""
+    try:
+        parsed = json.loads(value)
+    except ValueError, RecursionError:
+        return None
+    return parsed if isinstance(parsed, list | dict) else None
+
+
 def redact_arguments(arguments: dict[str, Any] | None) -> dict[str, Any]:
     """Return a loggable copy of tool *arguments*.
 
     Values of ``REDACTED_KEYS`` become ``<redacted N chars>``; strings nested in
-    lists or dicts (MultiEdit text, App args) are masked the same way; other
-    strings are truncated to ``MAX_VALUE_LENGTH`` characters.
+    lists or dicts (MultiEdit text, App args) are masked the same way. ``url``
+    keeps scheme, host and path, while its query string and fragment are replaced.
+    ``labels``, ``locs`` and ``args`` sent as a JSON string are parsed first and
+    masked like lists; when such a string is not valid JSON it is hidden entirely.
+    Other strings are truncated to ``MAX_VALUE_LENGTH`` characters.
     """
     out: dict[str, Any] = {}
     for key, value in (arguments or {}).items():
+        lowered = key.lower()
         if value is None or isinstance(value, bool | int | float):
             out[key] = value
-        elif key.lower() in REDACTED_KEYS:
+        elif lowered in REDACTED_KEYS:
             out[key] = f"<redacted {len(str(value))} chars>"
+        elif isinstance(value, str) and lowered in URL_KEYS:
+            out[key] = _redact_url(value)
+        elif isinstance(value, str) and lowered in JSON_LIST_KEYS:
+            parsed = _parse_json_list(value)
+            out[key] = (
+                _mask_nested(parsed) if parsed is not None else f"<redacted {len(value)} chars>"
+            )
         elif isinstance(value, str):
             out[key] = _truncate(value)
         else:
@@ -87,7 +125,8 @@ class AuditLogMiddleware(Middleware):
                 result = "error"
             return response
         except Exception as exc:
-            result, error = "error", f"{type(exc).__name__}: {_truncate(str(exc))}"
+            # Only the type: exception messages can quote the arguments.
+            result, error = "error", type(exc).__name__
             raise
         except BaseException:
             result = "cancelled"

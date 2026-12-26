@@ -27,6 +27,10 @@ def _server(path) -> FastMCP:
     def fail(path: str) -> str:
         raise ToolError("boom")
 
+    @mcp.tool(name="MultiEdit")
+    def multi_edit(labels: list[list] | str | None = None) -> str:
+        raise ValueError(f"Invalid label id in item: {labels}")
+
     return mcp
 
 
@@ -67,7 +71,9 @@ async def test_failed_call_is_logged_and_error_still_raised(tmp_path):
 
     (row,) = _rows(log)
     assert row["tool"] == "Fail" and row["result"] == "error"
-    assert "boom" in row["error"]
+    # Only the exception type is logged: messages can quote the arguments.
+    assert row["error"] == "ToolError"
+    assert "boom" not in log.read_text(encoding="utf-8")
     assert row["arguments"] == {"path": "C:/x.txt"}
 
 
@@ -112,6 +118,69 @@ def test_redact_arguments():
     assert out["args"] == ["<redacted 7 chars>", "<redacted 3 chars>"]
     assert out["clear"] is True and out["text"] is None
     assert redact_arguments(None) == {}
+
+
+async def test_error_message_quoting_arguments_is_not_logged(tmp_path):
+    log = tmp_path / "audit.jsonl"
+    with pytest.raises(Exception, match="Invalid label id"):
+        await _server(log).call_tool("MultiEdit", {"labels": [[1, "hunter2"]]})
+
+    (row,) = _rows(log)
+    assert row["result"] == "error"
+    # FastMCP wraps the ValueError raised by the tool in a ToolError.
+    assert row["error"] == "ToolError"
+    assert "hunter2" not in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://example.com/page?api_key=hunter2&sig=abc",
+            "https://example.com/page?<redacted query>",
+        ),
+        (
+            "https://example.com/page#access_token=hunter2",
+            "https://example.com/page#<redacted fragment>",
+        ),
+        (
+            "https://example.com/page?sig=hunter2#section",
+            "https://example.com/page?<redacted query>#<redacted fragment>",
+        ),
+        ("https://example.com/page", "https://example.com/page"),
+    ],
+)
+def test_url_query_and_fragment_are_redacted(url, expected):
+    out = redact_arguments({"url": url})
+    assert out["url"] == expected
+    assert "hunter2" not in json.dumps(out)
+
+
+def test_lists_sent_as_json_strings_are_redacted():
+    out = redact_arguments(
+        {
+            "labels": '[[1,"hunter2"]]',
+            "args": '["--token","hunter2"]',
+            "locs": '[[640, 410, "hunter2"]]',
+            "text": "hunter2",
+        }
+    )
+    assert out["labels"] == [[1, "<redacted 7 chars>"]]
+    assert out["args"] == ["<redacted 7 chars>", "<redacted 7 chars>"]
+    assert out["locs"] == [[640, 410, "<redacted 7 chars>"]]
+    assert "hunter2" not in json.dumps(out)
+
+
+@pytest.mark.parametrize("key", ["labels", "locs", "args", "Labels"])
+def test_invalid_json_list_strings_are_hidden(key):
+    out = redact_arguments({key: '[[1,"hunter2"]'})
+    assert out[key] == "<redacted 14 chars>"
+    assert "hunter2" not in json.dumps(out)
+
+
+def test_json_scalar_list_strings_are_hidden():
+    # A JSON string or number is not a list: hide it rather than log it.
+    assert redact_arguments({"args": '"hunter2"'}) == {"args": "<redacted 9 chars>"}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="_build_mcp imports the Windows tools")
