@@ -361,6 +361,22 @@ startup_timeout_sec=60
 </details>
 
 <details>
+  <summary>Install in AtomCode</summary>
+
+  Add the published stdio server from a Windows terminal:
+
+  ```shell
+  atomcode mcp add --global windows-mcp -- uvx windows-mcp serve
+  ```
+
+  This writes to `%USERPROFILE%\.atomcode\mcp.json`. Without `--global`, the server goes into the current project's `.mcp.json` and stays off until you run `/mcp trust` in AtomCode.
+
+  *Note: AtomCode waits 30 seconds for a server to start by default, and the first `uvx` launch downloads dependencies. If the server times out, add `"timeout_ms": 120000` to its entry in `mcp.json` and restart AtomCode.*
+
+  See [AtomCode](https://github.com/atomgit-atomcode/atomcode) for installation.
+</details>
+
+<details>
   <summary>Install in Claude Code</summary>
 
   1. Install [Claude Code](https://code.claude.com/docs/en/setup):
