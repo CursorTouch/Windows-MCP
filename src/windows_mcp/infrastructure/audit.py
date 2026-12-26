@@ -24,10 +24,14 @@ AUDIT_LOG_ENV = "WINDOWS_MCP_AUDIT_LOG"
 
 # Free-text arguments that may carry typed text, file content or commands.
 REDACTED_KEYS = frozenset({"text", "content", "value", "command", "message"})
-# URL arguments: the query string and fragment often carry tokens or signed links.
+# URL arguments: credentials, the query string and the fragment often carry secrets.
 URL_KEYS = frozenset({"url"})
 # List arguments that clients may also send as a JSON string (Claude Desktop workaround).
 JSON_LIST_KEYS = frozenset({"labels", "locs", "args"})
+# MultiEdit entries and how many leading items are positions, not typed text:
+# locs is [x, y, text] and labels is [label, text]. MultiSelect uses the same keys for
+# coordinates ([x, y]) and plain label ids, which hold no typed text and stay visible.
+TEXT_ENTRY_POSITIONS = {"locs": 2, "labels": 1}
 MAX_VALUE_LENGTH = 200
 
 
@@ -56,17 +60,63 @@ def _mask_nested(value: Any) -> Any:
     return f"<{type(value).__name__}>"
 
 
+def _mask_text(value: Any) -> Any:
+    """Hide one typed text, keeping its length when it is a string."""
+    if isinstance(value, str):
+        return f"<redacted {len(value)} chars>"
+    return "<redacted>"
+
+
+def _mask_entry_text(entry: list[Any] | tuple[Any, ...], positions: int) -> list[Any]:
+    """Mask one MultiEdit entry: keep its *positions* leading items, hide the rest."""
+    return [
+        _mask_nested(item) if index < positions else _mask_text(item)
+        for index, item in enumerate(entry)
+    ]
+
+
+def _mask_text_entries(value: Any, positions: int) -> Any:
+    """Mask *value* like `_mask_nested`, and also hide unquoted text in MultiEdit entries.
+
+    A MultiEdit entry is a list with more than *positions* items (``locs`` is
+    [x, y, text], ``labels`` is [label, text]); the items after the positions are typed
+    text, so a number sent there (for example a PIN) is replaced as well. MultiSelect
+    sends coordinates as [x, y] in ``locs`` and plain ids in ``labels``; those lists hold
+    no typed text and stay visible.
+    """
+    if isinstance(value, dict):
+        return {str(k): _mask_text_entries(v, positions) for k, v in value.items()}
+    if not isinstance(value, list | tuple):
+        return _mask_nested(value)
+    if not any(isinstance(item, list | tuple | dict) for item in value):
+        if positions == 1:
+            # A flat list of ids (MultiSelect labels), not a list of [label, text] entries.
+            return _mask_nested(value)
+        if len(value) > positions:
+            # A single [x, y, text] entry sent without the outer list.
+            return _mask_entry_text(value, positions)
+    masked = []
+    for item in value:
+        if isinstance(item, list | tuple) and len(item) > positions:
+            masked.append(_mask_entry_text(item, positions))
+        else:
+            masked.append(_mask_text_entries(item, positions))
+    return masked
+
+
 def _redact_url(value: str) -> str:
-    """Keep scheme, host and path of *value*; replace its query string and fragment."""
+    """Keep scheme, host and path of *value*; replace credentials, query string and fragment."""
     try:
         parts = urlsplit(value)
     except ValueError:
         return f"<redacted {len(value)} chars>"
-    if not parts.query and not parts.fragment:
+    login, _, host = parts.netloc.rpartition("@")
+    if not login and not parts.query and not parts.fragment:
         return _truncate(value)
+    netloc = f"<redacted login>@{host}" if login else host
     query = "<redacted query>" if parts.query else ""
     fragment = "<redacted fragment>" if parts.fragment else ""
-    return _truncate(urlunsplit((parts.scheme, parts.netloc, parts.path, query, fragment)))
+    return _truncate(urlunsplit((parts.scheme, netloc, parts.path, query, fragment)))
 
 
 def _parse_json_list(value: str) -> list[Any] | dict[str, Any] | None:
@@ -83,9 +133,11 @@ def redact_arguments(arguments: dict[str, Any] | None) -> dict[str, Any]:
 
     Values of ``REDACTED_KEYS`` become ``<redacted N chars>``; strings nested in
     lists or dicts (MultiEdit text, App args) are masked the same way. ``url``
-    keeps scheme, host and path, while its query string and fragment are replaced.
-    ``labels``, ``locs`` and ``args`` sent as a JSON string are parsed first and
-    masked like lists; when such a string is not valid JSON it is hidden entirely.
+    keeps scheme, host and path, while credentials, query string and fragment are
+    replaced. ``labels``, ``locs`` and ``args`` sent as a JSON string are parsed first
+    and masked like lists; when such a string is not valid JSON it is hidden entirely.
+    In MultiEdit ``locs`` ([x, y, text]) and ``labels`` ([label, text]) the typed text
+    is hidden even when it is an unquoted number.
     Other strings are truncated to ``MAX_VALUE_LENGTH`` characters.
     """
     out: dict[str, Any] = {}
@@ -99,11 +151,16 @@ def redact_arguments(arguments: dict[str, Any] | None) -> dict[str, Any]:
             out[key] = _redact_url(value)
         elif isinstance(value, str) and lowered in JSON_LIST_KEYS:
             parsed = _parse_json_list(value)
-            out[key] = (
-                _mask_nested(parsed) if parsed is not None else f"<redacted {len(value)} chars>"
-            )
+            if parsed is None:
+                out[key] = f"<redacted {len(value)} chars>"
+            elif lowered in TEXT_ENTRY_POSITIONS:
+                out[key] = _mask_text_entries(parsed, TEXT_ENTRY_POSITIONS[lowered])
+            else:
+                out[key] = _mask_nested(parsed)
         elif isinstance(value, str):
             out[key] = _truncate(value)
+        elif lowered in TEXT_ENTRY_POSITIONS:
+            out[key] = _mask_text_entries(value, TEXT_ENTRY_POSITIONS[lowered])
         else:
             out[key] = _mask_nested(value)
     return out
@@ -125,8 +182,9 @@ class AuditLogMiddleware(Middleware):
                 result = "error"
             return response
         except Exception as exc:
-            # Only the type: exception messages can quote the arguments.
-            result, error = "error", type(exc).__name__
+            # Only the type: exception messages can quote the arguments. FastMCP wraps
+            # tool exceptions in a ToolError, so prefer the original exception's type.
+            result, error = "error", type(exc.__cause__ or exc).__name__
             raise
         except BaseException:
             result = "cancelled"

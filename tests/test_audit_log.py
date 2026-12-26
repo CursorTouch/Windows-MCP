@@ -127,8 +127,8 @@ async def test_error_message_quoting_arguments_is_not_logged(tmp_path):
 
     (row,) = _rows(log)
     assert row["result"] == "error"
-    # FastMCP wraps the ValueError raised by the tool in a ToolError.
-    assert row["error"] == "ToolError"
+    # FastMCP wraps the ValueError raised by the tool in a ToolError; log the original type.
+    assert row["error"] == "ValueError"
     assert "hunter2" not in log.read_text(encoding="utf-8")
 
 
@@ -208,3 +208,103 @@ def test_build_mcp_installs_middleware_only_when_enabled(monkeypatch, tmp_path, 
         assert kinds.index(AuditLogMiddleware) < kinds.index(ControlToolGate)
     else:
         assert AuditLogMiddleware not in kinds
+
+
+async def test_failed_call_logs_the_original_exception_type(tmp_path):
+    log = tmp_path / "audit.jsonl"
+    mcp = FastMCP(name="audit-timeout-test")
+    mcp.add_middleware(AuditLogMiddleware(log))
+
+    @mcp.tool(name="Slow")
+    def slow(path: str) -> str:
+        raise TimeoutError("slow hunter2")
+
+    with pytest.raises(Exception):
+        await mcp.call_tool("Slow", {"path": "C:/x.txt"})
+
+    (row,) = _rows(log)
+    assert row["result"] == "error"
+    assert row["error"] == "TimeoutError"
+    assert "hunter2" not in log.read_text(encoding="utf-8")
+
+
+async def test_refused_call_with_url_login_does_not_log_credentials(tmp_path):
+    log = tmp_path / "audit.jsonl"
+    mcp = FastMCP(name="audit-scrape-test")
+    mcp.add_middleware(AuditLogMiddleware(log))
+
+    @mcp.tool(name="Scrape")
+    def scrape(url: str) -> str:
+        raise ValueError("URL must not contain credentials")
+
+    with pytest.raises(Exception):
+        await mcp.call_tool("Scrape", {"url": "https://ann:secret@example.com/x?token=abc"})
+
+    (row,) = _rows(log)
+    assert row["arguments"]["url"] == "https://<redacted login>@example.com/x?<redacted query>"
+    text = log.read_text(encoding="utf-8")
+    assert "secret" not in text and "ann:" not in text and "abc" not in text
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://ann:secret@example.com/x?token=abc",
+            "https://<redacted login>@example.com/x?<redacted query>",
+        ),
+        ("https://ann:secret@example.com/x", "https://<redacted login>@example.com/x"),
+        ("https://ann@example.com/x", "https://<redacted login>@example.com/x"),
+        (
+            "https://ann:secret@example.com:8443/x",
+            "https://<redacted login>@example.com:8443/x",
+        ),
+        (
+            "https://ann:secret@[::1]:8443/x#frag",
+            "https://<redacted login>@[::1]:8443/x#<redacted fragment>",
+        ),
+        ("https://[::1]:8443/x", "https://[::1]:8443/x"),
+        ("https://example.com:8443/x", "https://example.com:8443/x"),
+    ],
+)
+def test_url_login_is_redacted(url, expected):
+    out = redact_arguments({"url": url})
+    assert out["url"] == expected
+    assert "secret" not in json.dumps(out) and "ann" not in json.dumps(out)
+
+
+def test_unquoted_numbers_in_multiedit_entries_are_redacted():
+    out = redact_arguments(
+        {
+            "locs": [[640, 410, 1234], [10, 20, 56.5]],
+            "labels": [[1, 4321], [2, "typed text"]],
+        }
+    )
+    assert out["locs"] == [[640, 410, "<redacted>"], [10, 20, "<redacted>"]]
+    assert out["labels"] == [[1, "<redacted>"], [2, "<redacted 10 chars>"]]
+    assert "1234" not in json.dumps(out) and "4321" not in json.dumps(out)
+
+
+def test_unquoted_numbers_in_json_string_multiedit_entries_are_redacted():
+    out = redact_arguments(
+        {
+            "locs": "[[640, 410, 1234]]",
+            "labels": "[[1, 4321]]",
+        }
+    )
+    assert out["locs"] == [[640, 410, "<redacted>"]]
+    assert out["labels"] == [[1, "<redacted>"]]
+    assert "1234" not in json.dumps(out) and "4321" not in json.dumps(out)
+
+
+def test_multiselect_coordinates_and_label_ids_stay_visible():
+    # MultiSelect uses the same keys for [x, y] coordinates and plain label ids.
+    out = redact_arguments(
+        {
+            "locs": [[640, 410], [5, 6]],
+            "labels": [1, 2, 3],
+        }
+    )
+    assert out == {"locs": [[640, 410], [5, 6]], "labels": [1, 2, 3]}
+    out = redact_arguments({"locs": "[[640, 410]]", "labels": "[1, 2, 3]"})
+    assert out == {"locs": [[640, 410]], "labels": [1, 2, 3]}
