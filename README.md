@@ -488,6 +488,10 @@ windows-mcp serve --transport sse --host 0.0.0.0 \
 
 See [🔐 Security & Access Control](#-security--access-control) for all options.
 
+### Keep a Remote PC Awake
+
+Clients can't reach a PC that is asleep, and Windows can put it to sleep while a tool is still running. Start the server with `WINDOWS_MCP_KEEP_AWAKE=true` to keep the PC awake during each call and for 15 minutes after it. See [Sleep and display](#sleep-and-display) for the details.
+
 ### Transport Options
 
 | Transport | Command | Use Case |
@@ -922,9 +926,9 @@ sampling filters transient readings but cannot distinguish persistent query fail
 
 | Variable | Default | Description |
 |---|---|---|
-| `WINDOWS_MCP_KEEP_AWAKE` | `true` | Keep the PC and its display on while a tool runs, and the PC awake for 15 minutes after that. Set to `0`, `false`, `no`, or `off` to let both turn off as usual. Restart required. |
+| `WINDOWS_MCP_KEEP_AWAKE` | `false` | Set to `1`, `true`, `yes`, or `on` to keep the PC and its display on while a tool runs, and the PC awake for 15 minutes after that. Restart required. |
 
-Windows turns the display off and goes to sleep after some minutes without mouse or keyboard input, even in the middle of a long `PowerShell` command, and a remote client can't reach a PC that is asleep. The server therefore asks Windows to keep both on while a tool runs. After a call, the display turns off after the usual time, and the PC stays awake for another 15 minutes, so that it doesn't fall asleep in a pause between two calls. If no more calls come in, it then goes to sleep as usual.
+Windows turns the display off and goes to sleep after some minutes without mouse or keyboard input, even in the middle of a long `PowerShell` command, and a remote client can't reach a PC that is asleep. With this setting, the server asks Windows to keep both on while a tool runs. After a call, the display turns off after the usual time, and the PC stays awake for another 15 minutes, so that it doesn't fall asleep in a pause between two calls. If no more calls come in, it then goes to sleep as usual.
 
 - A client that is only connected doesn't keep the PC awake, and neither does a background job of `PowerShell`. Only calls count, also those that poll the job.
 - A display that is already off stays off. A click or a key turns it on.

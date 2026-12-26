@@ -91,7 +91,7 @@
       "title": "Keep the PC Awake",
       "description": "Keep the PC and its display on while a tool runs, and the PC awake for 15 minutes after that.",
       "required": false,
-      "default": true
+      "default": false
     }
   },
   "tools": [

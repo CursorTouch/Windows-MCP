@@ -19,7 +19,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 logger = logging.getLogger(__name__)
 
-_OFF_VALUES = {"0", "false", "no", "off"}
+_ON_VALUES = {"1", "true", "yes", "on"}
 
 # How long the PC stays awake after a call, so that it does not fall asleep in a pause between
 # two calls. By default, a plugged-in PC with Windows 11 goes to sleep after 5 or 15 minutes.
@@ -51,8 +51,8 @@ _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
 def keep_awake_enabled() -> bool:
-    """Return True unless ``WINDOWS_MCP_KEEP_AWAKE`` is ``0``, ``false``, ``no`` or ``off``."""
-    return os.getenv("WINDOWS_MCP_KEEP_AWAKE", "").strip().lower() not in _OFF_VALUES
+    """Return True if ``WINDOWS_MCP_KEEP_AWAKE`` is ``1``, ``true``, ``yes`` or ``on``."""
+    return os.getenv("WINDOWS_MCP_KEEP_AWAKE", "").strip().lower() in _ON_VALUES
 
 
 @cache

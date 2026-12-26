@@ -13,9 +13,6 @@ os.environ.setdefault("WINDOWS_MCP_DISABLE_FLASH", "1")
 # also after a test has started a stdio server, where it is on by default.
 os.environ.setdefault("WINDOWS_MCP_EXCLUDE_HOST_PROCESS", "0")
 
-# The suite must not keep the PC awake. The tests for that switch it on themselves.
-os.environ.setdefault("WINDOWS_MCP_KEEP_AWAKE", "0")
-
 from windows_mcp.tree.views import BoundingBox, Center, TreeElementNode, ScrollElementNode
 from windows_mcp.desktop.views import Window, Status, DesktopState
 

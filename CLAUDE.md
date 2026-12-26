@@ -88,7 +88,7 @@ The codebase follows a layered service architecture under `src/windows_mcp/`:
 | `WINDOWS_MCP_DEBUG` | `false` | Set to `1`/`true`/`yes`/`on` to enable debug mode. Checked in `config.py`. Also available as `--debug` CLI flag. |
 | `WINDOWS_MCP_DISABLE_FLASH` | _(off)_ | Set to `1`/`true`/`yes`/`on` to suppress the orange-red glowing border that briefly appears after every screenshot. Resolved in `desktop/flash_overlay.py`. |
 | `WINDOWS_MCP_LANGUAGE` | `en` | Language of the tool descriptions, server instructions and on-screen prompts: `en` (the default, until native speakers have reviewed the translations) keeps English, `auto` follows the Windows display language (`GetUserDefaultUILanguage`), or a tag such as `zh-CN`. Missing translations fall back to English. Resolved in `language/__init__.py`; also `--language` and `[server] language`. |
-| `WINDOWS_MCP_KEEP_AWAKE` | `true` | Keep the PC and its display on during every tool call, and the PC awake for 15 minutes after it. `0`/`false`/`no`/`off` turns it off. Resolved in `infrastructure/power.py`. |
+| `WINDOWS_MCP_KEEP_AWAKE` | `false` | Set to `1`/`true`/`yes`/`on` to keep the PC and its display on during every tool call, and the PC awake for 15 minutes after it. Resolved in `infrastructure/power.py`. |
 
 ## Security Context
 

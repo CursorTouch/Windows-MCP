@@ -236,18 +236,18 @@ def test_windows_accepts_the_request():
     assert power._kernel32.CloseHandle(request)
 
 
-@pytest.mark.parametrize("value", [None, "", "1", "true", "on"])
-def test_on_by_default(monkeypatch, value):
+@pytest.mark.parametrize("value", [None, "", "0", "false", "no", "off"])
+def test_off_by_default(monkeypatch, value):
     monkeypatch.delenv("WINDOWS_MCP_KEEP_AWAKE", raising=False)
     if value is not None:
         monkeypatch.setenv("WINDOWS_MCP_KEEP_AWAKE", value)
-    assert keep_awake_enabled()
-
-
-@pytest.mark.parametrize("value", ["0", "false", "no", "off", " FALSE "])
-def test_can_be_turned_off(monkeypatch, value):
-    monkeypatch.setenv("WINDOWS_MCP_KEEP_AWAKE", value)
     assert not keep_awake_enabled()
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])
+def test_can_be_turned_on(monkeypatch, value):
+    monkeypatch.setenv("WINDOWS_MCP_KEEP_AWAKE", value)
+    assert keep_awake_enabled()
 
 
 @pytest.fixture
