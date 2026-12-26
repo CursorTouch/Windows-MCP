@@ -3,6 +3,7 @@
 import fastmcp
 import pytest
 import uvicorn
+from click.testing import CliRunner
 from fastmcp import FastMCP
 from starlette.testclient import TestClient
 
@@ -74,3 +75,44 @@ def test_no_host_list_accepts_any_host_name(serve):
     """``--allow-insecure-remote`` passes no list, which turns the Host check off."""
     with serve(allowed_hosts=None) as client:
         assert _initialize(client, Host="mcp.example.com").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("bind_host", "expected_host", "host_header"),
+    [
+        ("2001:db8::5", "[2001:db8::5]", "[2001:db8::5]:9000"),
+        ("127.0.0.2", "127.0.0.2", "127.0.0.2:9000"),
+    ],
+)
+def test_serve_allows_ipv6_and_alternate_loopback_bind_hosts(
+    serve, monkeypatch, tmp_path, bind_host, expected_host, host_header
+):
+    captured: dict = {}
+
+    def fake_run_server(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(wm, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(wm, "CONFIG_FILE", tmp_path / "config.toml")
+    with monkeypatch.context() as mp:
+        mp.setattr(wm, "_run_server", fake_run_server)
+        result = CliRunner().invoke(
+            wm.main,
+            [
+                "serve",
+                "--transport",
+                "streamable-http",
+                "--host",
+                bind_host,
+                "--port",
+                "9000",
+                "--auth-key",
+                "secret",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert captured["allowed_hosts"] is not None
+    assert expected_host in captured["allowed_hosts"]
+    with serve(allowed_hosts=captured["allowed_hosts"]) as client:
+        assert _initialize(client, Host=host_header).status_code == 200

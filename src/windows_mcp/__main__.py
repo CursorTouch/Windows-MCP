@@ -1089,10 +1089,13 @@ def serve(
     # Applied automatically for loopback binds; skipped for 0.0.0.0/:: (too broad)
     # and when allow_insecure_remote is set.
     if transport != Transport.STDIO.value and not allow_insecure_remote:
+        host_header = _client_host(host)
         if is_loopback_host(host):
             computed_allowed_hosts: list[str] | None = ["localhost", "127.0.0.1", "[::1]"]
+            if host_header.lower() not in computed_allowed_hosts:
+                computed_allowed_hosts.append(host_header)
         elif host not in ("0.0.0.0", "::", ""):
-            computed_allowed_hosts = [host]
+            computed_allowed_hosts = [host_header]
         else:
             computed_allowed_hosts = None
     else:
