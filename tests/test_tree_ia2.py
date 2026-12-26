@@ -260,6 +260,22 @@ class TestWalkerRecord:
         assert walker.interactive == []
         assert [node.text for node in walker.informative] == ["Save"]
 
+    def test_disabled_focusable_text_field_is_only_text(self, monkeypatch):
+        """aria-disabled inputs stay focusable in Firefox; WaitFor must not treat them as enabled."""
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: "Email")
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: "user@example.com")
+
+        walker._record(
+            MagicMock(),
+            role=ia2.ROLE_TEXT,
+            state=ia2.STATE_SYSTEM_FOCUSABLE | ia2.STATE_SYSTEM_UNAVAILABLE,
+            location=(0, 0, 120, 24),
+        )
+
+        assert walker.interactive == []
+        assert [node.text for node in walker.informative] == ["Email"]
+
     def test_graphic_without_alt_is_skipped(self, monkeypatch):
         walker = self._build_walker()
         iacc = MagicMock()
