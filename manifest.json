@@ -38,7 +38,8 @@
         "WINDOWS_MCP_SCREENSHOT_BACKEND": "${user_config.screenshot_backend}",
         "WINDOWS_MCP_DEBUG": "${user_config.debug}",
         "WINDOWS_MCP_WATCHDOG": "${user_config.watchdog}",
-        "WINDOWS_MCP_LANGUAGE": "${user_config.language}"
+        "WINDOWS_MCP_LANGUAGE": "${user_config.language}",
+        "WINDOWS_MCP_KEEP_AWAKE": "${user_config.keep_awake}"
       }
     }
   },
@@ -84,6 +85,13 @@
       "description": "Language of the tool descriptions, server instructions and on-screen prompts, as a language tag such as 'zh-CN'. Leave empty for English (the default), or enter 'auto' to follow the Windows display language (or set [server] language in ~/.windows-mcp/config.toml). Missing translations fall back to English.",
       "required": false,
       "default": ""
+    },
+    "keep_awake": {
+      "type": "boolean",
+      "title": "Keep the PC Awake",
+      "description": "Keep the PC and its display on while a tool runs, and the PC awake for 15 minutes after that.",
+      "required": false,
+      "default": false
     }
   },
   "tools": [
