@@ -558,6 +558,9 @@ class Desktop:
             )
             tree_state.covered_windows = covered_windows
             tree_state.background_browsers = background_browsers
+            for window in windows:
+                if window.handle in tree_state.unread_windows:
+                    tree_state.unread_windows[window.handle] = window.name
             if tree_state.failed_handles:
                 known_windows = windows if active_window is None else [active_window, *windows]
                 failed_set = set(tree_state.failed_handles)
@@ -3098,6 +3101,7 @@ class Desktop:
             element_limit=tree_state.element_limit,
             timed_out=tree_state.timed_out,
             timed_out_window=tree_state.timed_out_window,
+            unread_windows=dict(tree_state.unread_windows),
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
             covered_windows=dict(tree_state.covered_windows),
