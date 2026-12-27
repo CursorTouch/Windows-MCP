@@ -414,11 +414,10 @@ class _Walker:
         role_label = role_name(role)
         name = _acc_name(iacc)
 
-        if (
-            role_int == ROLE_TEXT
-            and (state & STATE_SYSTEM_FOCUSABLE)
-            and not (state & STATE_SYSTEM_UNAVAILABLE)
-        ):
+        if role_int == ROLE_TEXT and (state & STATE_SYSTEM_FOCUSABLE):
+            if state & STATE_SYSTEM_UNAVAILABLE:
+                self._add_disabled_text_field(iacc, name, state, location)
+                return
             self._add_text_field(iacc, name, state, location)
             return
 
@@ -488,6 +487,16 @@ class _Walker:
                 metadata=metadata,
             )
         )
+
+    def _add_disabled_text_field(
+        self, iacc, name: str, state: int, location: tuple[int, int, int, int]
+    ) -> None:
+        """Surface a disabled text field's label/value as informative text, hiding passwords."""
+        value = "" if (state & STATE_SYSTEM_PROTECTED) else _acc_value(iacc)
+        if name and value and value != name:
+            self._add_text(f"{name}: {value}", location)
+        elif name or value:
+            self._add_text(name or value, location)
 
     def _add_text(self, text: str, location: tuple[int, int, int, int]) -> None:
         box = _bounding_box_from_location(location, None)
