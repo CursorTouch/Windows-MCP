@@ -1103,7 +1103,8 @@ Use the `AppID` value, not the app's display name. For example, if the list incl
 mistakes are fine, and if several windows match, the main window is captured and the others are named.
 
 - The window draws itself (`PrintWindow`), so it may be covered by other windows or minimized. A minimized window stays minimized. If it cannot render useful content, the tool reports this.
-- Open menus of the window are in the picture. A dialog is not: it is a window of its own. Find it in the window list
+- A completely covered browser may stop drawing, so its picture can be out of date. The answer says so.
+- Open menus and drop-down lists of the window are in the picture. A dialog is not: it is a window of its own. Find it in the window list
   of `Screenshot`, where `Owner` names the window it belongs to, and pass its handle.
 - `Screenshot Region` is the window's position. The usual `Screenshot Origin` and `Screenshot Coordinate Scale`
   lines turn image pixels into click coordinates. A minimized window has none.
@@ -1113,7 +1114,7 @@ mistakes are fine, and if several windows match, the main window is captured and
   picture is returned, otherwise the answer says that the program is not answering.
 - A window that does not draw itself is copied from the screen, only when its frame fits on one display and no other visible window overlaps it.
 
-`window` cannot be combined with `display` or `region`.
+`window` cannot be combined with `display`, `region` or `ocr`.
 
 ## 🤝 Connect with Us
 Stay updated and join our community:

@@ -195,6 +195,20 @@ def test_a_covered_window_says_how_much_a_click_reaches(desktop: Desktop) -> Non
     assert "Only 40% of the window is visible" in capture(desktop)[0]
 
 
+def test_a_completely_covered_window_may_be_out_of_date(desktop: Desktop) -> None:
+    desktop.player.visible_percent = 50
+    assert "out of date" not in capture(desktop)[0]
+    desktop.player.visible_percent = 0
+    assert "completely covered" in capture(desktop)[0]
+    assert "out of date" not in capture(desktop, use_vision=False)[0]  # Nothing to be out of date.
+
+
+def test_the_time_limit_of_the_call_is_used(desktop: Desktop) -> None:
+    desktop.get_state(window="player", tree_deadline=12.5)
+
+    assert desktop.tree.get_state.call_args.kwargs["deadline"] == 12.5
+
+
 def test_unknown_window_names_the_open_ones(desktop: Desktop) -> None:
     with pytest.raises(ValueError, match=r"'photoshop'.*Editor \(editor.exe\), Player"):
         capture(desktop, "photoshop")

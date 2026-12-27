@@ -254,6 +254,14 @@ def test_excluded_process_is_not_listed_but_still_covers(
         pytest.param(
             FakeWindow(1, class_name="Qt683QWindowPopupDropShadowSaveBits"), True, id="qt-menu"
         ),
+        pytest.param(FakeWindow(1, class_name="ComboLBox"), True, id="combo-box-list"),
+        pytest.param(
+            FakeWindow(
+                1, style=win32con.WS_POPUP, extended_style=win32con.WS_EX_NOACTIVATE, owner=9
+            ),
+            True,
+            id="select-list-in-edge",
+        ),
         pytest.param(
             FakeWindow(1, style=win32con.WS_POPUP, extended_style=win32con.WS_EX_TOPMOST, owner=2),
             True,

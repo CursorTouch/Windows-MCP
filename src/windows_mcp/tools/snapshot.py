@@ -121,7 +121,7 @@ def register(mcp, *, get_desktop, get_analytics):
 
     @mcp.tool(
         name="Snapshot",
-        description="Screenshot plus the window list and interactive elements with labels and coordinates. Keywords: screenshot, screen capture, see screen, observe, inspect, UI elements. use_vision=True adds the image with annotation boxes (use_annotation=False leaves them out); use_ui_tree=False skips element extraction for speed; window (a handle, process ID, process name or title, for example window=\"vlc\") captures only that window with its open menus, also when it is covered, leaves out elements that a click cannot reach, and cannot be combined with display or region; a minimized window stays minimized and may return no image; display counts from zero; region=[left, top, right, bottom] narrows the capture and takes precedence over display (an invalid or out-of-bounds region raises an error); with display or region, a browser window is read only when it is the topmost app window there (or with use_dom=True), and other browser windows are only listed; width_reference_line and height_reference_line overlay a grid for spatial reasoning; use_dom=True returns browser page text instead of browser UI; save_path (absolute path, or a directory for a timestamped name) also writes a PNG, turns on use_vision and never overwrites an existing file; max_tree_elements sets the UI-tree element limit for this capture only (capped at 2,000, or the configured WINDOWS_MCP_MAX_TREE_ELEMENTS when higher; the next Snapshot uses the configured limit again); ocr=True also runs Windows OCR on the captured area and includes the recognized text (needs the ocr extra and an OCR language pack; text is capped at 20,000 characters, and a smaller region shows the rest when it is cut), ocr_language picks a BCP-47 tag, and ocr_boxes=True adds per-line and per-word screen coordinates. Use Screenshot when the image alone is enough.",
+        description='Screenshot plus the window list and interactive elements with labels and coordinates. Keywords: screenshot, screen capture, see screen, observe, inspect, UI elements. use_vision=True adds the image with annotation boxes (use_annotation=False leaves them out); use_ui_tree=False skips element extraction for speed; window (a handle, process ID, process name or title, for example window="vlc") captures only that window with its open menus, also when it is covered, leaves out elements that a click cannot reach, and cannot be combined with display, region or ocr; a minimized window stays minimized and may return no image; display counts from zero; region=[left, top, right, bottom] narrows the capture and takes precedence over display (an invalid or out-of-bounds region raises an error); with display or region, a browser window is read only when it is the topmost app window there (or with use_dom=True), and other browser windows are only listed; width_reference_line and height_reference_line overlay a grid for spatial reasoning; use_dom=True returns browser page text instead of browser UI; save_path (absolute path, or a directory for a timestamped name) also writes a PNG, turns on use_vision and never overwrites an existing file; max_tree_elements sets the UI-tree element limit for this capture only (capped at 2,000, or the configured WINDOWS_MCP_MAX_TREE_ELEMENTS when higher; the next Snapshot uses the configured limit again); ocr=True also runs Windows OCR on the captured area and includes the recognized text (needs the ocr extra and an OCR language pack; text is capped at 20,000 characters, and a smaller region shows the rest when it is cut), ocr_language picks a BCP-47 tag, and ocr_boxes=True adds per-line and per-word screen coordinates. Use Screenshot when the image alone is enough.',
         annotations=ToolAnnotations(
             title="Snapshot",
             readOnlyHint=True,
@@ -160,6 +160,12 @@ def register(mcp, *, get_desktop, get_analytics):
             ocr_boxes_enabled = _as_bool(ocr_boxes, "ocr_boxes")
             if not ocr_enabled and (ocr_boxes_enabled or ocr_language):
                 return ["Error: ocr_boxes and ocr_language require ocr=True."]
+            if ocr_enabled and window not in (None, ""):
+                # OCR reads the screen, where other windows can cover this one.
+                return [
+                    "Error: ocr=True cannot be combined with window. Bring the window to the front "
+                    'with App mode="switch" and use region instead.'
+                ]
             desktop = get_desktop()
             capture_result = await run_uia_affine(
                 capture_desktop_state,
@@ -185,7 +191,7 @@ def register(mcp, *, get_desktop, get_analytics):
                 use_dom if "use_dom" in locals() else None,
                 exc_info=True,
             )
-            return [f"Error capturing desktop state: {str(e)}. Please try again."]
+            return [f"Error capturing desktop state: {str(e).rstrip('.')}. Please try again."]
 
         saved_path = None
         if save_path:
@@ -232,7 +238,7 @@ def register(mcp, *, get_desktop, get_analytics):
 
     @mcp.tool(
         name="Screenshot",
-        description="Fast screenshot with cursor position and window summary, without UI tree extraction. Keywords: screenshot, screen capture, see screen, observe. window (a handle, process ID, process name or title, for example window=\"vlc\") captures only that window with its open menus, also when it is covered, and cannot be combined with display or region; a minimized window stays minimized and may return no image. display counts from zero, region is [left, top, right, bottom] and takes precedence over display, and save_path works as in Snapshot. The returned image may be downscaled and starts at the captured area's top-left corner, so scale image coordinates before clicking.",
+        description='Fast screenshot with cursor position and window summary, without UI tree extraction. Keywords: screenshot, screen capture, see screen, observe. window (a handle, process ID, process name or title, for example window="vlc") captures only that window with its open menus, also when it is covered, and cannot be combined with display or region; a minimized window stays minimized and may return no image. display counts from zero, region is [left, top, right, bottom] and takes precedence over display, and save_path works as in Snapshot. The returned image may be downscaled and starts at the captured area\'s top-left corner, so scale image coordinates before clicking.',
         annotations=ToolAnnotations(
             title="Screenshot",
             readOnlyHint=True,
@@ -273,7 +279,7 @@ def register(mcp, *, get_desktop, get_analytics):
                 region,
                 exc_info=True,
             )
-            return [f"Error capturing screenshot: {str(e)}. Please try again."]
+            return [f"Error capturing screenshot: {str(e).rstrip('.')}. Please try again."]
 
         saved_path = None
         if save_path:

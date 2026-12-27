@@ -404,6 +404,7 @@ class Desktop:
                 grid_lines=grid_lines,
                 max_image_size=max_image_size,
                 update_labels=update_labels,
+                tree_deadline=tree_deadline,
                 max_tree_elements=max_tree_elements,
             )
 
@@ -751,6 +752,7 @@ class Desktop:
         grid_lines: tuple[int, int] | None,
         max_image_size: Size | None,
         update_labels: bool,
+        tree_deadline: float | None = None,
         max_tree_elements: int | None = None,
     ) -> DesktopState:
         """Capture one window with its open menus instead of the desktop.
@@ -814,6 +816,7 @@ class Desktop:
                 window.handle,
                 [menu.handle for menu in menus],
                 use_dom=use_dom,
+                deadline=tree_deadline,
                 max_tree_elements=max_tree_elements,
             )
             inside = self._filter_tree_state_to_region(tree_state, box)
@@ -833,6 +836,11 @@ class Desktop:
                 f"Only {window.visible_percent}% of the window is visible on the screen. "
                 "A click reaches only the visible part."
             )
+            if capture is not None and window.visible_percent == 0:
+                notes.append(
+                    "The window is completely covered. Programs such as browsers may stop drawing "
+                    "then, so the picture can be out of date."
+                )
 
         cursor_position = self.get_cursor_location()
         if minimized or not self._point_in_region(cursor_position, box):

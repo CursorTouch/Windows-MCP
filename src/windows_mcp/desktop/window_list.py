@@ -18,7 +18,7 @@ import psutil
 import win32con
 import win32gui
 import win32process
-from fuzzywuzzy import fuzz
+from rapidfuzz import fuzz
 from tabulate import tabulate
 
 import windows_mcp.uia as uia
@@ -54,8 +54,8 @@ _IGNORED_CLASSES = frozenset({"Progman", "WorkerW", "SysShadow"})
 _OVERLAY_CLASS_PREFIX = "WindowsMCP"
 #: Not listed, but a window behind them is hidden there.
 _TASKBAR_CLASSES = frozenset({"Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
-#: Open Win32 menus are top-level windows of this class.
-_MENU_CLASS = "#32768"
+#: Open Win32 menus and the open list of a combo box are top-level windows of these classes.
+_MENU_CLASSES = frozenset({"#32768", "ComboLBox"})
 
 #: A Store app is drawn in a frame that belongs to ApplicationFrameHost.exe. The app's own window
 #: is a child of that frame, or a hidden top-level window with the same title while minimized.
@@ -161,16 +161,17 @@ def _is_cloaked(handle: int) -> bool:
 
 
 def _is_menu(class_name: str, style: int, extended_style: int) -> bool:
-    """True for an open menu: Win32 menus, Qt popups and menus a program draws itself.
+    """True for an open menu or list: Win32, Qt popups and those a program draws itself.
 
-    The last kind has no class of its own. It is a topmost popup without a caption.
+    The last kind has no class of its own. It is a popup without a caption that is topmost or, like
+    the open list of a <select> in Edge, never takes the focus.
     """
-    if class_name == _MENU_CLASS or "popup" in class_name.lower():
+    if class_name in _MENU_CLASSES or "popup" in class_name.lower():
         return True
     return bool(
         style & win32con.WS_POPUP
         and style & win32con.WS_CAPTION != win32con.WS_CAPTION
-        and extended_style & win32con.WS_EX_TOPMOST
+        and extended_style & (win32con.WS_EX_TOPMOST | win32con.WS_EX_NOACTIVATE)
     )
 
 
