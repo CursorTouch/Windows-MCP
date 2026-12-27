@@ -955,6 +955,12 @@ sampling filters transient readings but cannot distinguish persistent query fail
 |---|---|---|
 | `WINDOWS_MCP_LANGUAGE` | `en` | Language of the tool descriptions, server instructions and on-screen prompts: `en` keeps English, `auto` follows the Windows display language, or use a tag such as `zh-CN`. Missing translations fall back to English. Overrides `[server] language` in `config.toml`; `--language` overrides it, and an empty value counts as unset. Restart required. |
 
+### Audit log
+
+| Variable | Default | Description |
+|---|---|---|
+| `WINDOWS_MCP_AUDIT_LOG` | _(off)_ | Path to a file (for example `~/.windows-mcp/audit.jsonl`). When set, every tool call appends one JSON line with `ts`, `tool`, `arguments`, `result` (`ok`, `error` or `cancelled`), `error` and `duration_ms`. The values of `text`, `content`, `value`, `command` and `message`, and strings inside lists (such as MultiEdit text or App arguments), are replaced by `<redacted N chars>`; `labels`, `locs` and `args` sent as a JSON string are parsed and redacted the same way, or hidden entirely when the string is not valid JSON; for `url`, only the scheme, host and path are kept, a login (user name and password) is replaced by `<redacted login>`, and the query string and fragment are replaced by `<redacted query>` and `<redacted fragment>`; in MultiEdit `locs` (`[x, y, text]`) and `labels` (`[label, text]`) the typed text is hidden even when it is sent as an unquoted number; other strings are cut to 200 characters. `error` records only the exception type (the original one when FastMCP wraps it in a `ToolError`), never its message. Tool output is never logged. A failed write only produces a warning; the tool call is unaffected. The file is not rotated. |
+
 ### WatchDog
 
 | Variable | Default | Description |
