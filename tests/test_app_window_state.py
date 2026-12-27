@@ -1,5 +1,6 @@
 """App modes minimize, maximize and restore."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -144,6 +145,39 @@ def test_no_such_window(desktop, name, error) -> None:
 
     with pytest.raises(ValueError, match=error):
         desktop.app("minimize", name)
+
+
+@pytest.mark.parametrize("mode", ["minimize", "maximize", "restore"])
+def test_the_host_window_is_changed_only_by_name(desktop, monkeypatch, mode) -> None:
+    # The window in front often belongs to the chat app that launched the server.
+    monkeypatch.setattr(service, "is_host_window", lambda handle: handle == EDITOR.handle)
+
+    with pytest.raises(ValueError, match="belongs to the program that launched this server"):
+        desktop.app(mode)
+    assert desktop.commands == []
+
+    desktop.app(mode, EDITOR.title)
+
+
+@pytest.mark.parametrize(
+    ("owner", "style", "refused"),
+    [
+        pytest.param(EDITOR.handle, win32con.WS_CAPTION, True, id="dialog-without-button"),
+        pytest.param(EDITOR.handle, win32con.WS_OVERLAPPEDWINDOW, False, id="dialog-with-button"),
+        pytest.param(0, win32con.WS_POPUP, False, id="main-window-without-frame"),
+    ],
+)
+@pytest.mark.parametrize("mode", ["minimize", "maximize"])
+def test_a_dialog_needs_the_button(desktop, monkeypatch, mode, owner, style, refused) -> None:
+    desktop.windows = [replace(PLAYER, owner=owner), EDITOR]
+    monkeypatch.setattr(service.win32gui, "GetWindowLong", lambda handle, index: style)
+
+    if refused:
+        with pytest.raises(ValueError, match=f"is a dialog without a {mode} button"):
+            desktop.app(mode, "media player")
+        assert desktop.commands == []
+    else:
+        assert "is now" in desktop.app(mode, "media player")
 
 
 @pytest.mark.asyncio

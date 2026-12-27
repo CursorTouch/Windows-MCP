@@ -1207,7 +1207,9 @@ class Desktop:
             What the window is now.
 
         Raises:
-            ValueError: If there is no such window or it did not change within a second.
+            ValueError: If there is no such window, it is a dialog without that button, it did not
+                change within a second, or it is the window of the program that launched the
+                server and was not named.
         """
         windows = win32_windows.list_windows()
         if name is not None:
@@ -1218,7 +1220,14 @@ class Desktop:
             window = next((window for window in windows if window.is_foreground), None)
             if window is None:
                 raise ValueError("No active window found")
+            if is_host_window(window.handle):
+                raise ValueError(f"No active window found. {FOCUSED_HOST_WINDOW_NOTE}")
         handle, title = window.handle, window.title or window.process_name
+        # Without the button, a dialog shrinks to a stub that has no taskbar button, and the program
+        # behind a modal one then looks frozen.
+        button = {"minimize": win32con.WS_MINIMIZEBOX, "maximize": win32con.WS_MAXIMIZEBOX}.get(mode)
+        if window.owner and button and not win32gui.GetWindowLong(handle, win32con.GWL_STYLE) & button:
+            raise ValueError(f"{title} is a dialog without a {mode} button.")
 
         def current() -> Status:
             if not win32gui.IsWindow(handle):
