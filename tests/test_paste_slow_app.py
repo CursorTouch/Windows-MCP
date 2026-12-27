@@ -10,6 +10,7 @@ clipboard.
 """
 
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,6 +50,8 @@ class App:
         self.answers_late = False
         # What an empty field says. A rich text field can keep a line break.
         self.empty = ""
+        # The pieces of text in a web field, each with its AriaProperties.
+        self.pieces: Callable[[], list[tuple[str, str]]] = lambda: [(self.text, "")]
         # Whether other people or the page itself change the text all the time.
         self.live = False
 
@@ -87,6 +90,9 @@ class App:
         value_pattern = pattern_id == service.uia.PatternId.ValuePattern
         return self if value_pattern and self.readable else None
 
+    def FindAll(self, scope: int, condition: object) -> list[SimpleNamespace]:
+        return [SimpleNamespace(Name=name, AriaProperties=aria) for name, aria in self.pieces()]
+
     @property
     def Value(self) -> str:
         return f"{self.text} ({self.now:.2f} s)" if self.live else self.text
@@ -102,6 +108,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> App:
     monkeypatch.setattr(uia, "Click", lambda *args, **kwargs: None)
     monkeypatch.setattr(uia, "GetFocusedControl", lambda: app)
     monkeypatch.setattr(uia, "ControlsAreSame", lambda a, b: a is b)
+    monkeypatch.setattr(uia, "CreatePropertyCondition", lambda property_id, value: None)
     monkeypatch.setattr(uia, "GetClipboardText", lambda: app.clipboard)
     monkeypatch.setattr(uia, "SetClipboardText", app.set_clipboard)
     monkeypatch.setattr(uia, "GetClipboardSnapshot", lambda: [app.clipboard])
@@ -207,6 +214,54 @@ def test_a_busy_app_keeps_the_text_after_a_clear(
     assert app.text == TEXT
     assert app.clipboard == OLD
     assert "SetValue" not in app.keys  # it could come after the text
+
+
+READ_ONLY = "readonly=true;expanded=false;multiline=false"
+PLACEHOLDER = "Write a message\n"
+
+
+@pytest.mark.parametrize("old", [PLACEHOLDER, "old value"], ids=["empty", "old text"])
+@pytest.mark.parametrize("busy", [0.0, 0.4])
+def test_a_placeholder_is_not_text_to_clear(app: App, busy: float, old: str) -> None:
+    """Chromium reports the placeholder of an empty chat box as the text of the field."""
+    app.text, app.empty = old, PLACEHOLDER
+    app.per_key = busy
+    app.pieces = lambda: (
+        [("Write a message", READ_ONLY), ("\n", "expanded=false")]
+        if app.text == PLACEHOLDER
+        else [(app.text, "expanded=false")]
+    )
+
+    note = Desktop.__new__(Desktop).type((1, 2), TEXT, clear=True)
+
+    assert app.text == TEXT
+    assert "SetValue" not in app.keys
+    assert note.startswith("Cleared ")
+    # As long as an app needs for the keys, but never the 3 seconds for a busy one.
+    assert app.now < 1.0 + 5 * busy
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        [("@Ann Lee", READ_ONLY), (" hello", "expanded=false")],
+        [("A note", READ_ONLY)],
+        [("hello", "")],
+        [("hello", "readonly=false")],
+        [],
+    ],
+    ids=["mention", "read-only block", "no properties", "editable", "no text elements"],
+)
+def test_other_text_is_not_taken_for_a_placeholder(
+    app: App, type_text: Callable[..., str], pieces: list[tuple[str, str]]
+) -> None:
+    app.text = app.empty = "".join(name for name, _ in pieces) or "hello"
+    app.pieces = lambda: pieces
+
+    note = type_text(clear=True)
+
+    assert "SetValue" in app.keys
+    assert "still held text after clearing" in note
 
 
 def test_a_value_that_is_set_is_waited_for(app: App, type_text: Callable[..., str]) -> None:
