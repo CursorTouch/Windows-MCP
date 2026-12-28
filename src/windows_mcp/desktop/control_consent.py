@@ -17,6 +17,7 @@ _TEXT = {
     "consent_title": "AI is about to take control of this computer",
     "consent_note": "If you keep using the computer without answering, you stay in control.",
     "consent_countdown": "Starting in {seconds} s",
+    "consent_countdown_deny": "Denying in {seconds} s",
     "consent_allow": "Allow now",
     "consent_deny": "Deny",
 }
@@ -32,8 +33,11 @@ _lock = threading.Lock()
 _process: subprocess.Popen | None = None
 
 
-def ask(seconds: int) -> str:
-    """Show the prompt and return allow, deny, timeout or error."""
+def ask(seconds: int, on_timeout: str = "allow") -> str:
+    """Show the prompt and return allow, deny, timeout or error.
+
+    *on_timeout* only picks the countdown wording; the caller applies the setting.
+    """
     global _process
     try:
         from windows_mcp import language as text_language
@@ -52,6 +56,7 @@ def ask(seconds: int) -> str:
                 __file__,
                 str(seconds),
                 text_language.gui_tag() if text_language else "",
+                on_timeout,
             ],
             # stdio transport: never share the MCP pipes.
             stdin=subprocess.DEVNULL,
@@ -89,19 +94,20 @@ def _button_width(*labels: str) -> int:
     return max(12, *(sum(2 if ord(c) > 0x2E7F else 1 for c in label) + 2 for label in labels))
 
 
-def _countdown(pattern: str, seconds: int) -> str:
+def _countdown(pattern: str, seconds: int, key: str = "consent_countdown") -> str:
     """The countdown line; a translation that mistypes its placeholder still reads."""
     try:
         return pattern.format(seconds=seconds)
     except KeyError, IndexError, ValueError:
-        return _TEXT["consent_countdown"].format(seconds=seconds)
+        return _TEXT[key].format(seconds=seconds)
 
 
-def _show(seconds: int, tag: str) -> str:
+def _show(seconds: int, tag: str, on_timeout: str = "allow") -> str:
     import ctypes
     import tkinter as tk
 
     text = _text(tag)
+    countdown_key = "consent_countdown_deny" if on_timeout == "deny" else "consent_countdown"
     family = _FAMILIES.get(tag) or _FAMILIES.get(tag.split("-")[0].lower(), "Segoe UI")
 
     try:
@@ -149,7 +155,7 @@ def _show(seconds: int, tag: str) -> str:
         if left <= 0:
             finish("timeout")
             return
-        countdown.configure(text=_countdown(text["consent_countdown"], left))
+        countdown.configure(text=_countdown(text[countdown_key], left, countdown_key))
         root.after(1000, tick, left - 1)
 
     tick(seconds)
@@ -162,4 +168,4 @@ def _show(seconds: int, tag: str) -> str:
 
 
 if __name__ == "__main__":
-    sys.exit(_EXIT_CODES[_show(int(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else "")])
+    sys.exit(_EXIT_CODES[_show(int(sys.argv[1]), *sys.argv[2:4])])

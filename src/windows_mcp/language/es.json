@@ -12,6 +12,7 @@
         "consent_title": "La IA está a punto de tomar el control de este equipo",
         "consent_note": "Si sigues usando el equipo sin responder, conservas el control.",
         "consent_countdown": "Se iniciará en {seconds} s",
+        "consent_countdown_deny": "Se denegará en {seconds} s",
         "consent_allow": "Permitir ahora",
         "consent_deny": "Denegar"
       },

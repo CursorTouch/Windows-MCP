@@ -469,7 +469,7 @@ def _build_mcp() -> FastMCP:
 
         control_overlay.set_consent(True)
         try:
-            return control_consent.ask(seconds)
+            return control_consent.ask(seconds, controller.consent_timeout)
         finally:
             control_overlay.set_consent(False)
 
@@ -497,6 +497,7 @@ def _build_mcp() -> FastMCP:
         controller.policy = _control_config.policy
         controller.idle_timeout_seconds = _control_config.idle_timeout_seconds
         controller.consent_countdown_seconds = _control_config.consent_countdown_seconds
+        controller.consent_timeout = _control_config.consent_timeout
 
         try:
             if controller.enabled:

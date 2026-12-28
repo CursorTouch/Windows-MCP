@@ -12,6 +12,7 @@
         "consent_title": "Die KI ist dabei, die Steuerung dieses Computers zu übernehmen",
         "consent_note": "Wenn Sie den Computer weiter verwenden, ohne zu antworten, behalten Sie die Kontrolle.",
         "consent_countdown": "Start in {seconds} s",
+        "consent_countdown_deny": "Ablehnung in {seconds} s",
         "consent_allow": "Jetzt zulassen",
         "consent_deny": "Ablehnen"
       },

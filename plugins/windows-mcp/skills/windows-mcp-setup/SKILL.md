@@ -58,7 +58,7 @@ From source: `uv --directory "<path>" run windows-mcp serve`. On Windows path is
 
 Search order: `--config /path/to/config.toml`, then `~/.windows-mcp/config.toml`. CLI flags override the file.
 
-Common tables: `[server]` (`transport`, `host`, `port`, `auth_key`, `ssl_certfile`, `ssl_keyfile`, `language`, …), `[security]` (`ip_allowlist`, `cors_origins`, OAuth client id/secret), `[tools]` (`exclude = ["PowerShell", "Registry"]`), `[control]` (`enabled`, `policy`, `idle_timeout_seconds`, `consent_countdown_seconds`).
+Common tables: `[server]` (`transport`, `host`, `port`, `auth_key`, `ssl_certfile`, `ssl_keyfile`, `language`, …), `[security]` (`ip_allowlist`, `cors_origins`, OAuth client id/secret), `[tools]` (`exclude = ["PowerShell", "Registry"]`), `[control]` (`enabled`, `policy`, `idle_timeout_seconds`, `consent_countdown_seconds`, `consent_timeout`).
 
 ## Security flags (remote HTTP)
 

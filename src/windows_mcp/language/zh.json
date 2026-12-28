@@ -13,6 +13,7 @@
         "consent_title": "AI 即将接管这台电脑",
         "consent_note": "如果你不作答而继续使用电脑，控制权仍在你手上。",
         "consent_countdown": "{seconds} 秒后开始",
+        "consent_countdown_deny": "{seconds} 秒后拒绝",
         "consent_allow": "现在允许",
         "consent_deny": "拒绝"
       },
@@ -101,6 +102,7 @@
         "consent_title": "AI 即將接管這台電腦",
         "consent_note": "如果你不作答而繼續使用電腦，控制權仍在你手上。",
         "consent_countdown": "{seconds} 秒後開始",
+        "consent_countdown_deny": "{seconds} 秒後拒絕",
         "consent_allow": "現在允許",
         "consent_deny": "拒絕"
       },

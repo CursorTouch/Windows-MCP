@@ -746,6 +746,7 @@ enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
 consent_countdown_seconds = 10
+consent_timeout = "allow"
 ```
 
 Or override it for one MCP server launch:
@@ -784,6 +785,12 @@ are using the computer, instead of a silent `USER_CONTROL`. After you deny, igno
 while working, or take the desktop back from AI, calls return `USER_CONTROL` without
 asking until you have been idle for `idle_timeout_seconds`. Set
 `consent_countdown_seconds = 0` (0–60) to start control without asking.
+
+Set `consent_timeout = "deny"` to refuse the call with `CONTROL_DENIED` when nobody
+answers the countdown, so that control starts only after **Allow now**. The dialog then
+counts down with "Denying in N s", and the next gated call asks again. The setting covers
+only the calls that the policy gates: use `policy = "strict"` to include screenshots,
+PowerShell and file access. It has no effect with `consent_countdown_seconds = 0`.
 
 During AI control, small mouse movements remain blocked without pausing the current
 tool. Mouse takeover adds up the length of each relative raw-input movement,
