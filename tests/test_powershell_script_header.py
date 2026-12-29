@@ -68,7 +68,7 @@ def test_syntax_error_after_a_header_is_reported(shell):
         USING + "if ($true) { 'b' } }", timeout=60, shell=shell, combine=operator.add
     )
     assert status == 1
-    assert "UnexpectedToken" in output
+    assert "ParserError" in output
 
 
 @both_shells
