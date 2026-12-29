@@ -27,6 +27,22 @@ def test_task_action_uses_headless_conhost(monkeypatch):
     assert f"-Execute '{script}'" not in ps, "a directly executed .cmd shows a console window"
 
 
+def test_task_action_escapes_an_apostrophe_in_the_profile_folder(monkeypatch):
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    cli._register_task_powershell("Windows-MCP", r"C:\Users\O'Brien\.windows-mcp\start-server.cmd")
+
+    expected = (
+        r"""-Argument '--headless cmd.exe /c "C:\Users\O''Brien\.windows-mcp\start-server.cmd"';"""
+    )
+    assert expected in captured["args"][-1]
+
+
 def test_headless_argument_quotes_paths_with_spaces():
     arg = cli._headless_task_argument(r"C:\Users\John Doe\.windows-mcp\start-server.cmd")
     assert arg == r'--headless cmd.exe /c "C:\Users\John Doe\.windows-mcp\start-server.cmd"'
