@@ -1,6 +1,6 @@
 {
   "name": "windows-mcp",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Skills and MCP packaging for Windows-MCP: automate Windows desktops with Screenshot, Snapshot, Click, Type, App, FileSystem, and related tools.",
   "author": {
     "name": "CursorTouch",
