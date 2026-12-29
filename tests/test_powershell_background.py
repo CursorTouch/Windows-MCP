@@ -149,10 +149,12 @@ def test_status_caps_a_large_answer():
 
     text = jobs.job_status(job_id, max_output=500)
 
+    body = text.split("\n\n", 1)[1]
     assert "bytes left out" in text
     assert "Pass offset=0" in text
     assert "characters omitted" not in text
     assert "Re-run the command" not in text
+    assert len(body) <= 500
     assert len(text) < 1000
 
 
@@ -198,12 +200,160 @@ def test_status_preview_cuts_multibyte_text_at_character_boundaries():
     (jobs._job_dir(job_id) / "stdout.log").write_bytes(content.encode("utf-8"))
     jobs._JOBS[job_id] = record
 
-    text = jobs.job_status(job_id, max_output=61)
+    text = jobs.job_status(job_id, max_output=108)
+    body = text.split("\n\n", 1)[1]
 
     assert "HEAD" in text
     assert "END" in text
     assert "bytes left out" in text
+    assert "\ufffd" not in text
+    assert len(body) <= 108
     text.encode("utf-8")
+
+
+def test_read_log_preview_never_exceeds_max_output():
+    job_id = "abcdef12345e"
+    record = _record(job_id)
+    content = b"HEAD\n" + b"x" * 5000 + b"\nEND\n"
+    output = jobs._job_dir(job_id) / "stdout.log"
+    output.write_bytes(content)
+    jobs._JOBS[job_id] = record
+
+    marker_len = len(
+        f"\n...[{len(content):,} bytes left out. Pass offset=0 to page through the whole log.]...\n"
+    )
+    limits = (
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        10,
+        20,
+        50,
+        61,
+        marker_len,
+        marker_len + 1,
+        marker_len + 2,
+        marker_len + 3,
+        100,
+        300,
+        500,
+        2000,
+    )
+    for limit in limits:
+        preview, next_offset, total = jobs._read_log_preview(output, limit)
+        assert len(preview) <= limit, f"max_output={limit}: got {len(preview)} chars"
+        assert next_offset == len(content)
+        assert total == len(content)
+        if limit < 5:
+            assert preview == content[:limit].decode("utf-8")
+        elif limit < marker_len + 2:
+            assert "..." in preview
+            assert "bytes left out" not in preview
+        else:
+            assert "bytes left out" in preview
+            head_part, marker_part, tail_part = re.fullmatch(
+                r"(.*?)(\n\.\.\.\[[\d,]+ bytes left out\. Pass offset=0 to page through the whole log\.\]\.\.\.\n)(.*)",
+                preview,
+                re.DOTALL,
+            ).groups()
+            reported = int(re.search(r"\[([\d,]+) bytes", marker_part).group(1).replace(",", ""))
+            assert reported == len(content) - len(head_part.encode("utf-8")) - len(
+                tail_part.encode("utf-8")
+            )
+
+
+def test_read_log_preview_multibyte_and_invalid_utf8_budgets():
+    job_id = "abcdef12345f"
+    record = _record(job_id)
+    output = jobs._job_dir(job_id) / "stdout.log"
+    content = ("HEAD\n" + "中文🙂" * 100 + "\nEND\n").encode("utf-8")
+    output.write_bytes(content)
+    jobs._JOBS[job_id] = record
+
+    marker_len = len(
+        f"\n...[{len(content):,} bytes left out. Pass offset=0 to page through the whole log.]...\n"
+    )
+    for limit in (1, 2, 3, 4, 5, 6, 10, 20, 61, marker_len + 1, marker_len + 2, 100, 108, 200):
+        preview, next_offset, total = jobs._read_log_preview(output, limit)
+        assert len(preview) <= limit, f"max_output={limit}: got {len(preview)} chars"
+        assert "\ufffd" not in preview
+        preview.encode("utf-8")
+        assert next_offset == len(content)
+        assert total == len(content)
+        if limit >= marker_len + 2:
+            assert "bytes left out" in preview
+        elif limit >= 5:
+            assert "..." in preview
+            assert "bytes left out" not in preview
+
+    invalid = b"\xffabcd" + b"x" * 100
+    output.write_bytes(invalid)
+    inv_marker_len = len(
+        f"\n...[{len(invalid):,} bytes left out. Pass offset=0 to page through the whole log.]...\n"
+    )
+    preview, next_offset, total = jobs._read_log_preview(output, inv_marker_len + 2)
+    assert len(preview) <= inv_marker_len + 2
+    assert f"[{len(invalid) - 2:,} bytes left out." in preview
+    assert next_offset == len(invalid)
+    assert total == len(invalid)
+
+    split_invalid = b"\xc3(abc" + b"x" * 100
+    output.write_bytes(split_invalid)
+    split_marker_len = len(
+        f"\n...[{len(split_invalid):,} bytes left out. "
+        "Pass offset=0 to page through the whole log.]...\n"
+    )
+    preview, next_offset, total = jobs._read_log_preview(output, split_marker_len + 2)
+    assert len(preview) <= split_marker_len + 2
+    assert f"[{len(split_invalid) - 2:,} bytes left out." in preview
+    assert next_offset == len(split_invalid)
+    assert total == len(split_invalid)
+
+    for case in (b"\xc3\xffab" + b"x" * 100, b"\xc3\xc3\xa9a" + b"x" * 100):
+        output.write_bytes(case)
+        case_marker_len = len(
+            f"\n...[{len(case):,} bytes left out. Pass offset=0 to page through the whole log.]...\n"
+        )
+        preview, next_offset, total = jobs._read_log_preview(output, case_marker_len + 2)
+        assert len(preview) <= case_marker_len + 2
+        assert f"[{len(case) - 2:,} bytes left out." in preview
+        assert next_offset == len(case)
+        assert total == len(case)
+
+
+def test_status_without_offset_small_max_output_uses_short_marker():
+    job_id = "abcdef123460"
+    record = _record(job_id)
+    content = b"HEAD\n" + b"x" * 500 + b"\nEND\n"
+    (jobs._job_dir(job_id) / "stdout.log").write_bytes(content)
+    jobs._JOBS[job_id] = record
+
+    for limit in (1, 2, 3, 4, 5, 20, 50, 61):
+        text = jobs.job_status(job_id, max_output=limit)
+        body = text.split("\n\n", 1)[1]
+        assert len(body) <= limit, f"max_output={limit}: got {len(body)} chars"
+        if limit >= 5:
+            assert "..." in body
+            assert "bytes left out" not in body
+
+
+def test_read_log_preview_zero_or_negative_disables_capping():
+    job_id = "abcdef123461"
+    record = _record(job_id)
+    content = b"HEAD\n" + b"x" * 500 + b"\nEND\n"
+    output = jobs._job_dir(job_id) / "stdout.log"
+    output.write_bytes(content)
+    jobs._JOBS[job_id] = record
+
+    for limit in (0, -1):
+        preview, next_offset, total = jobs._read_log_preview(output, limit)
+        assert preview == content.decode("utf-8")
+        assert next_offset == len(content)
+        assert total == len(content)
 
 
 def test_following_offsets_reads_every_byte_of_a_large_log():
