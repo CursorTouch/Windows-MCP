@@ -52,7 +52,7 @@ def _validate_finite_number(value: object, name: str) -> None:
         raise ValueError(f"{name} must be a finite number")
 
 
-def _as_loc(value: list | str | None) -> list | None:
+def _as_loc(value: list | str | None, name: str = "loc") -> list | None:
     """Coerce a JSON-stringified list back to a list.
 
     Claude Desktop strips anyOf schemas and the model serializes lists as
@@ -60,7 +60,14 @@ def _as_loc(value: list | str | None) -> list | None:
     """
     if value is None or isinstance(value, list):
         return value
-    return json.loads(value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a JSON array") from exc
+        if isinstance(parsed, list):
+            return parsed
+    raise ValueError(f"{name} must be a JSON array")
 
 
 # One optional leading sign followed by decimal digits — exactly what int()
@@ -422,7 +429,7 @@ def register(
         loc = _as_loc(loc)
         if label is not None:
             loc = _resolve_label(desktop, label)
-        if loc and len(loc) != 2:
+        if loc is not None and len(loc) != 2:
             raise ValueError("Location must be a list of exactly 2 integers [x, y]")
         desktop.scroll(loc, type, direction, wheel_times)
         # The conditional used to cover the whole message, so a scroll at the
@@ -453,8 +460,8 @@ def register(
         ctx: Context = None,
     ) -> str:
         desktop = get_desktop()
-        loc = _as_loc(loc)
-        from_loc = _as_loc(from_loc)
+        loc = _as_loc(loc, "loc")
+        from_loc = _as_loc(from_loc, "from_loc")
         drag = _as_bool(drag, "drag")
         if loc is None and label is None:
             raise ValueError("Either loc or label must be provided.")

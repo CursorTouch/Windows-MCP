@@ -38,9 +38,26 @@ class FakeDesktop:
     def __init__(self) -> None:
         self.desktop_state = object()
         self.type_calls: list[dict[str, object]] = []
+        self.click_calls: list[dict[str, object]] = []
+        self.scroll_calls: list[tuple] = []
+        self.multi_select_calls: list[tuple] = []
+        self.multi_edit_calls: list[object] = []
 
     def type(self, **kwargs: object) -> None:
         self.type_calls.append(kwargs)
+
+    def click(self, **kwargs: object) -> None:
+        self.click_calls.append(kwargs)
+
+    def scroll(self, *args: object) -> None:
+        self.scroll_calls.append(args)
+
+    def multi_select(self, *args: object) -> None:
+        self.multi_select_calls.append(args)
+
+    def multi_edit(self, locs: object) -> list[str]:
+        self.multi_edit_calls.append(locs)
+        return []
 
 
 def _tools(desktop: FakeDesktop) -> dict[str, Callable]:
@@ -215,3 +232,44 @@ def test_type_tool_passes_parsed_booleans_through() -> None:
             "press_enter": False,
         }
     ]
+
+
+@pytest.mark.parametrize("bad_loc", ['{"x": 1, "y": 2}', '"ab"', "123", "null", "not-json"])
+def test_click_and_type_reject_non_list_json_loc_before_calling_desktop(bad_loc: str) -> None:
+    fake = FakeDesktop()
+    tools = _tools(fake)
+
+    with pytest.raises(ValueError, match="JSON array"):
+        asyncio.run(tools["Click"](loc=bad_loc))
+    with pytest.raises(ValueError, match="JSON array"):
+        asyncio.run(tools["Type"](text="hi", loc=bad_loc))
+
+    assert fake.click_calls == []
+    assert fake.type_calls == []
+
+
+@pytest.mark.parametrize("bad_loc", [[], "[]", '"ab"', '{"x": 1, "y": 2}'])
+def test_scroll_rejects_empty_or_non_list_loc_before_calling_desktop(bad_loc: object) -> None:
+    fake = FakeDesktop()
+
+    with pytest.raises(ValueError):
+        asyncio.run(_tools(fake)["Scroll"](loc=bad_loc))
+
+    assert fake.scroll_calls == []
+
+
+@pytest.mark.parametrize("bad_value", ['{"x": 1}', '"ab"', "123", "not-json"])
+def test_multi_tools_reject_non_list_json_locs_and_labels(bad_value: str) -> None:
+    from windows_mcp.tools.multi import register as register_multi
+
+    fake = FakeDesktop()
+    mcp = FakeMCP()
+    register_multi(mcp, get_desktop=lambda: fake, get_analytics=lambda: None)
+
+    with pytest.raises(ValueError, match="JSON array"):
+        asyncio.run(mcp.tools["MultiSelect"](locs=bad_value))
+    with pytest.raises(ValueError, match="JSON array"):
+        asyncio.run(mcp.tools["MultiEdit"](labels=bad_value))
+
+    assert fake.multi_select_calls == []
+    assert fake.multi_edit_calls == []
