@@ -608,6 +608,7 @@ def test_screenshot_error_restores_indicator_without_flash(monkeypatch):
 
 
 def test_stalled_capture_releases_physical_input_and_keeps_status_available(monkeypatch):
+    monkeypatch.setattr(control, "_CAPTURE_PAUSE_WAIT_SECONDS", 0.05)
     owner = control.ControlCoordinator()
     with owner._lock:
         owner._set_locked("ready")

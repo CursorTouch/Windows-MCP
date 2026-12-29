@@ -53,7 +53,8 @@ def _key(owner: control.ControlCoordinator) -> int:
 def owner(monkeypatch: pytest.MonkeyPatch) -> InterleavedCoordinator:
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 0)
     owner = InterleavedCoordinator()
-    owner._set_locked("ready")
+    with owner._lock:
+        owner._set_locked("ready")
     return owner
 
 
