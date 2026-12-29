@@ -269,6 +269,7 @@ class Tree:
             element_limit=self.element_budget.limit,
             timed_out=self.element_budget.timed_out,
             timed_out_window=self.element_budget.timed_out_window,
+            unread_windows=dict.fromkeys(self.element_budget.unread_handles, ""),
             failed_handles=list(dict.fromkeys(failed_handles)),
         )
 
@@ -322,8 +323,9 @@ class Tree:
                     )
                     continue
             if self.element_budget.out_of_time():
-                logger.debug("[Tree] Out of time — skipping remaining windows")
-                break
+                logger.debug("[Tree] Out of time — skipping window %s", handle)
+                self.element_budget.unread_handles.append(handle)
+                continue
             is_browser = False
             try:
                 temp_node = ControlFromHandle(handle)

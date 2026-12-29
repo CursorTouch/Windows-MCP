@@ -148,6 +148,23 @@ def _failed_capture_note(failed_handles: list[int], failed_windows: dict[int, st
     )
 
 
+def _time_limit_note(window: str, unread_windows: dict[int, str]) -> str:
+    where = f' while reading "{_escape_line_breaks(window)}"' if window else ""
+    unread = [
+        _format_failed_window(h, unread_windows) for h, name in unread_windows.items() if name
+    ]
+    if len(unread) < len(unread_windows):
+        unread.append("unlisted windows such as menus or the taskbar")
+    not_read = f" Not read: {', '.join(unread)}." if unread else ""
+    return (
+        f"... [incomplete: time ran out{where}, so elements can be missing.{not_read} Another "
+        "Snapshot would start over. Call Screenshot to see the screen without the UI tree, or "
+        'bring the window you need to the front with the App tool (mode="switch"), because that '
+        "one is read first. WINDOWS_MCP_EXCLUDE_PROCESSES skips a slow program, and "
+        "WINDOWS_MCP_MAX_TREE_SECONDS allows more time if the client waits that long.]"
+    )
+
+
 def _covered_windows_note(covered_windows: dict[int, str]) -> str:
     listed = ", ".join(_format_failed_window(h, covered_windows) for h in covered_windows)
     return (
@@ -266,9 +283,11 @@ class TreeState:
     truncated: bool = False
     element_limit: int = 0
     # The capture ended at its deadline. The window is the one it was reading, or empty if it
-    # was between two windows.
+    # was between two windows. The unread windows are those it didn't get to, with an empty
+    # title if Snapshot doesn't list them.
     timed_out: bool = False
     timed_out_window: str = ""
+    unread_windows: dict[int, str] = field(default_factory=dict)
     failed_handles: list[int] = field(default_factory=list)
     failed_windows: dict[int, str] = field(default_factory=dict)
     covered_windows: dict[int, str] = field(default_factory=dict)
@@ -282,6 +301,8 @@ class TreeState:
             notes.append(_background_browsers_note(self.background_browsers))
         if self.truncated:
             notes.append(_truncation_note(self.element_limit))
+        if self.timed_out:
+            notes.append(_time_limit_note(self.timed_out_window, self.unread_windows))
         if self.failed_handles:
             notes.append(_failed_capture_note(self.failed_handles, self.failed_windows))
         return notes

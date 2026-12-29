@@ -7,7 +7,8 @@ produce a response too large for the calling client to handle. TreeElementBudget
 gives Tree.get_state a cheap, dependency-free way to stop early once a
 configurable element count is reached, while still returning a partial —
 clearly marked as truncated — result instead of hanging or failing outright.
-WaitFor also gives it a deadline, because a capture can take longer than its timeout.
+WaitFor and Snapshot also give it a deadline, because a capture can take longer than the
+timeout of WaitFor, or than the MCP client waits for the answer.
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ DEFAULT_MAX_TREE_ELEMENTS = 500
 # limit. A configured environment value higher than this becomes the ceiling,
 # and a lowered environment value is never raised by a per-call request.
 MAX_TREE_ELEMENTS_CEILING = 2000
+# An MCP client can give up after 60 seconds, which is the default of the TypeScript SDK. The
+# answer is lost then, and the server is still busy with it when the next tool is called. The
+# other 20 seconds are for the screenshot, and for a program that hangs when the time is up:
+# up to three more calls can run into their timeout of 5 seconds then.
+DEFAULT_MAX_TREE_SECONDS = 40.0
 
 
 def resolve_max_tree_elements(
@@ -86,6 +92,37 @@ def resolve_max_tree_elements(
     return min(requested, ceiling)
 
 
+def resolve_max_tree_seconds(
+    env: "os._Environ[str] | dict[str, str] | None" = None,
+) -> float | None:
+    """Return how many seconds after its start a Snapshot stops reading the UI tree.
+
+    Args:
+        env: Mapping to read from. Defaults to ``os.environ``.
+
+    Returns:
+        ``WINDOWS_MCP_MAX_TREE_SECONDS``, or None when it is ``0``, which means no limit.
+        ``DEFAULT_MAX_TREE_SECONDS`` when the variable is unset, blank, negative, or not a
+        finite number.
+    """
+    source = os.environ if env is None else env
+    raw = source.get("WINDOWS_MCP_MAX_TREE_SECONDS", "")
+    if not raw.strip():
+        return DEFAULT_MAX_TREE_SECONDS
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = math.nan
+    if not 0 <= seconds < math.inf:
+        logger.warning(
+            "Invalid WINDOWS_MCP_MAX_TREE_SECONDS value %r, using default %g",
+            raw,
+            DEFAULT_MAX_TREE_SECONDS,
+        )
+        return DEFAULT_MAX_TREE_SECONDS
+    return seconds or None
+
+
 # A capture may read the tree for this long, however close its deadline is. The timeout of WaitFor
 # can be shorter than one capture takes, and WaitFor looks once more when its time is up.
 MIN_TREE_SECONDS = 2.0
@@ -111,6 +148,7 @@ class TreeElementBudget:
         self.deadline = deadline
         self.timed_out = False
         self.timed_out_window = ""
+        self.unread_handles: list[int] = []
 
     @property
     def exhausted(self) -> bool:
