@@ -195,3 +195,55 @@ async def test_protected_call_can_run_while_background_is_running():
     finally:
         release.set()
         await asyncio.wait_for(task, 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["Screenshot", "Snapshot"])
+async def test_capture_tools_serialize_with_call_lock_without_lease(tool_name):
+    owner = ControlCoordinator()  # Default policy is relaxed; capture tools do not require a lease.
+    owner.begin_call = Mock(side_effect=AssertionError("capture acquired lease"))
+    owner.end_call = Mock(side_effect=AssertionError("capture extended lease"))
+    gate = ControlToolGate(owner, SimpleNamespace(remember=lambda _: None))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def capture(_):
+        entered.set()
+        await release.wait()
+        return "captured"
+
+    # While a mutating call holds _call_lock, capture must wait instead of preempting it.
+    await gate._call_lock.acquire()
+    task = asyncio.create_task(gate.on_call_tool(context(tool_name), capture))
+    try:
+        await asyncio.sleep(0.05)
+        assert not entered.is_set()
+        gate._call_lock.release()
+        await asyncio.wait_for(entered.wait(), 2)
+        # While capture runs, _call_lock is held so mutating calls cannot race with pause_for_capture().
+        assert gate._call_lock.locked()
+        release.set()
+        assert await asyncio.wait_for(task, 2) == "captured"
+        assert not gate._call_lock.locked()
+        owner.begin_call.assert_not_called()
+        owner.end_call.assert_not_called()
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if gate._call_lock.locked():
+            gate._call_lock.release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["Screenshot", "Snapshot"])
+async def test_capture_tools_still_run_in_user_state_under_relaxed_policy(tool_name):
+    owner = ControlCoordinator()
+    owner.policy = "relaxed"
+    owner._state = "user"
+    owner._last_user = time.monotonic()
+    gate = ControlToolGate(owner, SimpleNamespace(remember=lambda _: None))
+    result = await asyncio.wait_for(
+        gate.on_call_tool(context(tool_name), lambda _: asyncio.sleep(0, result="ok")), 2
+    )
+    assert result == "ok"
+    assert not gate._call_lock.locked()
