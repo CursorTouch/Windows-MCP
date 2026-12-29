@@ -243,12 +243,6 @@ class ControlToolGate(Middleware):
         if not requires_control(
             self.controller.policy, name, getattr(context.message, "arguments", None)
         ):
-            # Capture/observation tools (Screenshot, Snapshot) call pause_for_capture(),
-            # which clears _suppress and marks _visual_paused; serialize them with
-            # _call_lock so they never preempt an active mutating tool without creating an AI lease.
-            if name in ("Screenshot", "Snapshot"):
-                async with self._call_lock:
-                    return await call_next(context)
             # Background work neither waits for the desktop lock nor creates a lease.
             # Resource-specific serialization (such as the UIA worker) still applies.
             return await call_next(context)
@@ -303,8 +297,9 @@ class ControlToolGate(Middleware):
             request_marker = current_request_closed.set(request_closed)
             try:
                 # A synchronous indicator failure can invalidate the lease
-                # during begin_call's state notification.
-                self.controller.checkpoint(token)
+                # during begin_call's state notification; run off-loop because
+                # checkpoint() may wait briefly for a concurrent capture pause.
+                await asyncio.to_thread(self.controller.checkpoint, token)
                 return await call_next(context)
             except Exception as exc:
                 from windows_mcp.desktop.control import ControlBlocked

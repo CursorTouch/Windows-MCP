@@ -29,6 +29,10 @@ from windows_mcp.desktop.control_win32 import (
 
 # The hand leaving the mouse right after clicking Allow must not take the desktop back.
 _CONSENT_GRACE_SECONDS = 1.0
+# How long checkpoint() and begin_call() wait while a screenshot capture
+# temporarily hides the AI indicator before failing closed.
+_CAPTURE_PAUSE_WAIT_SECONDS = 5.0
+_CAPTURE_PAUSE_POLL_SECONDS = 0.05
 
 
 def describe_failure(exc: BaseException) -> str:
@@ -68,6 +72,7 @@ class ControlCoordinator:
         self.policy = "relaxed"
         self.consent_countdown_seconds = 10
         self._lock = threading.Lock()
+        self._capture_cond = threading.Condition(self._lock)
         # Granted by the consent prompt; revoked whenever the person takes the desktop.
         self._consented = False
         # Refused, ignored while working, or took the desktop back: do not ask again until idle.
@@ -197,17 +202,60 @@ class ControlCoordinator:
             self.input_ledger.block_new()
             return self._generation
 
+    def _wait_for_capture_resume_locked(
+        self,
+        *,
+        generation: int | None = None,
+        request_closed: threading.Event | None = None,
+    ) -> None:
+        """Wait while a capture has paused the active AI lease, up to the wait limit.
+
+        Caller must hold ``self._lock``. Waiting releases ``self._lock`` so
+        capture restore, watchdog refreshes, and state transitions stay unblocked.
+        """
+        deadline: float | None = None
+        while (
+            self._visual_paused
+            and self._state == "ai"
+            and (generation is None or self._generation == generation)
+            and not (request_closed is not None and request_closed.is_set())
+            and not self._stop.is_set()
+            and not self._emergency
+            and not self._fast_takeover
+            and not self._fast_pending
+            and not self._rotating
+            and not self._pressed
+            and not self._mouse_down
+            and not self._physical_takeover_locked()
+        ):
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + _CAPTURE_PAUSE_WAIT_SECONDS
+            remaining = deadline - now
+            if remaining <= 0:
+                break
+            self._capture_cond.wait(timeout=min(remaining, _CAPTURE_PAUSE_POLL_SECONDS))
+
     def resume_after_capture(self, generation: int | None, *, restored: bool) -> None:
         """Re-arm only after the indicator is restored and no user event occurred."""
         if generation is None:
             return
         if not restored or (self._health_probe is not None and not self._health_probe()):
             self._fail_open()
+            with self._lock:
+                self._capture_cond.notify_all()
             return
         with self._lock:
-            if generation == self._generation:
-                self._visual_paused = False
-            self._arm_visible_locked(generation)
+            try:
+                if generation == self._generation:
+                    self._visual_paused = False
+                self._arm_visible_locked(generation)
+            except RuntimeError as exc:
+                # A remaining ledger hold can prevent re-arming. Make the lease
+                # visibly unavailable and let fail-open recovery release the hold.
+                self._fail_open(reason=describe_failure(exc))
+            finally:
+                self._capture_cond.notify_all()
 
     def _snapshot_locked(self, now: float) -> dict:
         state = (
@@ -304,6 +352,7 @@ class ControlCoordinator:
         self._suppress = suppress
         # Each state has its own worker cadence: re-plan the worker's wait now.
         self._release_requested.set()
+        self._capture_cond.notify_all()
         return True
 
     def _tick_locked(self, now: float) -> bool:
@@ -393,6 +442,13 @@ class ControlCoordinator:
             # Hooks can deliver input while enable() waits for the ledger lock.
             baseline = self._last_physical_event
             changed = self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
+            if self._visual_paused:
+                self._wait_for_capture_resume_locked()
+                now = time.monotonic()
+                baseline = self._last_physical_event
+                changed = (
+                    self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
+                ) or changed
             if self._pressed or self._mouse_down:
                 blocked = ("PHYSICAL_INPUT_HELD", self._snapshot_locked(now))
             elif (
@@ -446,6 +502,10 @@ class ControlCoordinator:
     def checkpoint(self, token: int) -> None:
         with self._lock:
             request_closed = current_request_closed.get()
+            if self._visual_paused:
+                self._wait_for_capture_resume_locked(
+                    generation=token, request_closed=request_closed
+                )
             if (
                 (request_closed is not None and request_closed.is_set())
                 or self._stop.is_set()

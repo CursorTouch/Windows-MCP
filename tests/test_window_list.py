@@ -254,6 +254,14 @@ def test_excluded_process_is_not_listed_but_still_covers(
         pytest.param(
             FakeWindow(1, class_name="Qt683QWindowPopupDropShadowSaveBits"), True, id="qt-menu"
         ),
+        pytest.param(FakeWindow(1, class_name="ComboLBox"), True, id="combo-box-list"),
+        pytest.param(
+            FakeWindow(
+                1, style=win32con.WS_POPUP, extended_style=win32con.WS_EX_NOACTIVATE, owner=9
+            ),
+            True,
+            id="select-list-in-edge",
+        ),
         pytest.param(
             FakeWindow(1, style=win32con.WS_POPUP, extended_style=win32con.WS_EX_TOPMOST, owner=2),
             True,
@@ -378,3 +386,20 @@ def test_table_shows_no_position_for_minimized_windows(desktop: FakeDesktop) -> 
 
 def test_empty_table() -> None:
     assert windows_to_string([]) == "No windows found"
+
+
+def test_thin_overlap_prevents_screen_copy(desktop: FakeDesktop) -> None:
+    desktop.windows = [FakeWindow(9, rect=(0, 0, 30, 900)), FakeWindow(10, rect=(0, 0, 1600, 900))]
+    target = next(window for window in list_windows() if window.handle == 10)
+    assert target.visible_percent == 100
+    assert not window_list.is_fully_visible(target)
+
+
+def test_the_overlay_of_the_server_does_not_prevent_screen_copy(desktop: FakeDesktop) -> None:
+    desktop.windows = [
+        FakeWindow(9, rect=(0, 0, 1920, 30), class_name="WindowsMCPControl_top_1a2b"),
+        FakeWindow(10, rect=(0, 0, 1600, 900)),
+    ]
+    target = next(window for window in list_windows() if window.handle == 10)
+
+    assert window_list.is_fully_visible(target)

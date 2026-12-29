@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from windows_mcp.desktop import control
-from windows_mcp.desktop.control_recovery import StaleInputRecovery
+from windows_mcp.desktop.control_recovery import STUCK_KEY_SECONDS, StaleInputRecovery
 
 
 @pytest.fixture
@@ -121,6 +121,60 @@ def test_real_hold_never_times_out(case):
         samples(case, lambda vk: 0x8000, 1)
         clock[0] += 1
     assert owner._pressed == {0xA4}
+
+
+def stuck_key_case(case, vk):
+    owner, _, clock = case
+    owner._pressed.clear()
+    owner._pressed.add(vk)
+    owner._delivered_keys.add(vk)
+    clock[0] = owner._last_physical_event + STUCK_KEY_SECONDS
+    return owner
+
+
+def test_key_windows_never_saw_released_is_cleared_after_a_quiet_period(case):
+    # F4 went down, its up never reached Windows, and nothing has happened since.
+    owner = stuck_key_case(case, 0x73)
+    samples(case, lambda vk: 0x8000, 4)
+    assert owner._pressed == {0x73}
+    samples(case, lambda vk: 0x8000, 1)
+    assert not owner._pressed and not owner._delivered_keys
+    assert owner.status()["state"] == "ready"
+    owner.end_call(owner.begin_call("Probe"))
+
+
+def test_key_reported_down_is_kept_before_the_quiet_period_ends(case):
+    owner = stuck_key_case(case, 0x73)
+    case[2][0] = owner._last_physical_event + STUCK_KEY_SECONDS - 1
+    samples(case, lambda vk: 0x8000, 5)
+    assert owner._pressed == {0x73}
+
+
+def test_auto_repeat_keeps_a_real_hold(case):
+    owner = stuck_key_case(case, 0x73)
+    for _ in range(100):
+        owner._last_physical_event = case[2][0]  # The hook sees every repeated down.
+        samples(case, lambda vk: 0x8000, 1)
+    assert owner._pressed == {0x73}
+
+
+@pytest.mark.parametrize("vk", [0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5])
+def test_modifier_reported_down_is_never_cleared(case, vk):
+    # Windows would still apply it, turning the next click into e.g. a Ctrl+click.
+    owner = stuck_key_case(case, vk)
+    samples(case, lambda vk: 0x8000, 10)
+    assert owner._pressed == {vk}
+
+
+@pytest.mark.parametrize("held", ["modifier", "button"])
+def test_stuck_key_stays_while_another_hold_is_reported_down(case, held):
+    owner = stuck_key_case(case, 0x73)
+    if held == "modifier":
+        owner._pressed.add(0xA2)
+    else:
+        owner._mouse_down.add(1)
+    samples(case, lambda vk: 0x8000, 10)
+    assert 0x73 in owner._pressed
 
 
 @pytest.mark.parametrize("state", ["user", "ready", "takeover_pending"])

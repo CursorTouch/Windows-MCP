@@ -2,6 +2,8 @@
 
 import ctypes
 import queue
+import threading
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -56,7 +58,8 @@ def test_indicator_ack_precedes_suppression_and_physical_input_wins(monkeypatch)
     assert owner.status()["state"] == "user"
 
 
-def test_indicator_ack_arms_and_capture_pause_releases_physical_input():
+def test_indicator_ack_arms_and_capture_pause_releases_physical_input(monkeypatch):
+    monkeypatch.setattr(control, "_CAPTURE_PAUSE_WAIT_SECONDS", 0.05)
     owner = ready_controller()
     owner.set_health_probe(lambda: True)
     owner.subscribe(
@@ -76,6 +79,218 @@ def test_indicator_ack_arms_and_capture_pause_releases_physical_input():
     assert owner._suppress
 
 
+def test_checkpoint_waits_for_capture_resume_on_same_lease():
+    owner = ready_controller()
+    owner.set_health_probe(lambda: True)
+    owner.subscribe(
+        lambda status: owner.arm_visible(status["generation"]) if status["state"] == "ai" else None
+    )
+    token = owner.begin_call("Type")
+    generation = owner.pause_for_capture()
+    assert generation == token
+
+    entered = threading.Event()
+    finished = threading.Event()
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        entered.set()
+        try:
+            owner.checkpoint(token)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert entered.wait(2)
+        assert not finished.wait(0.05)
+        owner.resume_after_capture(generation, restored=True)
+        assert finished.wait(2)
+    finally:
+        owner.resume_after_capture(generation, restored=True)
+        thread.join(timeout=2)
+        owner.end_call(token)
+
+    assert errors == []
+    assert owner._suppress
+
+
+@pytest.mark.parametrize("reason", ["takeover", "restore_failed", "released", "cancelled"])
+def test_checkpoint_wakes_and_preempts_on_capture_pause_interruption(monkeypatch, reason):
+    owner = ready_controller()
+    owner.set_health_probe(lambda: True)
+    owner.subscribe(
+        lambda status: owner.arm_visible(status["generation"]) if status["state"] == "ai" else None
+    )
+    token = owner.begin_call("Type")
+    generation = owner.pause_for_capture()
+    assert generation == token
+
+    entered = threading.Event()
+    finished = threading.Event()
+    closed = threading.Event()
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        marker = control.current_request_closed.set(closed)
+        entered.set()
+        try:
+            owner.checkpoint(token)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            control.current_request_closed.reset(marker)
+            finished.set()
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert entered.wait(2)
+        assert not finished.wait(0.05)
+        if reason == "takeover":
+            monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 0)
+            key = control._KeyHookData()
+            key.vkCode = 0x41
+            owner._physical_key(0, 0x100, ctypes.addressof(key))
+        elif reason == "restore_failed":
+            owner.resume_after_capture(generation, restored=False)
+        elif reason == "released":
+            owner.release()
+        else:
+            closed.set()
+        assert finished.wait(2)
+    finally:
+        owner.resume_after_capture(generation, restored=True)
+        thread.join(timeout=2)
+        owner.end_call(token)
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], control.ControlBlocked)
+    assert errors[0].code == "CONTROL_PREEMPTED"
+
+
+def test_begin_call_waits_for_capture_resume():
+    owner = ready_controller()
+    owner.set_health_probe(lambda: True)
+    owner.subscribe(
+        lambda status: owner.arm_visible(status["generation"]) if status["state"] == "ai" else None
+    )
+    first = owner.begin_call("Click")
+    owner.end_call(first)
+    generation = owner.pause_for_capture()
+    assert generation == first
+
+    entered = threading.Event()
+    finished = threading.Event()
+    tokens: list[int] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        entered.set()
+        try:
+            tokens.append(owner.begin_call("Type"))
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert entered.wait(2)
+        assert not finished.wait(0.05)
+        owner.resume_after_capture(generation, restored=True)
+        assert finished.wait(2)
+    finally:
+        owner.resume_after_capture(generation, restored=True)
+        thread.join(timeout=2)
+        for token in tokens:
+            owner.end_call(token)
+
+    assert errors == []
+    assert tokens == [first]
+    assert owner._suppress
+
+
+@pytest.mark.parametrize("outcome", ["takeover", "restore_failed", "timeout"])
+def test_begin_call_fails_closed_when_capture_pause_does_not_rearm(monkeypatch, outcome):
+    if outcome == "timeout":
+        monkeypatch.setattr(control, "_CAPTURE_PAUSE_WAIT_SECONDS", 0.05)
+    owner = ready_controller()
+    owner.set_health_probe(lambda: True)
+    owner.subscribe(
+        lambda status: owner.arm_visible(status["generation"]) if status["state"] == "ai" else None
+    )
+    first = owner.begin_call("Click")
+    owner.end_call(first)
+    generation = owner.pause_for_capture()
+    assert generation == first
+
+    if outcome == "takeover":
+        # Wait briefly in a background thread, then simulate physical input.
+        entered = threading.Event()
+        finished = threading.Event()
+        errors: list[BaseException] = []
+
+        def worker() -> None:
+            entered.set()
+            try:
+                owner.begin_call("Type")
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        try:
+            assert entered.wait(2)
+            assert not finished.wait(0.05)
+            owner._last_physical_event = time.monotonic()
+            assert finished.wait(2)
+        finally:
+            owner.resume_after_capture(generation, restored=True)
+            thread.join(timeout=2)
+        assert len(errors) == 1
+        assert isinstance(errors[0], control.ControlBlocked)
+        assert errors[0].code == "USER_CONTROL"
+        assert owner.status()["state"] == "user"
+    elif outcome == "restore_failed":
+        entered = threading.Event()
+        finished = threading.Event()
+        errors: list[BaseException] = []
+
+        def worker() -> None:
+            entered.set()
+            try:
+                owner.begin_call("Type")
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        try:
+            assert entered.wait(2)
+            assert not finished.wait(0.05)
+            owner.resume_after_capture(generation, restored=False)
+            assert finished.wait(2)
+        finally:
+            owner.resume_after_capture(generation, restored=True)
+            thread.join(timeout=2)
+        assert len(errors) == 1
+        assert isinstance(errors[0], control.ControlBlocked)
+        assert errors[0].code == "CONTROL_UNAVAILABLE"
+    else:
+        with pytest.raises(control.ControlBlocked) as exc_info:
+            owner.begin_call("Type")
+        assert exc_info.value.code == "CONTROL_UNAVAILABLE"
+
+
 def test_capture_restore_failure_never_rearms():
     owner = ready_controller()
     owner.set_health_probe(lambda: True)
@@ -86,6 +301,25 @@ def test_capture_restore_failure_never_rearms():
     generation = owner.pause_for_capture()
     owner.resume_after_capture(generation, restored=False)
     assert owner._emergency and not owner._suppress
+
+
+def test_capture_with_a_remaining_input_hold_fails_open():
+    owner = ready_controller()
+    owner.set_health_probe(lambda: True)
+    owner.subscribe(
+        lambda status: owner.arm_visible(status["generation"]) if status["state"] == "ai" else None
+    )
+    owner.begin_call("Scroll")
+    release = Mock()
+    owner.input_ledger.press("key:shift", lambda: None, release, lambda: False)
+
+    generation = owner.pause_for_capture()
+    owner.resume_after_capture(generation, restored=True)
+
+    assert owner.status()["state"] == "unavailable"
+    assert not owner._suppress
+    assert owner.input_ledger.pending() == ()
+    release.assert_called_once_with()
 
 
 def test_stale_capture_generation_never_rearms_after_takeover():

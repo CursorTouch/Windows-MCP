@@ -251,6 +251,22 @@ def test_snapshot_ocr_rejects_boxes_without_ocr(monkeypatch):
     assert "require ocr=True" in result[0]
 
 
+def test_snapshot_ocr_rejects_a_single_window(monkeypatch):
+    tool = _snapshot_tool(monkeypatch)
+    result = asyncio.run(tool(ocr=True, window="vlc"))
+    assert "cannot be combined with window" in result[0]
+
+
+def test_a_failed_capture_ends_with_one_full_stop(monkeypatch):
+    def fail(*args, **kwargs):
+        raise ValueError("No such window.")
+
+    tool = _snapshot_tool(monkeypatch)
+    monkeypatch.setattr(snapshot_module, "capture_desktop_state", fail)
+    result = asyncio.run(tool(window="vlc"))
+    assert result[0].endswith("No such window. Please try again.")
+
+
 def test_snapshot_ocr_repairs_private_use_and_surrogate_text(fake_recognize):
     desktop = FakeDesktop()
     original = snapshot_module.recognize
