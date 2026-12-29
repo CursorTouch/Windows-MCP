@@ -1761,6 +1761,10 @@ class Desktop:
     _ES_MULTILINE = 0x0004
     _ES_PASSWORD = 0x0020
     _READ_BACK_LIMIT = 200
+    # What an editor keeps in an empty field: line breaks and zero-width characters.
+    _BLANK = "\r\n\u200b\ufeff"
+    # A placeholder is a short hint, so longer text isn't checked for one.
+    _PLACEHOLDER_LIMIT = 500
     # A slow app can still be working through the keys when the last one is sent.
     _LATE_TEXT_SECONDS = 1.0
 
@@ -1877,6 +1881,34 @@ class Desktop:
                 return None
         return None
 
+    def _is_empty(self, control, value: str | None) -> bool:
+        """Whether *value*, the text read from *control*, has nothing that was typed.
+
+        Chat boxes made with editors like TipTap or Quill show a placeholder while they are
+        empty, and Chromium reports it as the text of the field. There it is read-only, next
+        to an empty piece of text for the caret that isn't. Without that piece, it can be a
+        block that the page doesn't let the user edit.
+        """
+        if not value or not value.strip(self._BLANK):
+            return True
+        if len(value) > self._PLACEHOLDER_LIMIT:
+            return False
+        try:
+            texts = control.FindAll(
+                uia.TreeScope.TreeScope_Descendants,
+                uia.CreatePropertyCondition(
+                    uia.PropertyId.ControlTypeProperty, uia.ControlType.TextControl
+                ),
+            )
+            editable = [
+                text.Name or ""
+                for text in texts
+                if "readonly=true" not in (text.AriaProperties or "").split(";")
+            ]
+            return bool(editable) and not "".join(editable).strip(self._BLANK)
+        except Exception:
+            return False
+
     def _clear_field(self, control) -> str:
         """Empty the focused field without Ctrl+A.
 
@@ -1910,10 +1942,11 @@ class Desktop:
         # A busy app gets to the keys later. Until then the field still holds its text, and
         # setting the value as well would delete what is typed next.
         remaining = self._wait_for_value(
-            control, lambda value: value != before, self._BUSY_SECONDS if before else 0
+            control,
+            lambda value: value != before,
+            0 if self._is_empty(control, before) else self._BUSY_SECONDS,
         )
-        # An empty rich text field can still have a line break
-        if remaining and remaining.strip("\r\n"):
+        if not self._is_empty(control, remaining):
             try:
                 pattern = control.GetPattern(uia.PatternId.ValuePattern)
                 if pattern is not None and not pattern.IsReadOnly:
@@ -1921,12 +1954,12 @@ class Desktop:
                     pattern.SetValue("", waitTime=0.05)
                     owner.record_step_current()
                     remaining = self._wait_for_value(
-                        control, lambda value: not (value or "").strip("\r\n"), self._BUSY_SECONDS
+                        control, lambda value: self._is_empty(control, value), self._BUSY_SECONDS
                     )
                     how += ", then UIA ValuePattern"
             except Exception:
                 pass
-        if remaining and remaining.strip("\r\n"):
+        if not self._is_empty(control, remaining):
             return f"Warning: {self._describe(control)} still held text after clearing ({how})."
         return f"Cleared {self._describe(control)} with {how}."
 
