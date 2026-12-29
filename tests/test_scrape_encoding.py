@@ -6,6 +6,7 @@ follow RFC 2616 and decode the body as ISO-8859-1, ignoring the in-document
 for instance, answers with a bare ``text/html`` while sending UTF-8.
 """
 
+import codecs
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -75,6 +76,28 @@ def test_scrape_decodes_utf8_document_when_header_omits_charset(
     content = _scrape(monkeypatch, UTF8_PAGE.encode("utf-8"), "text/html")
 
     assert "哈尔滨今天天气" in content, "UTF-8 page was decoded as ISO-8859-1"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["text/html", "text/html; charset=utf-8", "text/html; charset=iso-8859-1"],
+)
+def test_scrape_prefers_utf8_byte_order_mark_over_header_charset(
+    monkeypatch: pytest.MonkeyPatch, content_type: str
+) -> None:
+    content = _scrape(monkeypatch, codecs.BOM_UTF8 + LATIN1_PAGE.encode("utf-8"), content_type)
+
+    assert content.strip() == "Caf\u00e9 M\u00fcnchen, 20 \u00b0C"
+
+
+def test_scrape_drops_utf8_byte_order_mark_from_plain_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = codecs.BOM_UTF8 + '{"city": "M\u00fcnchen"}'.encode("utf-8")
+
+    content = _scrape(monkeypatch, payload, "application/json; charset=utf-8")
+
+    assert content == '{"city": "M\u00fcnchen"}'
 
 
 def test_scrape_uses_header_charset_when_present(monkeypatch: pytest.MonkeyPatch) -> None:

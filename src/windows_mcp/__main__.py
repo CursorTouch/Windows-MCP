@@ -1093,10 +1093,13 @@ def serve(
     # Applied automatically for loopback binds; skipped for 0.0.0.0/:: (too broad)
     # and when allow_insecure_remote is set.
     if transport != Transport.STDIO.value and not allow_insecure_remote:
+        host_header = _client_host(host)
         if is_loopback_host(host):
             computed_allowed_hosts: list[str] | None = ["localhost", "127.0.0.1", "[::1]"]
+            if host_header.lower() not in computed_allowed_hosts:
+                computed_allowed_hosts.append(host_header)
         elif host not in ("0.0.0.0", "::", ""):
-            computed_allowed_hosts = [host]
+            computed_allowed_hosts = [host_header]
         else:
             computed_allowed_hosts = None
     else:
@@ -1386,9 +1389,12 @@ def _register_task_powershell(task_name: str, script_path: str) -> subprocess.Co
     Without an ExecutionTimeLimit of zero, Task Scheduler ends the task after 72 hours, while
     the server keeps running without it.
     """
+    from windows_mcp.powershell.utils import ps_quote
+
+    # The script is in the profile folder, whose name can have an apostrophe (O'Brien).
     ps = (
         f"$action  = New-ScheduledTaskAction -Execute 'conhost.exe'"
-        f" -Argument '{_headless_task_argument(script_path)}';"
+        f" -Argument {ps_quote(_headless_task_argument(script_path))};"
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
         f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries"
         f" -ExecutionTimeLimit ([TimeSpan]::Zero);"

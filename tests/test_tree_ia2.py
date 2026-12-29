@@ -260,6 +260,36 @@ class TestWalkerRecord:
         assert walker.interactive == []
         assert [node.text for node in walker.informative] == ["Save"]
 
+    @pytest.mark.parametrize(
+        "name,value,extra_state,expected",
+        [
+            ("Email", "user@example.com", 0, ["Email: user@example.com"]),
+            ("Email", "", 0, ["Email"]),
+            ("Email", "Email", 0, ["Email"]),
+            ("", "user@example.com", 0, ["user@example.com"]),
+            ("", "", 0, []),
+            ("Password", "s3cr3t", ia2.STATE_SYSTEM_PROTECTED, ["Password"]),
+            ("", "s3cr3t", ia2.STATE_SYSTEM_PROTECTED, []),
+        ],
+    )
+    def test_disabled_focusable_text_field_is_only_text(
+        self, monkeypatch, name, value, extra_state, expected
+    ):
+        """aria-disabled inputs stay focusable in Firefox; WaitFor must not treat them as enabled."""
+        walker = self._build_walker()
+        monkeypatch.setattr(ia2, "_acc_name", lambda _: name)
+        monkeypatch.setattr(ia2, "_acc_value", lambda _: value)
+
+        walker._record(
+            MagicMock(),
+            role=ia2.ROLE_TEXT,
+            state=ia2.STATE_SYSTEM_FOCUSABLE | ia2.STATE_SYSTEM_UNAVAILABLE | extra_state,
+            location=(0, 0, 120, 24),
+        )
+
+        assert walker.interactive == []
+        assert [node.text for node in walker.informative] == expected
+
     def test_graphic_without_alt_is_skipped(self, monkeypatch):
         walker = self._build_walker()
         iacc = MagicMock()

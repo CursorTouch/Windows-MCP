@@ -2395,6 +2395,8 @@ class Desktop:
         ):
             # As in a browser, a byte order mark wins over the charset the server declares.
             response.encoding = "utf-16"
+        elif body.startswith(codecs.BOM_UTF8):
+            response.encoding = "utf-8-sig"  # also drops the mark from the text
         # markdownify reads any other body as one HTML text node: it collapses
         # line breaks and indentation and escapes "_" and "*", which mangles
         # JSON, source files and plain text. A missing type keeps the old path.

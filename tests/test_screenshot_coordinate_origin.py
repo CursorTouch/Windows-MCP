@@ -31,6 +31,7 @@ SCALE = re.compile(r"Screenshot Coordinate Scale: ([0-9.]+)")
 @pytest.fixture(autouse=True)
 def _default_screenshot_scale(monkeypatch) -> None:
     monkeypatch.delenv("WINDOWS_MCP_SCREENSHOT_SCALE", raising=False)
+    monkeypatch.delenv("WINDOWS_MCP_MAX_IMAGE_SIZE", raising=False)
 
 
 def _screenshot(
@@ -82,6 +83,7 @@ def _screenshot(
     desktop.get_screenshot = get_screenshot
 
     with (
+        patch("windows_mcp.desktop.service.win32_windows.list_windows", return_value=[]),
         patch(
             "windows_mcp.desktop.service.uia.GetVirtualScreenRect",
             return_value=(left, top, right - left, bottom - top),
@@ -213,3 +215,25 @@ def test_full_size_capture_at_screen_origin_needs_no_conversion() -> None:
     assert image.size == (1920, 1080)
     assert "Screenshot Size: (1920,1080)" in text
     assert "image pixel (200, 150)" not in text
+
+
+@pytest.mark.parametrize("scale", ["1.0", "0.5", "0.1"])
+def test_example_stays_inside_small_region(monkeypatch, scale: str) -> None:
+    monkeypatch.setenv("WINDOWS_MCP_SCREENSHOT_SCALE", scale)
+    text, image = _screenshot([Rect(0, 0, 1920, 1080)], (155, 235), region=[100, 200, 219, 279])
+    match = re.search(r"image pixel \((\d+), (\d+)\) → screen coordinate \((\d+), (\d+)\)", text)
+    assert match
+    x, y, sx, sy = map(int, match.groups())
+    assert 0 <= x < image.width and 0 <= y < image.height
+    assert 100 <= sx < 219 and 200 <= sy < 279
+    assert sx == 100 + round(x * 119 / image.width)
+    assert sy == 200 + round(y * 79 / image.height)
+
+
+def test_fractional_resize_maps_each_axis_from_actual_image_size(monkeypatch) -> None:
+    # Even where the old worked point fits, truncating each resized axis shifts the effective scale.
+    monkeypatch.setenv("WINDOWS_MCP_SCREENSHOT_SCALE", "0.2")
+    text, image = _screenshot([Rect(0, 0, 1014, 803)], (550, 350))
+    assert image.size == (202, 160)
+    assert "multiply image x by 5.019802 and y by 5.01875" in text
+    assert "image pixel (200, 150) → screen coordinate (1004, 753)" in text

@@ -225,7 +225,9 @@ def capture_desktop_state(
         stage_started_at = time.perf_counter()
 
     screenshot_bytes = None
+    image_size = None
     if use_vision and desktop_state.screenshot is not None:
+        image_size = desktop_state.screenshot.size
         buffered = io.BytesIO()
         desktop_state.screenshot.save(buffered, format="PNG")
         screenshot_bytes = buffered.getvalue()
@@ -258,6 +260,7 @@ def capture_desktop_state(
         "active_desktop": active_desktop,
         "all_desktops": all_desktops,
         "screenshot_bytes": screenshot_bytes,
+        "image_size": image_size,
         "use_ui_tree": use_ui_tree,
         "captured_window": captured_window,
     }
@@ -308,17 +311,33 @@ def build_snapshot_response(
         scale = desktop_state.screenshot_scale or 1.0
         origin_x, origin_y = _image_origin(desktop_state)
         origin = f"({origin_x},{origin_y})"
+        # Resizing rounds each dimension down independently, even for a uniform scale.
+        raw_width, raw_height = capture_result.get("image_size") or (
+            int(orig.width * scale),
+            int(orig.height * scale),
+        )
+        width, height = max(1, int(raw_width)), max(1, int(raw_height))
+        x, y = min(200, width - 1), min(150, height - 1)
+        sx, sy = round(x * orig.width / width), round(y * orig.height / height)
+        example = (
+            f"(e.g. image pixel ({x}, {y}) → screen coordinate ({origin_x + sx}, {origin_y + sy}))"
+        )
         if scale < 1.0:
-            coord_scale = round(1.0 / scale, 6)
+            fx, fy = round(orig.width / width, 6), round(orig.height / height, 6)
+            coord_scale = fx if fx == fy else f"(x: {fx}, y: {fy})"
+            conversion = (
+                f"multiply every image pixel coordinate by {fx}"
+                if fx == fy
+                else f"multiply image x by {fx} and y by {fy}"
+            )
             add_origin = ""
             if (origin_x, origin_y) != (0, 0):
                 add_origin = f", then add {origin}, the screen coordinate of image pixel (0, 0),"
             metadata_text += (
                 f"Screenshot Original Size: {orig.to_string()}\n"
                 f"Screenshot Coordinate Scale: {coord_scale} "
-                f"— image pixels are downscaled; multiply every image pixel coordinate by "
-                f"{coord_scale}{add_origin} before passing to Click, Move, Scroll, or any loc= argument "
-                f"(e.g. image pixel (200, 150) → screen coordinate ({origin_x + round(200 * coord_scale)}, {origin_y + round(150 * coord_scale)}))\n"
+                f"— image pixels are downscaled; {conversion}{add_origin} before passing to "
+                f"Click, Move, Scroll, or any loc= argument {example}\n"
             )
         else:
             metadata_text += f"Screenshot Size: {orig.to_string()}\n"
@@ -327,7 +346,7 @@ def build_snapshot_response(
                     f"Screenshot Origin: {origin} — image pixel (0, 0) is screen coordinate {origin}; "
                     f"add {origin} to every image pixel coordinate before passing to Click, Move, "
                     f"Scroll, or any loc= argument "
-                    f"(e.g. image pixel (200, 150) → screen coordinate ({origin_x + 200}, {origin_y + 150}))\n"
+                    f"{example}\n"
                 )
     if desktop_state.available_displays:
         metadata_text += "Visible Displays: "

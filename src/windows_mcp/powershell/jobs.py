@@ -296,14 +296,48 @@ def _read_log_preview(path: Path, max_output: int) -> tuple[str, int, int]:
     if max_output < 5:
         head, _, _ = _read_log_window(path, 0, max_output)
         return head[:max_output], total, total
-    head_budget = max_output * 2 // 5
+
+    def make_marker(left_out: int) -> str:
+        return (
+            f"\n...[{left_out:,} bytes left out. Pass offset=0 to page through the whole log.]...\n"
+        )
+
+    # Using the largest possible omission count gives an upper bound on the
+    # marker length; the final marker can only be shorter.
+    marker = make_marker(total)
+    if len(marker) + 2 > max_output:
+        marker = "..."
+    budget = max_output - len(marker)
+    head_budget = max(budget * 2 // 5, 1)
+    tail_budget = budget - head_budget
     head, skipped, _ = _read_log_window(path, 0, head_budget)
-    tail = _read_tail(path, max_output * 3 // 5)
+    if len(head) > head_budget:
+        # _read_log_window reads at least 4 bytes to avoid splitting a UTF-8
+        # character; trim back to head_budget and align skipped with the bytes
+        # that produced those characters.
+        head = head[:head_budget]
+        if marker != "...":
+            with open(path, "rb") as f:
+                raw = f.read(4)
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            seen = 0
+            skipped = 0
+            for index, byte in enumerate(raw):
+                piece = decoder.decode(bytes((byte,)), final=False)
+                if not piece:
+                    continue
+                seen += len(piece)
+                if seen > head_budget:
+                    skipped = index
+                    break
+                pending, _ = decoder.getstate()
+                skipped = index + 1 - len(pending)
+                if seen == head_budget:
+                    break
+    tail = _read_tail(path, tail_budget)
     left_out = max(total - skipped - len(tail), 0)
-    marker = (
-        f"\n...[{left_out:,} bytes left out. "
-        "Pass offset=0 to page through the whole log.]...\n"
-    )
+    if marker != "...":
+        marker = make_marker(left_out)
     return head + marker + tail.decode("utf-8", errors="replace"), total, total
 
 
