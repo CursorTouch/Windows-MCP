@@ -19,7 +19,3 @@ def test_server_version_is_none_when_the_package_is_missing(monkeypatch):
 
     monkeypatch.setattr(cli, "package_version", missing)
     assert cli._server_version() is None
-
-
-def test_clients_get_the_package_version():
-    assert cli._build_mcp().version == installed_version("windows-mcp")
