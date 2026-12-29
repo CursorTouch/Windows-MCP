@@ -909,9 +909,12 @@ def GetPixelColor(x: int, y: int, handle: int = 0) -> int:
     For example, console window doesn't support.
     """
     hdc = ctypes.windll.user32.GetWindowDC(ctypes.c_void_p(handle))
-    bgr = ctypes.windll.gdi32.GetPixel(hdc, x, y)
-    ctypes.windll.user32.ReleaseDC(ctypes.c_void_p(handle), ctypes.c_void_p(hdc))
-    return bgr
+    if not hdc:
+        return -1
+    try:
+        return ctypes.windll.gdi32.GetPixel(ctypes.c_void_p(hdc), x, y)
+    finally:
+        ctypes.windll.user32.ReleaseDC(ctypes.c_void_p(handle), ctypes.c_void_p(hdc))
 
 
 def MessageBox(content: str, title: str, flags: int = MB.Ok) -> int:

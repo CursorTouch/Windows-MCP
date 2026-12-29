@@ -429,3 +429,54 @@ def test_control_double_click_clicks_resolved_inner_position():
         mock.call(60, 45, 0.25),
         mock.call(60, 45, 0.1),
     ]
+
+
+# --- GetPixelColor HDC guard & cleanup -------------------------------------------------------
+
+
+def test_get_pixel_color_returns_clr_invalid_when_get_window_dc_fails():
+    import ctypes
+
+    with (
+        mock.patch.object(ctypes.windll.user32, "GetWindowDC", return_value=None),
+        mock.patch.object(ctypes.windll.gdi32, "GetPixel") as get_pixel_mock,
+        mock.patch.object(ctypes.windll.user32, "ReleaseDC") as release_dc_mock,
+    ):
+        assert uia_core.GetPixelColor(10, 20, 42) == -1
+
+    get_pixel_mock.assert_not_called()
+    release_dc_mock.assert_not_called()
+
+
+def test_get_pixel_color_wraps_64bit_hdc_and_releases_dc_on_error():
+    import ctypes
+    import pytest
+
+    wide_hdc = 0x100000001
+    seen_hdc_args = []
+
+    def fake_get_pixel(hdc_arg, x, y):
+        seen_hdc_args.append((hdc_arg, x, y))
+        return 0x00332211
+
+    with (
+        mock.patch.object(ctypes.windll.user32, "GetWindowDC", return_value=wide_hdc),
+        mock.patch.object(ctypes.windll.gdi32, "GetPixel", side_effect=fake_get_pixel),
+        mock.patch.object(ctypes.windll.user32, "ReleaseDC", return_value=1) as release_dc_mock,
+    ):
+        assert uia_core.GetPixelColor(10, 20, 0) == 0x00332211
+
+    assert len(seen_hdc_args) == 1
+    assert isinstance(seen_hdc_args[0][0], ctypes.c_void_p)
+    assert seen_hdc_args[0][0].value == wide_hdc
+    release_dc_mock.assert_called_once()
+
+    with (
+        mock.patch.object(ctypes.windll.user32, "GetWindowDC", return_value=wide_hdc),
+        mock.patch.object(ctypes.windll.gdi32, "GetPixel", side_effect=OSError("gdi failed")),
+        mock.patch.object(ctypes.windll.user32, "ReleaseDC", return_value=1) as release_dc_err_mock,
+        pytest.raises(OSError, match="gdi failed"),
+    ):
+        uia_core.GetPixelColor(10, 20, 0)
+
+    release_dc_err_mock.assert_called_once()
