@@ -88,6 +88,25 @@ def test_capture_restore_failure_never_rearms():
     assert owner._emergency and not owner._suppress
 
 
+def test_capture_with_a_remaining_input_hold_fails_open():
+    owner = ready_controller()
+    owner.set_health_probe(lambda: True)
+    owner.subscribe(
+        lambda status: owner.arm_visible(status["generation"]) if status["state"] == "ai" else None
+    )
+    owner.begin_call("Scroll")
+    release = Mock()
+    owner.input_ledger.press("key:shift", lambda: None, release, lambda: False)
+
+    generation = owner.pause_for_capture()
+    owner.resume_after_capture(generation, restored=True)
+
+    assert owner.status()["state"] == "unavailable"
+    assert not owner._suppress
+    assert owner.input_ledger.pending() == ()
+    release.assert_called_once_with()
+
+
 def test_stale_capture_generation_never_rearms_after_takeover():
     owner = ready_controller()
     owner.set_health_probe(lambda: True)
