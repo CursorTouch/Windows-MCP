@@ -17,7 +17,7 @@ def _as_loc(value: list | str | None, name: str = "locs") -> list | None:
             parsed = json.loads(value)
         except ValueError as exc:
             raise ValueError(f"{name} must be a JSON array") from exc
-        if isinstance(parsed, list):
+        if parsed is None or isinstance(parsed, list):
             return parsed
     raise ValueError(f"{name} must be a JSON array")
 

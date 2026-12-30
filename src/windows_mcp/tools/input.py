@@ -65,7 +65,7 @@ def _as_loc(value: list | str | None, name: str = "loc") -> list | None:
             parsed = json.loads(value)
         except ValueError as exc:
             raise ValueError(f"{name} must be a JSON array") from exc
-        if isinstance(parsed, list):
+        if parsed is None or isinstance(parsed, list):
             return parsed
     raise ValueError(f"{name} must be a JSON array")
 
@@ -429,7 +429,7 @@ def register(
         loc = _as_loc(loc)
         if label is not None:
             loc = _resolve_label(desktop, label)
-        if loc is not None and len(loc) != 2:
+        if loc and len(loc) != 2:
             raise ValueError("Location must be a list of exactly 2 integers [x, y]")
         desktop.scroll(loc, type, direction, wheel_times)
         # The conditional used to cover the whole message, so a scroll at the
