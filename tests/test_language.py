@@ -155,7 +155,7 @@ def test_parameter_descriptions_fall_back_one_by_one(files) -> None:
     assert text.instructions == english()["instructions"]
 
 
-def test_apply_changes_what_a_client_sees(files) -> None:
+def test_apply_changes_what_a_client_sees(files, preserve_snapshot_tools) -> None:
     files["zh"] = copy.deepcopy(ZH)
     files["zh"]["variants"][0]["tools"]["Notification"] = {"params": {"title": "标题"}}
     mcp = FastMCP("windows-mcp", instructions=cli.instructions)
