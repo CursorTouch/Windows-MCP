@@ -217,6 +217,24 @@ def test_full_size_capture_at_screen_origin_needs_no_conversion() -> None:
     assert "image pixel (200, 150)" not in text
 
 
+@pytest.mark.parametrize("region", [[0, -100, 100, 0], [-100, 500, 0, 600]])
+def test_region_in_a_gap_between_monitors_is_rejected(region: list[int]) -> None:
+    # The left monitor sits 100 pixels higher. Both gaps are inside the virtual screen.
+    monitors = [Rect(0, 0, 800, 600), Rect(-800, -100, 0, 500)]
+    with pytest.raises(ValueError, match="does not overlap any monitor"):
+        _screenshot(monitors, (100, 100), region=region)
+
+
+def test_region_overlapping_one_column_keeps_its_origin_and_overrides_display() -> None:
+    monitors = [Rect(0, 0, 800, 600), Rect(-800, -100, 0, 500)]
+    text, image = _screenshot(monitors, (-1, -50), region=[-1, -100, 100, 0], display=[0])
+
+    assert image.size == (101, 100)
+    assert image.getpixel((0, 50)) == (255, 0, 0)
+    assert "Screenshot Origin: (-1,-100)" in text
+    assert "Selected Displays:" not in text
+
+
 @pytest.mark.parametrize("scale", ["1.0", "0.5", "0.1"])
 def test_example_stays_inside_small_region(monkeypatch, scale: str) -> None:
     monkeypatch.setenv("WINDOWS_MCP_SCREENSHOT_SCALE", scale)

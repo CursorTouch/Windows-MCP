@@ -456,15 +456,22 @@ class Desktop:
         state_build_ms = 0.0
         displays = self.get_displays()
         available_displays = [self._display_to_view(display) for display in displays]
-        region_rect = self.parse_region_selection(region)
-        capture_rect = (
-            region_rect
-            if region_rect is not None
-            else (
-                self.get_display_union_rect(display_indices, displays) if display_indices else None
-            )
-        )
+        capture_rect = self.parse_region_selection(region)
+        if capture_rect is not None:
+            # A region overrides display= for both the capture and the reported selection.
+            display_indices = None
+        elif display_indices:
+            capture_rect = self.get_display_union_rect(display_indices, displays)
         screenshot_region = self._rect_to_bounding_box(capture_rect) if capture_rect else None
+        capture_areas = []
+        if screenshot_region:
+            capture_areas = self._capture_areas(
+                screenshot_region, display_indices, available_displays
+            )
+            if not capture_areas:
+                raise ValueError(
+                    f"region {screenshot_region.xyxy_to_string()} does not overlap any monitor"
+                )
 
         # Fast path for Screenshot tool (use_ui_tree=False): list the windows with Win32.
         # UIAutomation calls (get_controls_handles / get_windows / get_active_window)
@@ -565,9 +572,7 @@ class Desktop:
                     # Reading a browser keeps it slower until it is restarted (#660), so read
                     # only one that is in front in an area the call asks for.
                     app_windows = [w for w in listed_windows if w.handle in windows_handles]
-                    for area in self._capture_areas(
-                        capture_rect, None if region_rect else display_indices, displays
-                    ):
+                    for area in capture_areas:
                         front = self._front_window(app_windows, area, covered_windows)
                         if front is None or front.handle not in background_browsers:
                             continue
@@ -3263,21 +3268,23 @@ class Desktop:
     @classmethod
     def _capture_areas(
         cls,
-        capture_rect: uia.Rect,
+        capture_box: BoundingBox,
         display_indices: list[int] | None,
-        displays: list[uia.DisplayInfo],
+        displays: list[Display],
     ) -> list[BoundingBox]:
         """Return the part of the captured rectangle on each display.
 
         ``display_indices`` leaves out a display that only lies between two selected ones.
         """
-        capture_box = cls._rect_to_bounding_box(capture_rect)
+        if not displays:
+            # Without a monitor inventory we can only check the virtual screen bounds.
+            return [capture_box]
         areas = [
-            cls._clip_bounding_box_to_region(cls._rect_to_bounding_box(display.rect), capture_box)
+            cls._clip_bounding_box_to_region(display.bounding_box, capture_box)
             for display in displays
             if display_indices is None or display.index in display_indices
         ]
-        return [area for area in areas if area is not None] or [capture_box]
+        return [area for area in areas if area is not None]
 
     def _front_window(
         self, windows: list[Window], area: BoundingBox, covered_windows: dict[int, str]
