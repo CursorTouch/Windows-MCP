@@ -2,15 +2,21 @@
 
 Set ``WINDOWS_MCP_AUDIT_LOG`` to a file path to append one JSON object per tool
 call. Unset (the default) means no middleware is installed and nothing is written.
+
+Set ``WINDOWS_MCP_AUDIT_LOG_MAX_BYTES`` to rotate the file before it grows past that
+size, keeping ``WINDOWS_MCP_AUDIT_LOG_BACKUP_COUNT`` old files (``.1`` is the newest).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -21,6 +27,10 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 logger = logging.getLogger(__name__)
 
 AUDIT_LOG_ENV = "WINDOWS_MCP_AUDIT_LOG"
+AUDIT_LOG_MAX_BYTES_ENV = "WINDOWS_MCP_AUDIT_LOG_MAX_BYTES"
+AUDIT_LOG_BACKUP_COUNT_ENV = "WINDOWS_MCP_AUDIT_LOG_BACKUP_COUNT"
+DEFAULT_BACKUP_COUNT = 3
+MAX_BACKUP_COUNT = 100
 
 # Free-text arguments that may carry typed text, file content or commands.
 REDACTED_KEYS = frozenset({"text", "content", "value", "command", "message"})
@@ -39,6 +49,55 @@ def audit_log_path() -> Path | None:
     """Return the audit log path from ``WINDOWS_MCP_AUDIT_LOG``, or None when unset."""
     value = os.getenv(AUDIT_LOG_ENV, "").strip()
     return Path(value).expanduser() if value else None
+
+
+def _rotation_settings() -> tuple[int, int]:
+    """Return (max bytes, backup count) from the environment; max bytes 0 means no rotation."""
+    try:
+        max_bytes = int(os.getenv(AUDIT_LOG_MAX_BYTES_ENV, "").strip() or 0)
+        backup_count = int(
+            os.getenv(AUDIT_LOG_BACKUP_COUNT_ENV, "").strip() or DEFAULT_BACKUP_COUNT
+        )
+        if max_bytes >= 0 and 1 <= backup_count <= MAX_BACKUP_COUNT:
+            return max_bytes, backup_count
+    except ValueError:
+        pass
+    logger.warning(
+        "Audit log rotation disabled: %s must be an integer >= 0 and %s an integer from 1 to %d",
+        AUDIT_LOG_MAX_BYTES_ENV,
+        AUDIT_LOG_BACKUP_COUNT_ENV,
+        MAX_BACKUP_COUNT,
+    )
+    return 0, DEFAULT_BACKUP_COUNT
+
+
+@contextmanager
+def _audit_file_lock(path: Path) -> Iterator[bool]:
+    """Serialize writers in this Windows session. False means append without rotating."""
+    if os.name != "nt":
+        yield True
+        return
+
+    import win32event
+
+    # Each stdio client starts its own server. All writers need the same mutex
+    # even when rotation is off, since concurrent appends can overwrite a line.
+    key = os.path.normcase(os.path.abspath(path))
+    name = hashlib.sha256(os.fsencode(key)).hexdigest()
+    mutex = win32event.CreateMutex(None, False, f"Local\\windows-mcp-audit-{name}")
+    try:
+        result = win32event.WaitForSingleObject(mutex, 1000)
+        if result == win32event.WAIT_TIMEOUT:
+            logger.warning("Audit log lock timed out for %s, appending without rotation", path)
+            yield False
+            return
+        # Windows also grants ownership when the previous writer exited while holding it.
+        try:
+            yield True
+        finally:
+            win32event.ReleaseMutex(mutex)
+    finally:
+        mutex.Close()
 
 
 def _truncate(value: str) -> str:
@@ -172,6 +231,7 @@ class AuditLogMiddleware(Middleware):
     def __init__(self, path: str | os.PathLike[str]) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
+        self._max_bytes, self._backup_count = _rotation_settings()
 
     async def on_call_tool(self, context: MiddlewareContext, call_next: Callable) -> Any:
         started = time.perf_counter()
@@ -200,15 +260,43 @@ class AuditLogMiddleware(Middleware):
                 }
             )
 
+    def _backup_path(self, index: int) -> Path:
+        return self.path.with_name(f"{self.path.name}.{index}")
+
+    def _rotate_if_needed(self, incoming: int) -> None:
+        """Rotate a non-empty log that *incoming* more bytes would push past the limit."""
+        if not self._max_bytes:
+            return
+        try:
+            try:
+                size = self.path.stat().st_size
+            except FileNotFoundError:
+                return
+            if not size or size + incoming <= self._max_bytes:
+                return
+            # Shift only up to the first free slot, so that retrying after a failed
+            # rotation (for example a file locked by a reader) does not drop more backups.
+            slot = 1
+            while slot < self._backup_count and self._backup_path(slot).exists():
+                slot += 1
+            for index in range(slot, 1, -1):
+                os.replace(self._backup_path(index - 1), self._backup_path(index))
+            os.replace(self.path, self._backup_path(1))
+        except OSError as exc:
+            logger.warning("Could not rotate audit log %s: %s", self.path, exc)
+
     def write(self, record: dict[str, Any]) -> None:
-        """Append *record* with a timestamp as one UTF-8 JSON line."""
+        """Append *record* with a timestamp as one UTF-8 JSON line, rotating first if needed."""
         try:
             entry = {"ts": datetime.now().astimezone().isoformat(timespec="milliseconds")}
             entry.update(record)
             line = json.dumps(entry, ensure_ascii=False, default=str)
-            with self._lock:
+            data = (line + "\n").encode("utf-8")
+            with self._lock, _audit_file_lock(self.path) as can_rotate:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                with self.path.open("a", encoding="utf-8", newline="\n") as fh:
-                    fh.write(line + "\n")
+                if can_rotate:
+                    self._rotate_if_needed(len(data))
+                with self.path.open("ab") as fh:
+                    fh.write(data)
         except Exception as exc:
             logger.warning("Could not write audit log %s: %s", self.path, exc)

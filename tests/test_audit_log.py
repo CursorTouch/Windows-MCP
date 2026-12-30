@@ -1,18 +1,29 @@
 """Tests for the opt-in JSONL audit log middleware."""
 
 import json
+import multiprocessing
+import os
 import sys
+import time
 
 import pytest
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from windows_mcp.infrastructure.audit import (
+    AUDIT_LOG_BACKUP_COUNT_ENV,
     AUDIT_LOG_ENV,
+    AUDIT_LOG_MAX_BYTES_ENV,
     AuditLogMiddleware,
     audit_log_path,
     redact_arguments,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clear_rotation_env(monkeypatch):
+    monkeypatch.delenv(AUDIT_LOG_MAX_BYTES_ENV, raising=False)
+    monkeypatch.delenv(AUDIT_LOG_BACKUP_COUNT_ENV, raising=False)
 
 
 def _server(path) -> FastMCP:
@@ -94,6 +105,128 @@ async def test_rows_are_appended_one_per_line(tmp_path):
 
     assert [r["tool"] for r in _rows(log)] == ["Echo", "Echo"]
     assert b"\r\n" not in log.read_bytes()
+
+
+@pytest.mark.parametrize("limit", [None, "0"])
+def test_rotation_is_opt_in(tmp_path, monkeypatch, limit):
+    if limit is not None:
+        monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, limit)
+    log = tmp_path / "audit.jsonl"
+    log.write_bytes(b"{}\n")
+    AuditLogMiddleware(log).write({"tool": "Echo"})
+    assert [row.get("tool") for row in _rows(log)] == [None, "Echo"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows named mutex")
+@pytest.mark.parametrize("abandoned", [False, True], ids=["timeout", "abandoned"])
+def test_audit_lock_recovery(tmp_path, monkeypatch, caplog, abandoned):
+    from unittest.mock import Mock
+
+    import win32event
+
+    log = tmp_path / "audit.jsonl"
+    log.write_bytes(b"{}\n")
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, "1")
+    mutex = Mock()
+    wait = Mock(return_value=win32event.WAIT_ABANDONED if abandoned else win32event.WAIT_TIMEOUT)
+    release = Mock()
+    monkeypatch.setattr(win32event, "CreateMutex", Mock(return_value=mutex))
+    monkeypatch.setattr(win32event, "WaitForSingleObject", wait)
+    monkeypatch.setattr(win32event, "ReleaseMutex", release)
+
+    AuditLogMiddleware(log).write({"tool": "Echo"})
+
+    wait.assert_called_once_with(mutex, 1000)
+    mutex.Close.assert_called_once_with()
+    assert _rows(log)[-1]["tool"] == "Echo"
+    if abandoned:
+        release.assert_called_once_with(mutex)
+        assert _rows(tmp_path / "audit.jsonl.1") == [{}]
+    else:
+        release.assert_not_called()
+        assert len(_rows(log)) == 2
+        assert "lock timed out" in caplog.text
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_rotation_counts_utf8_bytes_and_newline(tmp_path, monkeypatch, extra):
+    log = tmp_path / "audit.jsonl"
+    record = {"ts": "fixed", "tool": "Olá"}
+    line = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, str(2 * len(line) - extra))
+    log.write_bytes(line)
+    AuditLogMiddleware(log).write(record)
+    backup = tmp_path / "audit.jsonl.1"
+    if extra:
+        assert backup.read_bytes() == log.read_bytes() == line
+    else:
+        assert not backup.exists()
+        assert log.read_bytes() == line * 2
+
+
+@pytest.mark.parametrize("count", [None, 1, 2])
+def test_oversized_records_stay_whole_and_backups_are_bounded(tmp_path, monkeypatch, count):
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, "1")
+    if count is not None:
+        monkeypatch.setenv(AUDIT_LOG_BACKUP_COUNT_ENV, str(count))
+    log = tmp_path / "audit.jsonl"
+    middleware = AuditLogMiddleware(log)
+    for i in range(6):
+        middleware.write({"seq": i})
+    assert _rows(log)[0]["seq"] == 5
+    backups = sorted(tmp_path.glob("audit.jsonl.*"))
+    assert len(backups) == (count or 3)
+    for index, path in enumerate(backups, 1):
+        assert path.name == f"audit.jsonl.{index}"
+        (row,) = _rows(path)
+        assert row["seq"] == 5 - index
+
+
+@pytest.mark.parametrize("limit,count", [("-1", "3"), ("bad", "3"), ("1", "0"), ("1", "101")])
+def test_invalid_rotation_settings_keep_appending(tmp_path, monkeypatch, caplog, limit, count):
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, limit)
+    monkeypatch.setenv(AUDIT_LOG_BACKUP_COUNT_ENV, count)
+    log = tmp_path / "audit.jsonl"
+    log.write_bytes(b"{}\n")
+    AuditLogMiddleware(log).write({"tool": "Echo"})
+    assert len(_rows(log)) == 2
+    assert "rotation disabled" in caplog.text
+
+
+@pytest.mark.parametrize("locked_name", ["audit.jsonl", "audit.jsonl.1"])
+async def test_failed_rotation_still_appends_and_retries(
+    tmp_path, monkeypatch, caplog, locked_name
+):
+    log = tmp_path / "audit.jsonl"
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, "1")
+    mcp = _server(log)
+    await mcp.call_tool("Echo", {"text": "first"})
+    for i in range(1, 4):
+        (tmp_path / f"audit.jsonl.{i}").write_bytes(json.dumps({"seq": i}).encode() + b"\n")
+    replace = os.replace
+
+    def locked(src, dst):
+        if src == tmp_path / locked_name:
+            raise PermissionError("locked")
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", locked)
+        for text in ("second", "retry"):
+            result = await mcp.call_tool("Echo", {"text": text})
+            assert result.content[0].text == text
+    assert "Could not rotate audit log" in caplog.text
+    await mcp.call_tool("Echo", {"text": "unlocked"})
+    backup = tmp_path / "audit.jsonl.1"
+    assert [r["arguments"]["text"] for r in _rows(backup)] == [
+        "<redacted 5 chars>",
+        "<redacted 6 chars>",
+        "<redacted 5 chars>",
+    ]
+    # Repeated failures must not evict another backup on each attempt.
+    assert _rows(tmp_path / "audit.jsonl.2") == [{"seq": 1}]
+    assert _rows(tmp_path / "audit.jsonl.3") == [{"seq": 2}]
+    assert len(_rows(log)) == 1
 
 
 def test_redact_arguments():
@@ -308,3 +441,55 @@ def test_multiselect_coordinates_and_label_ids_stay_visible():
     assert out == {"locs": [[640, 410], [5, 6]], "labels": [1, 2, 3]}
     out = redact_arguments({"locs": "[[640, 410]]", "labels": "[1, 2, 3]"})
     assert out == {"locs": [[640, 410]], "labels": [1, 2, 3]}
+
+
+def _write_audit_rows(log, start, worker, count):
+    middleware = AuditLogMiddleware(log)
+    start.wait(timeout=45)
+    for seq in range(count):
+        middleware.write({"ts": "fixed", "worker": worker, "seq": f"{seq:03d}"})
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows named mutex")
+@pytest.mark.parametrize("rotate", [False, True], ids=["append", "rotate"])
+def test_concurrent_processes_share_the_log(tmp_path, monkeypatch, rotate):
+    log = tmp_path / "audit.jsonl"
+    workers, writes = 4, 100
+    # Fixed-size rows make premature rotation visible. Leave room for extra backups.
+    row = json.dumps({"ts": "fixed", "worker": 0, "seq": "000"}) + "\n"
+    rows_per_file = 20 if rotate else workers * writes
+    if rotate:
+        monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, str(rows_per_file * len(row.encode())))
+        monkeypatch.setenv(AUDIT_LOG_BACKUP_COUNT_ENV, "30")
+
+    ctx = multiprocessing.get_context("spawn")
+    start = ctx.Barrier(workers)
+    processes = []
+    try:
+        for worker in range(workers):
+            process = ctx.Process(target=_write_audit_rows, args=(log, start, worker, writes))
+            process.start()
+            processes.append(process)
+        deadline = time.monotonic() + 60
+        for process in processes:
+            process.join(timeout=max(0, deadline - time.monotonic()))
+            assert process.exitcode == 0
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=5)
+            process.close()
+
+    count = workers * writes // rows_per_file
+    paths = [tmp_path / f"audit.jsonl.{i}" for i in range(count - 1, 0, -1)] + [log]
+    assert set(tmp_path.glob("audit.jsonl*")) == set(paths)
+    rows = []
+    for path in paths:
+        batch = _rows(path)
+        assert len(batch) == rows_per_file
+        rows.extend(batch)
+    for worker in range(workers):
+        assert [r["seq"] for r in rows if r["worker"] == worker] == [
+            f"{i:03d}" for i in range(writes)
+        ]
