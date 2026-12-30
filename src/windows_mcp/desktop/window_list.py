@@ -10,6 +10,7 @@ import ctypes
 import logging
 import os
 import re
+from bisect import bisect_left
 from collections.abc import Iterable
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -240,20 +241,23 @@ def _visible_percent(
     point has to lie on one of the displays. Window shapes and transparency are not considered.
     """
 
-    def contains(outer: BoundingBox, x: float, y: float) -> bool:
-        return outer.left <= x < outer.right and outer.top <= y < outer.bottom
-
-    covers = [cover for cover in covers if _overlap_area(box, cover) > 0]
-    visible = 0
-    for row in range(_VISIBILITY_GRID):
-        y = box.top + (row + 0.5) * box.height / _VISIBILITY_GRID
-        for column in range(_VISIBILITY_GRID):
-            x = box.left + (column + 0.5) * box.width / _VISIBILITY_GRID
-            if any(contains(display, x, y) for display in displays) and not any(
-                contains(cover, x, y) for cover in covers
-            ):
-                visible += 1
-    return round(100 * visible / _VISIBILITY_GRID**2)
+    n = _VISIBILITY_GRID
+    xs = [box.left + (col + 0.5) * box.width / n for col in range(n)]
+    ys = [box.top + (row + 0.5) * box.height / n for row in range(n)]
+    # Each bit represents one sample. Mark the union of the displays, then clear covered bits.
+    rows = [0] * n
+    for rects, show in ((displays, True), (covers, False)):
+        for rect in rects:
+            left, right = bisect_left(xs, rect.left), bisect_left(xs, rect.right)
+            if left >= right:
+                continue
+            mask = (1 << right) - (1 << left)  # Sample columns in [left, right).
+            for row in range(bisect_left(ys, rect.top), bisect_left(ys, rect.bottom)):
+                if show:
+                    rows[row] |= mask
+                else:
+                    rows[row] &= ~mask
+    return round(100 * sum(row.bit_count() for row in rows) / n**2)
 
 
 def list_windows() -> list[WindowInfo]:
