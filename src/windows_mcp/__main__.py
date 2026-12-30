@@ -47,6 +47,7 @@ import click
 import psutil
 import os
 import sys
+from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -337,6 +338,14 @@ def _start_watchdog(desktop):
         return None
 
 
+def _server_version() -> str | None:
+    """The installed package version. Without one, FastMCP reports its own version as the server's."""
+    try:
+        return package_version("windows-mcp")
+    except PackageNotFoundError:
+        return None
+
+
 def _build_mcp() -> FastMCP:
     """Create the MCP server instance."""
     global _mcp, _control_notifier
@@ -530,7 +539,7 @@ def _build_mcp() -> FastMCP:
                                 await analytics.close()
                             control_loop = None
 
-    _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    _mcp = FastMCP(name="windows-mcp", version=_server_version(), instructions=instructions, lifespan=lifespan)
     if (audit_path := audit_log_path()) is not None:
         # Outermost, so calls refused by the control gate are recorded too.
         _mcp.add_middleware(AuditLogMiddleware(audit_path))
