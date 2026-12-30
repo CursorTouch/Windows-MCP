@@ -337,11 +337,11 @@ def _start_watchdog(desktop):
         return None
 
 
-def _build_mcp() -> FastMCP:
+def _build_mcp(*, allowed_modes: dict[str, list[str]] | None = None) -> FastMCP:
     """Create the MCP server instance."""
     global _mcp, _control_notifier
 
-    if _mcp is not None:
+    if _mcp is not None and not allowed_modes:
         return _mcp
 
     try:
@@ -357,7 +357,6 @@ def _build_mcp() -> FastMCP:
 
     controller = get_controller()
     notifier = ControlNotifier(controller)
-    _control_notifier = notifier
     control_loop: asyncio.AbstractEventLoop | None = None
     indicator_updates: set[asyncio.Task] = set()
     shutting_down = False
@@ -530,15 +529,26 @@ def _build_mcp() -> FastMCP:
                                 await analytics.close()
                             control_loop = None
 
-    _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    server = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    register_all(server, get_desktop=_get_desktop, get_analytics=_get_analytics)
     if (audit_path := audit_log_path()) is not None:
         # Outermost, so calls refused by the control gate are recorded too.
-        _mcp.add_middleware(AuditLogMiddleware(audit_path))
+        server.add_middleware(AuditLogMiddleware(audit_path))
+    if allowed_modes:
+        from windows_mcp.tools.mode_permissions import ModePermissions
+
+        # Check the complete registry before whole-tool filtering. Denials are
+        # audited and never ask the user to hand over desktop control.
+        try:
+            server.add_middleware(ModePermissions(server, allowed_modes))
+        except ValueError as exc:
+            raise click.ClickException(f"[tools.allowed_modes] {exc}") from None
     skills_root = Path(__file__).parent / "skills"
     if skills_root.is_dir():
-        _mcp.add_provider(SkillsDirectoryProvider(skills_root))
-    _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
-    register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
+        server.add_provider(SkillsDirectoryProvider(skills_root))
+    server.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
+    _control_notifier = notifier
+    _mcp = server
     return _mcp
 
 
@@ -1085,6 +1095,9 @@ def serve(
     oauth_validator = None
     oauth_resource_metadata_url = None
     oauth_public_paths = None
+    # Both OAuth setup and _run_server reuse this configured instance.
+    if cfg.tools.allowed_modes:
+        _build_mcp(allowed_modes=cfg.tools.allowed_modes)
     if configured_oauth:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
