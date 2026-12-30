@@ -710,8 +710,9 @@ For example, the rule above requires an explicit `App` mode because the default
 is `launch`. The rules still apply with `--no-control` or an explicit `--tools` list.
 
 **Tools without a rule keep all their modes.** These settings only limit calls to
-the named tools. Other tools such as PowerShell or desktop input can still change
-the system. To expose only the five tools above and `ControlStatus`, run:
+the named tools. PowerShell and desktop input can still change the system.
+With `save_path`, `Screenshot` and `Snapshot` can save an image in any folder
+the server can write to. To expose only the five tools above and `ControlStatus`, run:
 
 ```shell
 windows-mcp serve --config config.toml --tools "Process,FileSystem,Registry,Clipboard,App"
