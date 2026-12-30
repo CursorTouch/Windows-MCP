@@ -1299,9 +1299,43 @@ class Desktop:
             sleep(0.05)
         return f"{title} is now {status.value.lower()}."
 
+    @staticmethod
+    def _request_window_close(name: str | None) -> str:
+        if name is None or not name.strip():
+            raise ValueError('App mode="close" requires a window handle or an exact title.')
+        windows = win32_windows.list_windows()
+        if win32_windows.is_window_id(name):
+            handle = int(name, 16 if name.strip().lower().startswith("0x") else 10)
+            matches = [w for w in windows if w.handle == handle]
+        else:
+            matches = [w for w in windows if w.title == name]
+        if not matches:
+            raise ValueError(f"No window found for {name!r}.")
+        if len(matches) > 1:
+            raise ValueError(
+                f"Several windows have the title {name!r}. Use a handle from Snapshot."
+            )
+        window = matches[0]
+        if window.is_menu or is_host_window(window.handle):
+            raise ValueError(
+                "Cannot close a menu or a window of the program that launched this server."
+            )
+        title = window.title or window.process_name
+        if not win32gui.IsWindow(window.handle):
+            raise ValueError(f"The window {title} has closed.")
+        try:
+            win32gui.PostMessage(window.handle, win32con.WM_CLOSE, 0, 0)
+        except win32gui.error as error:
+            raise ValueError(
+                f"Windows could not send the close request to {title}. {error}"
+            ) from error
+        if not win32gui.IsWindow(window.handle):
+            return f"The window {title} has closed."
+        return f"Asked {title} to close. Check Snapshot to see if it closed or needs a response."
+
     def app(
         self,
-        mode: Literal["launch", "switch", "resize", "minimize", "maximize", "restore"],
+        mode: Literal["launch", "switch", "resize", "minimize", "maximize", "restore", "close"],
         name: str | None = None,
         loc: tuple[int, int] | None = None,
         size: tuple[int, int] | None = None,
@@ -1342,6 +1376,8 @@ class Desktop:
                     return response
             case "minimize" | "maximize" | "restore":
                 return self.change_window_state(mode, name)
+            case "close":
+                return self._request_window_close(name)
 
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""

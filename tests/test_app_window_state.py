@@ -1,4 +1,4 @@
-"""App modes minimize, maximize and restore."""
+"""App modes minimize, maximize, restore and close."""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -48,6 +48,8 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     desktop.states = {100: NORMAL, 200: NORMAL}
     desktop.before_minimizing = NORMAL
     monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: h in desktop.states)
+    desktop.post = Mock()
+    monkeypatch.setattr(service.win32gui, "PostMessage", desktop.post)
     desktop.commands = []
     desktop.delay = 0
     clock = SimpleNamespace(now=0.0)
@@ -192,6 +194,66 @@ async def test_app_tool(desktop, name) -> None:
             await client.call_tool("App", {"mode": "minimize", "window_size": [640, 480]})
 
     assert result.content[0].text == "Media Player is now maximized."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [200, "0xC8", "Media Player"])
+async def test_close_requests_only_the_named_window_even_if_the_app_stays_open(
+    desktop, name
+) -> None:
+    desktop.windows = [EDITOR, replace(PLAYER, process_id=EDITOR.process_id)]
+    server = FastMCP("app-close")
+    app.register(server, get_desktop=lambda: desktop, get_analytics=lambda: None)
+
+    async with Client(server) as client:
+        result = await client.call_tool("App", {"mode": "close", "name": name})
+        with pytest.raises(ToolError, match="require mode"):
+            await client.call_tool("App", {"mode": "close", "name": name, "window_loc": [0, 0]})
+
+    assert "Asked Media Player to close" in result.content[0].text
+    desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
+
+
+def test_close_reports_when_the_window_is_already_gone_after_the_request(desktop) -> None:
+    desktop.post.side_effect = lambda handle, *_: desktop.states.pop(handle)
+    assert desktop.app("close", PLAYER.title) == "The window Media Player has closed."
+    assert EDITOR.handle in desktop.states
+
+
+@pytest.mark.parametrize("name", [None, " ", "Media", "app200.exe", "123", "0x7B", "456"])
+def test_close_never_guesses_or_falls_back_to_a_process_or_numeric_title(desktop, name) -> None:
+    desktop.windows = [EDITOR, replace(PLAYER, process_id=123), _window("456", 300)]
+    desktop.states[300] = NORMAL
+    with pytest.raises(ValueError):
+        desktop.app("close", name)
+    desktop.post.assert_not_called()
+
+
+def test_close_requires_a_handle_for_duplicate_titles(desktop) -> None:
+    desktop.windows = [EDITOR, replace(PLAYER, title=EDITOR.title)]
+    with pytest.raises(ValueError, match="handle"):
+        desktop.app("close", EDITOR.title)
+    desktop.post.assert_not_called()
+
+    desktop.app("close", "0xC8")
+    desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
+
+
+def test_close_refuses_the_host_menus_and_stale_handles(desktop, monkeypatch) -> None:
+    monkeypatch.setattr(service, "is_host_window", lambda h: h == EDITOR.handle)
+    desktop.windows.append(replace(_window("", 300), is_menu=True))
+    desktop.states[300] = NORMAL
+    del desktop.states[PLAYER.handle]
+    for name in (EDITOR.title, "200", "300"):
+        with pytest.raises(ValueError):
+            desktop.app("close", name)
+    desktop.post.assert_not_called()
+
+
+def test_close_reports_windows_refusing_the_request(desktop) -> None:
+    desktop.post.side_effect = service.win32gui.error(5, "PostMessage", "Access denied")
+    with pytest.raises(ValueError, match="Media Player"):
+        desktop.app("close", PLAYER.title)
 
 
 def test_switch_finds_a_window_that_ui_automation_does_not_list(desktop, monkeypatch) -> None:

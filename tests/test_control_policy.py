@@ -41,6 +41,7 @@ from windows_mcp.tools.control_policy import CLASSIFIED_TOOLS, MODES, requires_c
         ("App", {"mode": "launch_executable"}, "possible"),
         ("App", {"mode": "switch"}, "direct"),
         ("App", {"mode": "resize"}, "direct"),
+        ("App", {"mode": "close"}, "direct"),
     ]
     + [
         ("Process", {"mode": "list"}, "other"),
