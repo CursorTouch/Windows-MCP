@@ -27,6 +27,7 @@ from windows_mcp.powershell.output import cap_output
 from windows_mcp.powershell.service import (
     _prepare_env,
     _resolve_shell,
+    _set_output_env,
     build_background_command_args,
 )
 from windows_mcp.powershell.utils import decode_clixml, kill_command_tree
@@ -197,7 +198,7 @@ def start_job(command: str, cwd: str = "", name: str = "") -> str:
     stderr_path = directory / "stderr.log"
 
     env = _prepare_env()
-    env["NO_COLOR"] = "1"
+    _set_output_env(env)
     shell = _resolve_shell(None, env)
     args = build_background_command_args(command, shell, env)
 

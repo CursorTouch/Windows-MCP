@@ -52,7 +52,7 @@ def join_streams(stdout: str, stderr: str, max_output: int) -> str:
     of it. A search that runs into many protected folders can print more errors than
     results, and they must not push the results out of the answer.
     """
-    # wsl.exe writes its own messages as UTF-16, which leaves a NUL after each letter.
+    # An older wsl.exe writes its own messages as UTF-16, which leaves a NUL after each letter.
     stderr = stderr.replace("\0", "")
     # A progress bar redraws its line with carriage returns: keep only its last state.
     stderr = "\n".join(line.rstrip("\r").rpartition("\r")[2] for line in stderr.split("\n"))
