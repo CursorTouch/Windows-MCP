@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -13,6 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 from urllib3.poolmanager import PoolManager
 
 
@@ -20,6 +22,10 @@ _FAKE_IP_DNS_RANGES = (
     ipaddress.ip_network("198.18.0.0/15"),
     ipaddress.ip_network("2001:2::/48"),
 )
+
+# How long an address may take when there are more to try. A server that is up
+# normally answers much faster. The last address gets all the time left.
+_ADDRESS_TIMEOUT_SECONDS = 2.0
 
 
 def _is_private_target(ip: ipaddress._BaseAddress) -> bool:
@@ -41,7 +47,7 @@ def _is_fake_ip_dns_answer(ip: ipaddress._BaseAddress) -> bool:
     return any(ip in network for network in _FAKE_IP_DNS_RANGES)
 
 
-def validate_url(url: str, *, allow_private: bool = False) -> str | None:
+def validate_url(url: str, *, allow_private: bool = False) -> list[str] | None:
     """Raise ValueError if the URL is unsafe to fetch (SSRF protection).
 
     Blocks non-http/https schemes, credential-embedded URLs, and hostnames
@@ -49,10 +55,10 @@ def validate_url(url: str, *, allow_private: bool = False) -> str | None:
     unspecified, or other non-global addresses (such as carrier-grade NAT).
     Pass allow_private=True to skip the address check.
 
-    Returns the address the caller must connect to, or None when no lookup
-    was performed. Resolving the hostname a second time at connect would
-    reopen the gap this check closes: a DNS record that flips to a private
-    address right afterwards would never be seen here.
+    Returns the addresses the caller may connect to, in the resolver's order,
+    or None when no lookup was performed. Resolving the hostname a second time
+    at connect would reopen the gap this check closes: a DNS record that flips
+    to a private address right afterwards would never be seen here.
     """
     try:
         parsed = urlparse(url)
@@ -104,11 +110,17 @@ def validate_url(url: str, *, allow_private: bool = False) -> str | None:
                 f"Private, loopback, link-local, multicast, and reserved addresses are blocked: {ip}"
             )
 
-    return addresses[0]
+    return list(dict.fromkeys(addresses))
 
 
 class _PinnedConnectionMixin:
-    """Connect to a pre-validated address instead of re-resolving the hostname.
+    """Connect to the pre-validated addresses instead of re-resolving the hostname.
+
+    They are tried in order until one accepts the connection, as urllib3 does
+    with the addresses it resolves itself: a host can list an address that
+    cannot be reached, such as a server that is down or an IPv6 one on a
+    network where IPv6 does not work. All attempts together stay within the
+    connect timeout.
 
     urllib3 takes the Host header and the TLS server name from the same
     attribute it resolves, so the pin is applied only around the socket
@@ -116,19 +128,31 @@ class _PinnedConnectionMixin:
     presents — and validates — the original hostname.
     """
 
-    def __init__(self, *args, pinned_ip: str | None = None, **kwargs) -> None:
+    def __init__(self, *args, pinned_ips: list[str] | None = None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self._pinned_ip = pinned_ip
+        self._pinned_ips = pinned_ips
 
     def _new_conn(self):
-        if not self._pinned_ip:
+        if not self._pinned_ips:
             return super()._new_conn()
-        hostname = self._dns_host
-        self._dns_host = self._pinned_ip
+        hostname, timeout = self._dns_host, self.timeout
+        deadline = time.monotonic() + timeout
         try:
-            return super()._new_conn()
+            for ip in self._pinned_ips:
+                remaining = max(deadline - time.monotonic(), 0.1)
+                is_last = ip == self._pinned_ips[-1]
+                self._dns_host = ip
+                self.timeout = remaining if is_last else min(_ADDRESS_TIMEOUT_SECONDS, remaining)
+                try:
+                    sock = super()._new_conn()
+                except ConnectTimeoutError, NewConnectionError:
+                    if is_last or time.monotonic() >= deadline:
+                        raise
+                else:
+                    sock.settimeout(timeout)  # The TLS handshake uses it, too.
+                    return sock
         finally:
-            self._dns_host = hostname
+            self._dns_host, self.timeout = hostname, timeout
 
 
 class _PinnedHTTPConnection(_PinnedConnectionMixin, HTTPConnection):
@@ -148,15 +172,15 @@ class _PinnedHTTPSConnectionPool(HTTPSConnectionPool):
 
 
 class _PinnedPoolManager(PoolManager):
-    """Pool manager whose pools dial one pre-validated address.
+    """Pool manager whose pools dial only pre-validated addresses.
 
     The pin is attached to each pool after it is built rather than passed in
     as a pool argument: urllib3 turns pool arguments into a fixed-shape pool
     key and rejects names it does not know.
     """
 
-    def __init__(self, pinned_ip: str, **kwargs) -> None:
-        self._pinned_ip = pinned_ip
+    def __init__(self, pinned_ips: list[str], **kwargs) -> None:
+        self._pinned_ips = pinned_ips
         super().__init__(**kwargs)
         self.pool_classes_by_scheme = {
             "http": _PinnedHTTPConnectionPool,
@@ -165,15 +189,15 @@ class _PinnedPoolManager(PoolManager):
 
     def _new_pool(self, scheme, host, port, request_context=None):
         pool = super()._new_pool(scheme, host, port, request_context)
-        pool.conn_kw["pinned_ip"] = self._pinned_ip
+        pool.conn_kw["pinned_ips"] = self._pinned_ips
         return pool
 
 
 class _PinnedIPAdapter(HTTPAdapter):
-    """Requests adapter that routes every connection to one validated address."""
+    """Requests adapter that routes every connection to the validated addresses."""
 
-    def __init__(self, pinned_ip: str) -> None:
-        self._pinned_ip = pinned_ip
+    def __init__(self, pinned_ips: list[str]) -> None:
+        self._pinned_ips = pinned_ips
         super().__init__()
 
     def init_poolmanager(
@@ -183,7 +207,7 @@ class _PinnedIPAdapter(HTTPAdapter):
         # manager that applies the pin.
         super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
         self.poolmanager = _PinnedPoolManager(
-            self._pinned_ip,
+            self._pinned_ips,
             num_pools=connections,
             maxsize=maxsize,
             block=block,
@@ -199,10 +223,10 @@ def safe_get(url: str, *, timeout: float = 10) -> requests.Response:
     pin — requests builds those pools separately — because the connection
     then terminates at the proxy rather than at the validated host.
     """
-    pinned_ip = validate_url(url)
+    pinned_ips = validate_url(url)
     session = requests.Session()
-    if pinned_ip:
-        adapter = _PinnedIPAdapter(pinned_ip)
+    if pinned_ips:
+        adapter = _PinnedIPAdapter(pinned_ips)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
     try:

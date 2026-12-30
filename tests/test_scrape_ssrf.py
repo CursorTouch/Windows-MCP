@@ -13,12 +13,16 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
+import requests
+from urllib3.connection import HTTPConnection
+from urllib3.exceptions import ConnectTimeoutError
 
 from windows_mcp.desktop.service import Desktop
-from windows_mcp.infrastructure import safe_get, validate_url
+from windows_mcp.infrastructure import safe_get, security, validate_url
 
 
 @contextmanager
@@ -99,7 +103,7 @@ def test_validate_url_blocks_internal_targets(url: str) -> None:
 
 @pytest.mark.parametrize("url", ["http://100.63.255.255/", "http://100.128.0.0/"])
 def test_validate_url_allows_public_neighbors_of_cgnat(url: str) -> None:
-    assert validate_url(url) == url.split("/")[2]
+    assert validate_url(url) == [url.split("/")[2]]
 
 
 @pytest.mark.parametrize("url", ["file:///C:/Windows/win.ini", "gopher://example.com/"])
@@ -195,10 +199,51 @@ def _addrinfo(ip: str, port: int) -> list[tuple]:
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
 
 
-def test_validate_url_returns_the_address_to_connect_to(monkeypatch) -> None:
+def test_validate_url_returns_the_addresses_to_connect_to(monkeypatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addrinfo("93.184.216.34", 80))
 
-    assert validate_url("http://public.example/page") == "93.184.216.34"
+    assert validate_url("http://public.example/page") == ["93.184.216.34"]
+
+
+def test_safe_get_tries_the_next_address_when_one_does_not_answer(monkeypatch) -> None:
+    with _http_server(_body("<html><body>second-address</body></html>")) as base:
+        port = int(base.rsplit(":", 1)[1])
+        real_getaddrinfo = socket.getaddrinfo
+
+        def fake_getaddrinfo(host, port_, *args, **kwargs):
+            if host != "public.example":
+                return real_getaddrinfo(host, port_, *args, **kwargs)
+            # The server listens on 127.0.0.1 only.
+            return _addrinfo("127.0.0.2", port_) + _addrinfo("127.0.0.1", port_)
+
+        monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+        monkeypatch.setattr(
+            "windows_mcp.infrastructure.security._is_private_target", lambda ip: False
+        )
+
+        response = safe_get(f"http://public.example:{port}/page", timeout=5)
+
+    assert "second-address" in response.text
+
+
+@pytest.mark.parametrize("dead", [1, 4, 8])
+def test_safe_get_stays_within_the_timeout_when_no_address_answers(monkeypatch, dead: int) -> None:
+    now = 0.0
+
+    def time_out(connection):
+        nonlocal now
+        now += connection.timeout
+        raise ConnectTimeoutError(connection, "timed out")
+
+    addresses = [info for n in range(dead) for info in _addrinfo(f"93.184.216.{n + 1}", 80)]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: addresses)
+    monkeypatch.setattr(HTTPConnection, "_new_conn", time_out)
+    monkeypatch.setattr(security, "time", SimpleNamespace(monotonic=lambda: now))
+
+    with pytest.raises(requests.exceptions.ConnectTimeout):
+        safe_get("http://public.example/page", timeout=10)
+
+    assert now == pytest.approx(10)
 
 
 def test_safe_get_ignores_dns_that_changes_after_validation(monkeypatch) -> None:
