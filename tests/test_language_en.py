@@ -89,7 +89,7 @@ async def typing_async_noop(*args: object, **kwargs: object) -> None:
     return None
 
 
-def test_en_json_matches_the_registered_tools() -> None:
+def test_en_json_matches_the_registered_tools(preserve_snapshot_tools) -> None:
     mcp = FakeMCP()
     register_all(mcp, get_desktop=lambda: None, get_analytics=lambda: None)
     en = _load_en()["tools"]
