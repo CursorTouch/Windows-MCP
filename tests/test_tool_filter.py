@@ -3,7 +3,7 @@
 import click
 import pytest
 from click.testing import CliRunner
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
 
 from windows_mcp import __main__ as cli
 
@@ -48,6 +48,23 @@ async def test_tools_match_tool_names_ignoring_case(names):
     mcp = _server()
     cli._apply_tool_filter(mcp, explicit_tools=names, exclude_tools=None)
     assert await _names(mcp) == {"ControlStatus", "Screenshot", "Click"}
+
+
+@pytest.mark.parametrize(
+    "explicit_tools,exclude_tools",
+    [(None, ["powershell"]), (["Click", "Screenshot"], None)],
+    ids=["exclude-tools", "tools"],
+)
+async def test_disabled_tool_cannot_be_called(explicit_tools, exclude_tools):
+    """A tool that is only missing from the list still runs for a client that calls it (#901)."""
+    mcp = _server()
+    cli._apply_tool_filter(mcp, explicit_tools=explicit_tools, exclude_tools=exclude_tools)
+    async with Client(mcp) as client:
+        disabled = await client.call_tool("PowerShell", raise_on_error=False)
+        enabled = await client.call_tool("Click", raise_on_error=False)
+    assert disabled.is_error
+    assert "Unknown tool" in disabled.content[0].text
+    assert not enabled.is_error
 
 
 @pytest.mark.parametrize(

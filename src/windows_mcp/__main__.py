@@ -618,44 +618,16 @@ class _LegacyAwareGroup(click.Group):
 def _apply_tool_filter(
     mcp, explicit_tools: list[str] | None, exclude_tools: list[str] | None
 ) -> None:
-    """Remove disabled tools from the MCP registry.
+    """Remove disabled tools from the MCP registry, so that clients can neither list nor call them.
 
     Names match registered tool names ignoring case. A name that matches none
     raises ``click.ClickException`` instead of being skipped, which would leave
     an excluded tool enabled or drop a requested one.
     """
-    tool_mgr = getattr(mcp, "_tool_manager", None)
-    tools_dict = getattr(tool_mgr, "_tools", None)
-    if tools_dict is None:
-        provider = getattr(mcp, "_local_provider", None)
-        components = getattr(provider, "_components", {})
-        tools_dict = {
-            (getattr(v, "name", None) or k.split(":", 1)[1].split("@", 1)[0]): k
-            for k, v in components.items()
-            if isinstance(k, str) and k.startswith("tool:")
-        }
-
-        def _remove(name):
-            keys = [
-                k
-                for k, v in components.items()
-                if isinstance(k, str)
-                and k.startswith("tool:")
-                and (
-                    getattr(components[k], "name", None) == name
-                    or k.split(":", 1)[1].split("@", 1)[0] == name
-                )
-            ]
-            for k in keys:
-                components.pop(k, None)
-
-        registered = set(tools_dict.keys())
-    else:
-
-        def _remove(name):
-            tools_dict.pop(name, None)
-
-        registered = set(tools_dict.keys())
+    provider = mcp.local_provider
+    registered = {
+        component.name for key, component in provider._components.items() if key.startswith("tool:")
+    }
 
     by_name = {name.lower(): name for name in registered}
     requested = explicit_tools or exclude_tools or []
@@ -666,13 +638,12 @@ def _apply_tool_filter(
         )
 
     if explicit_tools:
-        keep = {by_name[t.lower()] for t in explicit_tools}
-        keep.add("ControlStatus")
-        for name in registered - keep:
-            _remove(name)
-    elif exclude_tools:
-        for name in {by_name[t.lower()] for t in exclude_tools} - {"ControlStatus"}:
-            _remove(name)
+        disabled = registered - {by_name[t.lower()] for t in explicit_tools}
+    else:
+        disabled = {by_name[t.lower()] for t in requested}
+    for name in disabled - {"ControlStatus"}:
+        # Through FastMCP and not by hand: it looks up a call in another index than the list (#901).
+        provider.remove_tool(name)
     logger.debug("Tool filter applied: explicit=%s exclude=%s", explicit_tools, exclude_tools)
 
 
