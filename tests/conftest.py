@@ -18,6 +18,15 @@ from windows_mcp.desktop.views import Window, Status, DesktopState
 
 
 @pytest.fixture
+def preserve_snapshot_tools(monkeypatch):
+    """Restore the CLI's two tool aliases after registering a temporary server."""
+    from windows_mcp.tools import snapshot
+
+    for name in ("state_tool", "screenshot_tool"):
+        monkeypatch.setattr(snapshot, name, getattr(snapshot, name))
+
+
+@pytest.fixture
 def sample_bounding_box():
     return BoundingBox(left=100, top=50, right=300, bottom=150, width=200, height=100)
 
