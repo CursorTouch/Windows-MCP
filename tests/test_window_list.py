@@ -203,6 +203,16 @@ def test_visible_share_of_covered_windows(desktop: FakeDesktop) -> None:
     assert visible() == {1: 100, 2: 50, 3: 0}
 
 
+def test_overlapping_covers_count_each_sample_once(desktop: FakeDesktop) -> None:
+    desktop.windows = [
+        FakeWindow(1, rect=(0, 0, 65, 160)),
+        FakeWindow(2, rect=(35, 0, 85, 160)),
+        FakeWindow(3, rect=(0, 0, 160, 160)),
+    ]
+
+    assert visible()[3] == 50
+
+
 def test_visible_share_counts_only_what_is_on_a_display(desktop: FakeDesktop) -> None:
     # The second display starts 540 px lower: above it, the virtual screen has a gap.
     desktop.displays = [
