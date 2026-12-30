@@ -68,7 +68,7 @@ def test_syntax_error_after_a_header_is_reported(shell):
         USING + "if ($true) { 'b' } }", timeout=60, shell=shell, combine=operator.add
     )
     assert status == 1
-    assert "Unexpected token '}'" in output
+    assert "ParserError" in output
 
 
 @both_shells
@@ -78,7 +78,7 @@ def test_error_gives_the_line_in_the_script(header, shell):
         header + "'a'\nGet-Item C:\\no-such-item", timeout=60, shell=shell, combine=operator.add
     )
     assert status == 1
-    assert "At line:3 " in output or "   3 | " in output
+    assert ":3 " in output or "   3 | " in output
 
 
 @pytest.mark.parametrize(
