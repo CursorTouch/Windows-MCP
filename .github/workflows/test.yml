@@ -32,22 +32,13 @@ jobs:
       - name: Run unit tests
         run: uv run --frozen --extra dev pytest
 
-      - name: Check the installed tool list over stdio
-        env:
-          ANONYMIZED_TELEMETRY: "false"
-          WINDOWS_MCP_CONTROL: "false"
+      - name: Check the tools in the installed wheel
+        timeout-minutes: 5
         run: |
-          # The unit test registers tools on a fake server. Check what clients see outside the checkout.
-          uv sync --frozen --no-editable
+          uv build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $server = (Resolve-Path .venv/Scripts/windows-mcp.exe).Path
-          $expected = (Get-Content manifest.json -Raw | ConvertFrom-Json).tools.name
+          $wheel = (Resolve-Path dist/windows_mcp-*.whl).Path
+          $check = (Resolve-Path scripts/check_installed_tools.py).Path
+          $manifest = (Resolve-Path manifest.json).Path
           Set-Location $env:RUNNER_TEMP
-          uvx --python 3.12 mcp-statecheck@0.2.0 check --timeout 60 --output tools.json --stdio -- $server serve
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $actual = (Get-Content tools.json -Raw | ConvertFrom-Json).normalized_events.payload.tools.name
-          $diff = Compare-Object $expected $actual -CaseSensitive
-          if ($diff) {
-            $diff | Format-Table
-            throw 'The installed server disagrees with manifest.json'
-          }
+          uv run --isolated --no-project --python 3.14 --with $wheel python $check $manifest
