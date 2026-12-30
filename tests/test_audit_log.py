@@ -1,8 +1,10 @@
 """Tests for the opt-in JSONL audit log middleware."""
 
 import json
+import multiprocessing
 import os
 import sys
+import time
 
 import pytest
 from fastmcp import FastMCP
@@ -113,6 +115,37 @@ def test_rotation_is_opt_in(tmp_path, monkeypatch, limit):
     log.write_bytes(b"{}\n")
     AuditLogMiddleware(log).write({"tool": "Echo"})
     assert [row.get("tool") for row in _rows(log)] == [None, "Echo"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows named mutex")
+@pytest.mark.parametrize("abandoned", [False, True], ids=["timeout", "abandoned"])
+def test_audit_lock_recovery(tmp_path, monkeypatch, caplog, abandoned):
+    from unittest.mock import Mock
+
+    import win32event
+
+    log = tmp_path / "audit.jsonl"
+    log.write_bytes(b"{}\n")
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, "1")
+    mutex = Mock()
+    wait = Mock(return_value=win32event.WAIT_ABANDONED if abandoned else win32event.WAIT_TIMEOUT)
+    release = Mock()
+    monkeypatch.setattr(win32event, "CreateMutex", Mock(return_value=mutex))
+    monkeypatch.setattr(win32event, "WaitForSingleObject", wait)
+    monkeypatch.setattr(win32event, "ReleaseMutex", release)
+
+    AuditLogMiddleware(log).write({"tool": "Echo"})
+
+    wait.assert_called_once_with(mutex, 1000)
+    mutex.Close.assert_called_once_with()
+    assert _rows(log)[-1]["tool"] == "Echo"
+    if abandoned:
+        release.assert_called_once_with(mutex)
+        assert _rows(tmp_path / "audit.jsonl.1") == [{}]
+    else:
+        release.assert_not_called()
+        assert len(_rows(log)) == 2
+        assert "lock timed out" in caplog.text
 
 
 @pytest.mark.parametrize("extra", [0, 1])
@@ -408,3 +441,55 @@ def test_multiselect_coordinates_and_label_ids_stay_visible():
     assert out == {"locs": [[640, 410], [5, 6]], "labels": [1, 2, 3]}
     out = redact_arguments({"locs": "[[640, 410]]", "labels": "[1, 2, 3]"})
     assert out == {"locs": [[640, 410]], "labels": [1, 2, 3]}
+
+
+def _write_audit_rows(log, start, worker, count):
+    middleware = AuditLogMiddleware(log)
+    start.wait(timeout=45)
+    for seq in range(count):
+        middleware.write({"ts": "fixed", "worker": worker, "seq": f"{seq:03d}"})
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows named mutex")
+@pytest.mark.parametrize("rotate", [False, True], ids=["append", "rotate"])
+def test_concurrent_processes_share_the_log(tmp_path, monkeypatch, rotate):
+    log = tmp_path / "audit.jsonl"
+    workers, writes = 4, 100
+    # Fixed-size rows make premature rotation visible. Leave room for extra backups.
+    row = json.dumps({"ts": "fixed", "worker": 0, "seq": "000"}) + "\n"
+    rows_per_file = 20 if rotate else workers * writes
+    if rotate:
+        monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, str(rows_per_file * len(row.encode())))
+        monkeypatch.setenv(AUDIT_LOG_BACKUP_COUNT_ENV, "30")
+
+    ctx = multiprocessing.get_context("spawn")
+    start = ctx.Barrier(workers)
+    processes = []
+    try:
+        for worker in range(workers):
+            process = ctx.Process(target=_write_audit_rows, args=(log, start, worker, writes))
+            process.start()
+            processes.append(process)
+        deadline = time.monotonic() + 60
+        for process in processes:
+            process.join(timeout=max(0, deadline - time.monotonic()))
+            assert process.exitcode == 0
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=5)
+            process.close()
+
+    count = workers * writes // rows_per_file
+    paths = [tmp_path / f"audit.jsonl.{i}" for i in range(count - 1, 0, -1)] + [log]
+    assert set(tmp_path.glob("audit.jsonl*")) == set(paths)
+    rows = []
+    for path in paths:
+        batch = _rows(path)
+        assert len(batch) == rows_per_file
+        rows.extend(batch)
+    for worker in range(workers):
+        assert [r["seq"] for r in rows if r["worker"] == worker] == [
+            f"{i:03d}" for i in range(writes)
+        ]

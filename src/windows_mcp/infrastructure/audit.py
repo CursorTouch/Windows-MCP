@@ -9,11 +9,14 @@ size, keeping ``WINDOWS_MCP_AUDIT_LOG_BACKUP_COUNT`` old files (``.1`` is the ne
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -66,6 +69,35 @@ def _rotation_settings() -> tuple[int, int]:
         MAX_BACKUP_COUNT,
     )
     return 0, DEFAULT_BACKUP_COUNT
+
+
+@contextmanager
+def _audit_file_lock(path: Path) -> Iterator[bool]:
+    """Serialize writers in this Windows session. False means append without rotating."""
+    if os.name != "nt":
+        yield True
+        return
+
+    import win32event
+
+    # Each stdio client starts its own server. All writers need the same mutex
+    # even when rotation is off, since concurrent appends can overwrite a line.
+    key = os.path.normcase(os.path.abspath(path))
+    name = hashlib.sha256(os.fsencode(key)).hexdigest()
+    mutex = win32event.CreateMutex(None, False, f"Local\\windows-mcp-audit-{name}")
+    try:
+        result = win32event.WaitForSingleObject(mutex, 1000)
+        if result == win32event.WAIT_TIMEOUT:
+            logger.warning("Audit log lock timed out for %s, appending without rotation", path)
+            yield False
+            return
+        # Windows also grants ownership when the previous writer exited while holding it.
+        try:
+            yield True
+        finally:
+            win32event.ReleaseMutex(mutex)
+    finally:
+        mutex.Close()
 
 
 def _truncate(value: str) -> str:
@@ -260,9 +292,10 @@ class AuditLogMiddleware(Middleware):
             entry.update(record)
             line = json.dumps(entry, ensure_ascii=False, default=str)
             data = (line + "\n").encode("utf-8")
-            with self._lock:
+            with self._lock, _audit_file_lock(self.path) as can_rotate:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                self._rotate_if_needed(len(data))
+                if can_rotate:
+                    self._rotate_if_needed(len(data))
                 with self.path.open("ab") as fh:
                     fh.write(data)
         except Exception as exc:

@@ -982,8 +982,15 @@ sampling filters transient readings but cannot distinguish persistent query fail
 For example, set `WINDOWS_MCP_AUDIT_LOG` to `~/.windows-mcp/audit.jsonl` and
 `WINDOWS_MCP_AUDIT_LOG_MAX_BYTES` to `10485760` for a 10 MiB target. By default,
 `audit.jsonl.1` holds the newest backup and `audit.jsonl.3` the oldest. Reserve
-these numbered filenames for rotation and use a separate path per server process.
+these numbered filenames for rotation.
 Lowering the count leaves existing higher-numbered backups in place.
+
+Servers in the same Windows session can share a log path. They take turns
+appending even when rotation is off. When enabled, the same lock also covers
+the size check and rotation. Use the same rotation settings on each server.
+If the server cannot acquire the lock within one second,
+the server warns and attempts an unlocked append without rotating. Concurrent
+writes can lose records in that case.
 
 A single oversized record stays intact. If a rename fails, the server warns and
 tries to append to the current file, which may exceed the target. Backups may
