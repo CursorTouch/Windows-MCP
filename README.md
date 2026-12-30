@@ -684,6 +684,39 @@ openssl req -x509 -newkey rsa:4096 \
   -days 365 -nodes
 ```
 
+#### Limit operations within a tool
+
+In `config.toml`, list the modes each tool may run. For example, this lets a client
+list processes and read files without granting the other modes of those tools.
+
+```toml
+[tools.allowed_modes]
+Process = ["list"]
+FileSystem = ["read", "list", "search", "info"]
+Registry = ["get", "list"]
+Clipboard = ["get"]
+App = ["switch"]
+```
+
+Restart the server to apply changes. Tool names are case-insensitive. Mode names
+must match the tool's schema exactly. Unknown tools or modes, tools without a
+`mode` parameter, duplicate tool names and empty lists stop startup. To disable a
+tool entirely, use `[tools] exclude` or `--exclude-tools`.
+
+The input schema lists only allowed modes. General tool descriptions may still
+mention other modes. The server checks each call before asking for desktop
+control. An omitted mode can only use an allowed default.
+For example, the rule above requires an explicit `App` mode because the default
+is `launch`. The rules still apply with `--no-control` or an explicit `--tools` list.
+
+**Tools without a rule keep all their modes.** These settings only limit calls to
+the named tools. Other tools such as PowerShell or desktop input can still change
+the system. To expose only the five tools above and `ControlStatus`, run:
+
+```shell
+windows-mcp serve --config config.toml --tools "Process,FileSystem,Registry,Clipboard,App"
+```
+
 ### Tool description language
 
 The server instructions, tool descriptions and the two on-screen prompts (the
