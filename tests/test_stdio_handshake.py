@@ -112,6 +112,28 @@ async def test_tool_call_round_trips_over_stdio() -> None:
     assert result.data["state"] in {"user", "ready", "ai", "unavailable"}
 
 
+@pytest.mark.parametrize(
+    "option",
+    [["--exclude-tools", "PowerShell"], ["--tools", "Wait"]],
+    ids=["exclude-tools", "tools"],
+)
+async def test_disabled_tool_cannot_be_called(option: list[str]) -> None:
+    """A disabled tool does not run, even for a client that calls it without seeing it (#901)."""
+    transport = StdioTransport(
+        command=sys.executable, args=[*SERVER_ARGS, *option], env=_server_env()
+    )
+    async with Client(transport) as client:
+        tools = await asyncio.wait_for(client.list_tools(), STARTUP_TIMEOUT)
+        result = await asyncio.wait_for(
+            client.call_tool("PowerShell", {"command": "'it ran'"}, raise_on_error=False),
+            STARTUP_TIMEOUT,
+        )
+
+    assert "PowerShell" not in {tool.name for tool in tools}
+    assert result.is_error
+    assert "Unknown tool" in result.content[0].text
+
+
 async def test_request_before_initialize_is_rejected() -> None:
     """Skipping the handshake must fail loudly, not appear to be a startup race.
 
