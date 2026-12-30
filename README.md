@@ -684,6 +684,46 @@ openssl req -x509 -newkey rsa:4096 \
   -days 365 -nodes
 ```
 
+#### Read-only profile
+
+For observation and diagnostics, start the server with:
+
+```shell
+windows-mcp serve --read-only
+```
+
+To enable the profile on every start, add this setting to `config.toml`:
+
+```toml
+[tools]
+read_only = true
+```
+
+Either setting enables the profile. Restart the server after editing the file.
+The profile allows only the following tools and operations:
+
+| Tools | Available operations |
+|---|---|
+| `Screenshot`, `Snapshot` | Capture in memory only. The server rejects `save_path`. |
+| `DisplayInventory`, `Wait`, `WaitFor` | Inspect displays, pause or wait for a condition. |
+| `ControlStatus` | Check status or hand control back with `release=true`. |
+| `FileSystem` | `read`, `list`, `search`, `info` |
+| `Process` | `list` |
+| `Registry` | `get`, `list` |
+| `Clipboard` | `get` |
+
+The server applies the profile to the effective tool selection and mode rules.
+For example, `--read-only --tools "Screenshot,Click"` leaves only `Screenshot`
+and `ControlStatus`. A tool with no permitted modes left disappears. Disabling
+desktop control with `--no-control` leaves the profile in effect.
+
+**Read access can expose sensitive data.** The client can still see screen
+contents, files, registry values and clipboard text accessible to the server.
+Use `--tools` to limit what it can inspect. The profile restricts tool calls.
+It does not sandbox Windows or disable desktop coordination, telemetry or audit
+logging. The short read-only server instructions are in English. Tool
+descriptions follow the selected language and may mention blocked operations.
+
 #### Limit operations within a tool
 
 In `config.toml`, list the modes each tool may run. For example, this lets a client

@@ -106,3 +106,106 @@ def test_oauth_and_tool_exclusions_keep_mode_rules(serve):
     tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
     assert "Registry" not in tools
     assert tools["Process"].parameters["properties"]["mode"]["enum"] == ["list"]
+
+
+def test_read_only_profile_filters_real_registry(serve):
+    result, started = serve("", "--read-only", "--no-control")
+    assert result.exit_code == 0, (result.output, result.exception)
+    (server,) = started
+    tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+    modes = {
+        "Clipboard": {"get"},
+        "FileSystem": {"read", "list", "search", "info"},
+        "Registry": {"get", "list"},
+        "Process": {"list"},
+    }
+    assert set(tools) == {
+        "ControlStatus",
+        "DisplayInventory",
+        "Screenshot",
+        "Snapshot",
+        "Wait",
+        "WaitFor",
+        *modes,
+    }
+    for name, allowed in modes.items():
+        assert set(tools[name].parameters["properties"]["mode"]["enum"]) == allowed
+        hints = tools[name].annotations.model_dump(by_alias=True)
+        assert hints["readOnlyHint"] is True
+        assert hints["destructiveHint"] is False
+    assert tools["ControlStatus"].annotations.read_only_hint is False
+    for name in ("Screenshot", "Snapshot"):
+        assert "save_path" not in tools[name].parameters["properties"]
+    assert "Read-only" in server.instructions
+
+
+def test_default_profile_preserves_unrestricted_tools(serve):
+    result, started = serve("")
+    assert result.exit_code == 0, (result.output, result.exception)
+    (server,) = started
+    tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+    assert {"PowerShell", "Click", "App"} <= tools.keys()
+    assert "save_path" in tools["Snapshot"].parameters["properties"]
+    assert "kill" in tools["Process"].parameters["properties"]["mode"]["enum"]
+    assert tools["Process"].annotations.destructive_hint is True
+
+
+def test_read_only_respects_exclusions_and_unknown_tools(serve):
+    result, started = serve("", "--read-only", "--exclude-tools", "Clipboar")
+    assert result.exit_code == 1
+    assert "Unknown tools: Clipboar" in result.output
+    assert not started
+    result, started = serve('[tools]\nexclude = ["Clipboard", "Click"]', "--read-only")
+    assert result.exit_code == 0, (result.output, result.exception)
+    (server,) = started
+    assert "Clipboard" not in {tool.name for tool in asyncio.run(server.list_tools())}
+
+
+def test_read_only_toml_and_tool_selection_intersect(serve):
+    result, started = serve(
+        '[security]\noauth_client_id = "fixture"\noauth_client_secret = "test-only"\n'
+        "[tools]\nread_only = true\n[tools.allowed_modes]\n"
+        'Process = ["kill"]\nRegistry = ["get", "set"]',
+        "--tools",
+        "Process,PowerShell,Registry,Click",
+        "--transport",
+        "streamable-http",
+        "--language",
+        "zh-CN",
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    (server,) = started
+    tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+    assert set(tools) == {"Registry", "ControlStatus"}
+    assert tools["Registry"].parameters["properties"]["mode"]["enum"] == ["get"]
+    assert "Read-only" in server.instructions
+
+
+def test_read_only_config_round_trip(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[tools]\nread_only = true\nexclude = ["Clipboard"]\n', encoding="utf-8")
+    write_config(load_config(path), path)
+    tools = load_config(path).tools
+    assert tools.read_only is True
+    assert tools.exclude == ["Clipboard"]
+
+
+def test_invalid_read_only_setting_stops_startup(serve):
+    result, started = serve('[tools]\nread_only = "false"')
+    assert result.exit_code == 1
+    assert "tools.read_only" in result.output
+    assert not started
+
+
+def test_read_only_denial_precedes_control_and_is_audited(serve, monkeypatch, tmp_path):
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Refusing a capture save must not request control")
+
+    monkeypatch.setattr(ControlToolGate, "on_call_tool", unexpected)
+    result, started = serve("", "--read-only", "--control-policy", "strict")
+    assert result.exit_code == 0, (result.output, result.exception)
+    (server,) = started
+    with pytest.raises(ToolError, match="save_path"):
+        asyncio.run(server.call_tool("Screenshot", {"save_path": "example.png"}))
+    entry = json.loads((tmp_path / "audit.jsonl").read_text(encoding="utf-8"))
+    assert entry["tool"] == "Screenshot" and entry["result"] == "error"
