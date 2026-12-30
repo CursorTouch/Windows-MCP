@@ -89,6 +89,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 
 [tool.uv]
+# Require uv-managed CPython so uv never falls back to a matching system or
+# Microsoft Store Python, whose silent patch updates invalidate .venv (#345).
+python-preference = "only-managed"
 constraint-dependencies = ["pydantic-settings>=2.14.2"]
 
 [tool.uv.extra-build-dependencies]
