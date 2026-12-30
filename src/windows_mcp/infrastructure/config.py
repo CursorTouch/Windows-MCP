@@ -49,6 +49,8 @@ class SecurityConfig:
 @dataclass
 class ToolsConfig:
     exclude: list[str] = field(default_factory=list)
+    allowed_modes: dict[str, list[str]] = field(default_factory=dict)
+    read_only: bool = False
 
 
 @dataclass
@@ -95,10 +97,11 @@ def _list_of_strings(raw: object, key: str) -> list[str]:
     return raw
 
 
-def _table(data: dict, key: str) -> dict:
+def _table(data: dict, key: str, *, parent: str = "") -> dict:
     raw = data.get(key, {})
     if not isinstance(raw, dict):
-        raise ValueError(f"[{key}] must be a TOML table, not {type(raw).__name__}")
+        name = f"{parent}.{key}" if parent else key
+        raise ValueError(f"[{name}] must be a TOML table, not {type(raw).__name__}")
     return raw
 
 
@@ -231,6 +234,10 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
 
     if "exclude" in tools:
         cfg.tools.exclude = _list_of_strings(tools["exclude"], "tools.exclude")
+    if "read_only" in tools:
+        cfg.tools.read_only = _strict_bool(tools["read_only"], "tools.read_only")
+    for tool, modes in _table(tools, "allowed_modes", parent="tools").items():
+        cfg.tools.allowed_modes[tool] = _list_of_strings(modes, f"tools.allowed_modes.{tool}")
 
     if "policy" in control:
         if control["policy"] not in ("relaxed", "balanced", "strict"):
@@ -322,9 +329,20 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
     if sec_lines:
         lines += ["[security]"] + sec_lines + [""]
 
-    if cfg.tools.exclude:
-        items = ", ".join(_toml_string(t) for t in cfg.tools.exclude)
-        lines += ["[tools]", f"exclude = [{items}]", ""]
+    if cfg.tools.read_only or cfg.tools.exclude:
+        lines.append("[tools]")
+        if cfg.tools.read_only:
+            lines.append("read_only = true")
+        if cfg.tools.exclude:
+            items = ", ".join(_toml_string(t) for t in cfg.tools.exclude)
+            lines.append(f"exclude = [{items}]")
+        lines.append("")
+    if cfg.tools.allowed_modes:
+        lines.append("[tools.allowed_modes]")
+        for tool, modes in cfg.tools.allowed_modes.items():
+            items = ", ".join(_toml_string(mode) for mode in modes)
+            lines.append(f"{_toml_string(tool)} = [{items}]")
+        lines.append("")
 
     ctrl, default_ctrl = cfg.control, ControlConfig()
     control_lines = [

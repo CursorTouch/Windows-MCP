@@ -337,11 +337,13 @@ def _start_watchdog(desktop):
         return None
 
 
-def _build_mcp() -> FastMCP:
+def _build_mcp(
+    *, allowed_modes: dict[str, list[str]] | None = None, read_only: bool = False
+) -> FastMCP:
     """Create the MCP server instance."""
     global _mcp, _control_notifier
 
-    if _mcp is not None:
+    if _mcp is not None and not (allowed_modes or read_only):
         return _mcp
 
     try:
@@ -357,7 +359,6 @@ def _build_mcp() -> FastMCP:
 
     controller = get_controller()
     notifier = ControlNotifier(controller)
-    _control_notifier = notifier
     control_loop: asyncio.AbstractEventLoop | None = None
     indicator_updates: set[asyncio.Task] = set()
     shutting_down = False
@@ -530,15 +531,30 @@ def _build_mcp() -> FastMCP:
                                 await analytics.close()
                             control_loop = None
 
-    _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    server = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    register_all(server, get_desktop=_get_desktop, get_analytics=_get_analytics)
     if (audit_path := audit_log_path()) is not None:
         # Outermost, so calls refused by the control gate are recorded too.
-        _mcp.add_middleware(AuditLogMiddleware(audit_path))
+        server.add_middleware(AuditLogMiddleware(audit_path))
+    if allowed_modes:
+        from windows_mcp.tools.mode_permissions import ModePermissions
+
+        # Check the complete registry before whole-tool filtering. Denials are
+        # audited and never ask the user to hand over desktop control.
+        try:
+            server.add_middleware(ModePermissions(server, allowed_modes))
+        except ValueError as exc:
+            raise click.ClickException(f"[tools.allowed_modes] {exc}") from None
+    if read_only:
+        from windows_mcp.tools.read_only import ReadOnlyProfile
+
+        server.add_middleware(ReadOnlyProfile(server))
     skills_root = Path(__file__).parent / "skills"
     if skills_root.is_dir():
-        _mcp.add_provider(SkillsDirectoryProvider(skills_root))
-    _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
-    register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
+        server.add_provider(SkillsDirectoryProvider(skills_root))
+    server.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
+    _control_notifier = notifier
+    _mcp = server
     return _mcp
 
 
@@ -578,6 +594,7 @@ _LEGACY_SERVE_FLAGS = {
     "--oauth-public-url",
     "--oauth-allowed-redirect-uris",
     "--tools",
+    "--read-only",
     "--exclude-tools",
     "--allow-insecure-remote",
     "--debug",
@@ -616,7 +633,11 @@ class _LegacyAwareGroup(click.Group):
 
 
 def _apply_tool_filter(
-    mcp, explicit_tools: list[str] | None, exclude_tools: list[str] | None
+    mcp,
+    explicit_tools: list[str] | None,
+    exclude_tools: list[str] | None,
+    *,
+    profile_tools: frozenset[str] | None = None,
 ) -> None:
     """Remove disabled tools from the MCP registry, so that clients can neither list nor call them.
 
@@ -641,6 +662,8 @@ def _apply_tool_filter(
         disabled = registered - {by_name[t.lower()] for t in explicit_tools}
     else:
         disabled = {by_name[t.lower()] for t in requested}
+    if profile_tools is not None:
+        disabled.update(registered - profile_tools)
     for name in disabled - {"ControlStatus"}:
         # Through FastMCP and not by hand: it looks up a call in another index than the list (#901).
         provider.remove_tool(name)
@@ -664,6 +687,7 @@ def _run_server(
     language: str = text_language.ENGLISH,
     oauth_resource_metadata_url: str | None = None,
     oauth_public_paths: tuple[str, ...] | None = None,
+    read_only: bool = False,
 ) -> None:
     mcp = _build_mcp()
     from windows_mcp.tree import host_process
@@ -676,7 +700,12 @@ def _run_server(
         # durable session to which a later ownership event can be pushed.
         _control_notifier.ttl = float("inf") if transport == "stdio" else 60.0
         _control_notifier.push_enabled = not (transport == "streamable-http" and stateless_http)
-    if explicit_tools or exclude_tools:
+    if read_only:
+        from windows_mcp.tools.read_only import ReadOnlyProfile
+
+        profile = next(mw for mw in mcp.middleware if isinstance(mw, ReadOnlyProfile))
+        _apply_tool_filter(mcp, explicit_tools, exclude_tools, profile_tools=profile.enabled_tools)
+    elif explicit_tools or exclude_tools:
         _apply_tool_filter(mcp, explicit_tools, exclude_tools)
     # The on-screen prompts follow the same setting, and the consent dialog runs
     # in another process, so it is told the tag through its command line.
@@ -685,6 +714,12 @@ def _run_server(
     text = text_language.text_for(language)
     if text is not None:
         asyncio.run(text_language.apply(mcp, text))
+    if read_only:
+        mcp.instructions = (
+            "Read-only profile. Use the listed tools and modes for observation only. "
+            "Captures are returned in memory. Do not supply save_path. "
+            "Use ControlStatus with release=true to hand the desktop back."
+        )
     match transport:
         case Transport.STDIO.value:
             mcp.run(transport=Transport.STDIO.value, show_banner=False)
@@ -783,6 +818,11 @@ def main():
     envvar="WINDOWS_MCP_IP_ALLOWLIST",
     type=str,
     show_default=False,
+)
+@click.option(
+    "--read-only",
+    is_flag=True,
+    help="Restrict tools to observation and diagnostics, including in-memory captures only.",
 )
 @click.option(
     "--tools",
@@ -909,6 +949,7 @@ def serve(
     allow_insecure_remote,
     ip_allowlist,
     tools,
+    read_only,
     exclude_tools,
     cors_origins,
     ssl_certfile,
@@ -1085,6 +1126,10 @@ def serve(
     oauth_validator = None
     oauth_resource_metadata_url = None
     oauth_public_paths = None
+    # Both OAuth setup and _run_server reuse this configured instance.
+    read_only = read_only or cfg.tools.read_only
+    if cfg.tools.allowed_modes or read_only:
+        _build_mcp(allowed_modes=cfg.tools.allowed_modes, read_only=read_only)
     if configured_oauth:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
@@ -1139,6 +1184,7 @@ def serve(
             auth_key=auth_key,
             ip_allowlist=parsed_allowlist,
             explicit_tools=cli_tools or None,
+            read_only=read_only,
             exclude_tools=cli_exclude or None,
             ssl_certfile=ssl_certfile,
             ssl_keyfile=ssl_keyfile,
