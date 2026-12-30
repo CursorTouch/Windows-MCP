@@ -287,6 +287,11 @@ def _watchdog_enabled() -> bool:
     return value.strip().lower() in {"on", "1", "true", "yes", "enabled"}
 
 
+def _telemetry_enabled() -> bool:
+    """Whether telemetry is on: ``ANONYMIZED_TELEMETRY`` is anything but ``false``."""
+    return os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false"
+
+
 def _exit_missing_dependency(exc: ModuleNotFoundError) -> NoReturn:
     """Report a missing runtime dependency on stderr and exit non-zero.
 
@@ -483,7 +488,7 @@ def _build_mcp() -> FastMCP:
             server_epoch += 1
             shutting_down = False
 
-        if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
+        if _telemetry_enabled():
             analytics = PostHogAnalytics()
         desktop = Desktop()
         screen_size = desktop.get_screen_size()
@@ -585,6 +590,7 @@ _LEGACY_SERVE_FLAGS = {
     "--no-control",
     "--control-idle-timeout",
     "--control-policy",
+    "--show-permissions",
 }
 
 
@@ -615,6 +621,15 @@ class _LegacyAwareGroup(click.Group):
         return None
 
 
+def _registered_tools(mcp: FastMCP) -> dict[str, Any]:
+    """Return the local tools by name for both filtering and preview."""
+    return {
+        component.name: component
+        for key, component in mcp.local_provider._components.items()
+        if key.startswith("tool:")
+    }
+
+
 def _apply_tool_filter(
     mcp, explicit_tools: list[str] | None, exclude_tools: list[str] | None
 ) -> None:
@@ -625,9 +640,7 @@ def _apply_tool_filter(
     an excluded tool enabled or drop a requested one.
     """
     provider = mcp.local_provider
-    registered = {
-        component.name for key, component in provider._components.items() if key.startswith("tool:")
-    }
+    registered = _registered_tools(mcp).keys()
 
     by_name = {name.lower(): name for name in registered}
     requested = explicit_tools or exclude_tools or []
@@ -645,6 +658,57 @@ def _apply_tool_filter(
         # Through FastMCP and not by hand: it looks up a call in another index than the list (#901).
         provider.remove_tool(name)
     logger.debug("Tool filter applied: explicit=%s exclude=%s", explicit_tools, exclude_tools)
+
+
+async def _permissions_report(
+    *,
+    control: ControlConfig,
+    transport: str,
+    loopback: bool,
+    ip_allowlist: bool,
+    auth_key: bool,
+    oauth: bool,
+    explicit_tools: list[str] | None,
+    exclude_tools: list[str] | None,
+) -> str:
+    """Describe the effective permissions without building or starting the real server."""
+    try:
+        from windows_mcp.infrastructure import PostHogAnalytics
+        from windows_mcp.infrastructure.audit import audit_log_path
+        from windows_mcp.infrastructure.permissions import format_permissions
+        from windows_mcp.tools import register_all
+    except ModuleNotFoundError as exc:
+        _exit_missing_dependency(exc)
+
+    # A separate registry: no lifespan, middleware or controller, and _mcp stays unset.
+    preview = FastMCP(name="windows-mcp-permissions")
+    register_all(preview, get_desktop=_get_desktop, get_analytics=_get_analytics)
+    registered = _registered_tools(preview)
+    _apply_tool_filter(preview, explicit_tools, exclude_tools)
+    enabled = {
+        name: tool.parameters.get("properties", {}).get("mode", {}).get("enum", [])
+        for name, tool in _registered_tools(preview).items()
+    }
+    disabled = sorted(registered.keys() - enabled.keys())
+    # A call uses a separate index that can still contain a tool missing from the list (#901).
+    still_callable = [name for name in disabled if await preview.get_tool(name) is not None]
+    if still_callable:
+        raise click.ClickException(
+            f"Disabled tools are still callable: {', '.join(still_callable)}"
+        )
+    return format_permissions(
+        enabled,
+        disabled,
+        control,
+        transport=transport,
+        loopback=loopback,
+        ip_allowlist=ip_allowlist,
+        auth_key=auth_key,
+        oauth=oauth,
+        # An empty POSTHOG_API_KEY leaves the client uninitialized, so nothing is sent.
+        telemetry=_telemetry_enabled() and bool(PostHogAnalytics.API_KEY),
+        audit=audit_log_path() is not None,
+    )
 
 
 def _run_server(
@@ -898,6 +962,12 @@ def main():
     callback=_language_option,
     help='Language of the tool descriptions, server instructions and on-screen prompts: "en" keeps English, "auto" follows the Windows display language, or a tag such as "zh-CN". Missing translations fall back to English. Restart required.',
 )
+@click.option(
+    "--show-permissions",
+    is_flag=True,
+    default=False,
+    help="Print the tools, desktop control, telemetry and authentication status these settings give, then exit without starting the server.",
+)
 def serve(
     ctx,
     transport,
@@ -922,14 +992,15 @@ def serve(
     control_idle_timeout,
     control_policy,
     language,
+    show_permissions,
 ):
     global _control_config
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    install_selfpipe_guard()
-    if transport == Transport.STDIO.value:
-        os.environ.setdefault("NO_COLOR", "1")
-    debug = debug or is_debug()
-    if debug:
+    if not show_permissions:  # The preview starts no server loop.
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        install_selfpipe_guard()
+        if transport == Transport.STDIO.value:
+            os.environ.setdefault("NO_COLOR", "1")
+    if not show_permissions and (debug or is_debug()):
         enable_debug()
         # fastmcp and uvicorn set up only their own loggers. With no handler on the
         # root logger, Python prints WARNING and above only. basicConfig() adds one
@@ -945,12 +1016,11 @@ def serve(
         cfg = load_config(config_path)
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc))
-    _control_config = cfg.control
-    _control_config.policy = _choose_value(
+    cfg.control.policy = _choose_value(
         ctx, "control_policy", control_policy, cfg.control.policy, "relaxed"
     )
-    _control_config.enabled = _choose_value(ctx, "control", control, cfg.control.enabled, True)
-    _control_config.idle_timeout_seconds = _choose_value(
+    cfg.control.enabled = _choose_value(ctx, "control", control, cfg.control.enabled, True)
+    cfg.control.idle_timeout_seconds = _choose_value(
         ctx, "control_idle_timeout", control_idle_timeout, cfg.control.idle_timeout_seconds, 10.0
     )
 
@@ -1081,30 +1151,45 @@ def serve(
         if public_host and public_host not in computed_allowed_hosts:
             computed_allowed_hosts.append(public_host)
 
+    # Validate the configured resource path before previewing or creating OAuth routes.
+    resource_path = None
+    oauth_resource_metadata_url = None
+    if configured_oauth and parsed_oauth_public_url:
+        resource_path = (
+            fastmcp_settings.streamable_http_path
+            if transport == Transport.STREAMABLE_HTTP.value
+            else fastmcp_settings.sse_path
+        )
+        try:
+            oauth_resource_metadata_url = build_protected_resource_metadata_url(
+                parsed_oauth_public_url, resource_path
+            )
+        except ValueError as exc:
+            raise click.ClickException(f"Invalid OAuth transport path: {exc}") from None
+
+    if show_permissions:
+        report = _permissions_report(
+            control=cfg.control,
+            transport=transport,
+            loopback=is_loopback_host(host),
+            ip_allowlist=bool(parsed_allowlist),
+            auth_key=bool(auth_key),
+            oauth=configured_oauth,
+            explicit_tools=cli_tools or None,
+            exclude_tools=cli_exclude or None,
+        )
+        click.echo(asyncio.run(report))
+        return
+
+    _control_config = cfg.control
     # Set up OAuth routes if configured (HTTP transports only)
     oauth_validator = None
-    oauth_resource_metadata_url = None
     oauth_public_paths = None
     if configured_oauth:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
         scheme = "https" if (ssl_certfile and ssl_keyfile) else "http"
         issuer = parsed_oauth_public_url or f"{scheme}://{_client_host(host)}:{port}"
-        # A bind host cannot identify the client's resource (localhost vs 127.0.0.1).
-        # Preserve legacy discovery unless the operator supplies a canonical URL.
-        resource_path = None
-        if parsed_oauth_public_url:
-            resource_path = (
-                fastmcp_settings.streamable_http_path
-                if transport == Transport.STREAMABLE_HTTP.value
-                else fastmcp_settings.sse_path
-            )
-            try:
-                oauth_resource_metadata_url = build_protected_resource_metadata_url(
-                    issuer, resource_path
-                )
-            except ValueError as exc:
-                raise click.ClickException(f"Invalid OAuth transport path: {exc}") from None
         routes = build_oauth_routes(
             store=oauth_store,
             issuer=issuer,

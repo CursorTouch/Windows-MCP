@@ -550,6 +550,33 @@ windows-mcp serve --exclude-tools "PowerShell,Registry" # Disable specific tools
 
 Tool names are not case-sensitive. A name that matches no tool stops the server with an error that lists the tool names.
 
+#### Preview permissions before startup
+
+Add `--show-permissions` to your usual `serve` command to print the effective
+settings and exit without starting the server. Run it with the same environment
+and config file your MCP client uses. The preview checks each disabled tool
+through the same lookup a call uses. If any still resolve, it lists them and
+exits with an error.
+
+```shell
+windows-mcp serve --show-permissions
+windows-mcp serve --show-permissions --tools "Process,Clipboard" --control-policy balanced
+```
+
+The second example enables `Process`, `Clipboard` and the always-available
+`ControlStatus`. Under `balanced`, killing a process and setting the clipboard
+require desktop control. Listing processes and reading the clipboard do not.
+All four operations remain available to the client. The desktop gate coordinates
+who controls the desktop and does not grant or deny individual operations.
+
+The report also shows consent behavior, transport, authentication, telemetry
+and audit logging. For HTTP it shows whether the bind is loopback-only and
+whether an IP allowlist applies. It warns about non-loopback access without
+authentication. It omits credentials, addresses and log paths.
+
+This preview describes the server configuration only. It cannot tell you which
+calls your MCP client will approve or what your Windows account can access.
+
 ### TLS/HTTPS
 ```shell
 openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes
