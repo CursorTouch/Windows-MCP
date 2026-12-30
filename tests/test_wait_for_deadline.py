@@ -79,7 +79,7 @@ class Element:
 
     CachedIsOffscreen = CachedHasKeyboardFocus = CachedIsPassword = False
     CachedIsControlElement = CachedIsEnabled = CachedIsKeyboardFocusable = True
-    CachedAutomationId = CachedAcceleratorKey = CachedHelpText = ""
+    CachedAutomationId = CachedAcceleratorKey = CachedHelpText = CachedFrameworkId = ""
     CachedLocalizedControlType = "element"
     CachedBoundingRectangle = Rect(100, 100, 300, 140)
 

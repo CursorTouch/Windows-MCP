@@ -10,6 +10,7 @@ from windows_mcp.tree.cache_utils import (
 )
 from windows_mcp.tree.budget import TreeElementBudget, resolve_max_tree_elements
 from windows_mcp.tree.host_process import is_host_window
+from windows_mcp.tree.qt_text import text_in_view
 from windows_mcp.tree.utils import random_point_within_bounding_box
 from windows_mcp.tree.word_runs import PageText, is_chromium_window, is_clickable_part, merge_word_nodes_enabled, merge_word_runs
 from windows_mcp.tree import ia2 as ia2_traversal
@@ -831,10 +832,17 @@ class Tree:
                                     value = node.GetCachedPropertyValue(PropertyId.LegacyIAccessibleValueProperty)
                                     metadata['value']=value.strip() if value else '(empty)'
                                     if may_call and not is_password and not is_dom and page_text is None:
-                                        words=node.GetAllWordBoundingBoxes(self.element_budget.out_of_time)
-                                        for word,boxes in words:
-                                            for box in boxes:
-                                                word_elements.append((word,box))
+                                        if node.CachedFrameworkId=="Qt":
+                                            view=Rect(visible_box.left,visible_box.top,visible_box.right,visible_box.bottom)
+                                            lines=text_in_view(node, view, self.element_budget.out_of_time)
+                                            # The walk goes from the last element to the first, and the tree is
+                                            # turned around when it is done
+                                            word_elements=lines[::-1]
+                                        else:
+                                            words=node.GetAllWordBoundingBoxes(self.element_budget.out_of_time)
+                                            for word,boxes in words:
+                                                for box in boxes:
+                                                    word_elements.append((word,box))
                                 except Exception:
                                     pass
 
