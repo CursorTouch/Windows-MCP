@@ -5,13 +5,16 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 import win32con
+from fastmcp import Client
 from PIL import Image
 
-from windows_mcp.desktop import service
+from windows_mcp import __main__ as cli
+from windows_mcp.desktop import control, service
 from windows_mcp.desktop.service import Desktop
 from windows_mcp.desktop.views import Status, Window
 from windows_mcp.desktop.window_list import WindowInfo
 from windows_mcp.infrastructure.application_scope import ApplicationScope
+from windows_mcp.tools.application_scope import restrict_window_tools
 from windows_mcp.tree.views import BoundingBox, SemanticNode, TreeState
 
 EDITOR, BANK, VAULT, EDITOR_MENU, BANK_MENU = 100, 200, 300, 400, 500
@@ -227,10 +230,14 @@ def test_capture_needs_an_explicit_window(desktop: Desktop, window, area: dict) 
     _assert_nothing_read(desktop)
 
 
-def test_capture_does_not_fall_back_to_screen_pixels(desktop: Desktop, monkeypatch) -> None:
+@pytest.mark.parametrize("visible", [True, False])
+def test_capture_does_not_fall_back_to_screen_pixels(
+    desktop: Desktop, monkeypatch, visible
+) -> None:
     monkeypatch.setattr(service.window_capture, "_draw_window", lambda *_: None)
+    monkeypatch.setattr(service.window_capture, "is_fully_visible", lambda _: visible)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="copying it from the screen is not allowed"):
         _capture(desktop, EDITOR)
 
     desktop.get_screenshot.assert_not_called()
@@ -311,6 +318,52 @@ def test_app_checks_the_process_again(desktop: Desktop, mode: str) -> None:
     _app(desktop, mode, str(EDITOR))
 
     assert desktop.changed == []
+
+
+@pytest.mark.parametrize("mode", ["switch", "resize"])
+def test_only_a_permitted_host_target_gets_the_host_hint(desktop, monkeypatch, mode):
+    monkeypatch.setattr(service, "is_host_window", lambda _: True)
+    hint = "WINDOWS_MCP_EXCLUDE_HOST_PROCESS"
+    assert hint in _app(desktop, mode, "Editor.exe")
+    assert hint not in _app(desktop, mode, "Bank.exe")
+    assert desktop.changed == []
+
+
+async def test_scoped_mcp_routes_integer_handles_to_the_selected_window(
+    desktop, monkeypatch, preserve_snapshot_tools
+):
+    monkeypatch.setenv("ANONYMIZED_TELEMETRY", "false")
+    monkeypatch.setenv("WINDOWS_MCP_SCREENSHOT_SCALE", "0.5")
+    for name in ("_mcp", "_control_notifier", "desktop", "analytics", "watchdog", "screen_size"):
+        monkeypatch.setattr(cli, name, None)
+    monkeypatch.setattr(cli, "_control_config", cli.ControlConfig(enabled=False))
+    monkeypatch.setattr(cli, "_start_watchdog", lambda desktop: None)
+    monkeypatch.setattr(control, "get_controller", MagicMock)
+    monkeypatch.setattr(service, "Desktop", lambda: desktop)
+    desktop.get_screen_size = Mock(return_value=(800, 600))
+    scope, desktop.application_scope = desktop.application_scope, None
+    server = cli._build_mcp(application_scope=scope)
+    restrict_window_tools(server)
+    async with Client(server) as client:
+        assert desktop.application_scope is scope
+        for tool in ("Screenshot", "Snapshot"):
+            result = await client.call_tool(tool, {"window": EDITOR})
+            assert "Editor.exe" in result.content[0].text
+            assert "Bank.exe" not in result.content[0].text
+            assert "Click, Move" not in result.content[0].text
+        monkeypatch.setattr(service.window_capture, "_draw_window", lambda *_: None)
+        for tool in ("Screenshot", "Snapshot"):
+            result = await client.call_tool(
+                tool,
+                {"window": EDITOR, "use_vision": True}
+                if tool == "Snapshot"
+                else {"window": EDITOR},
+            )
+            assert "copying it from the screen is not allowed" in result.content[0].text
+            assert "Please try again" not in result.content[0].text
+        await client.call_tool("App", {"mode": "minimize", "name": EDITOR})
+        assert desktop.changed == [EDITOR]
+        assert desktop.drawn and set(desktop.drawn) == {EDITOR}
 
 
 @pytest.mark.parametrize("name", ["Editor", "Bank"])

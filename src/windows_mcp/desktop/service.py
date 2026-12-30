@@ -804,11 +804,7 @@ class Desktop:
         if self.application_scope is None:
             return True
         try:
-            if win32gui.GetClassName(handle) == win32_windows._STORE_FRAME_CLASS:
-                # list_windows() reports the Store app, not the process that owns its frame.
-                handle = win32_windows._store_app_window(
-                    handle, win32gui.GetWindowText(handle), win32_windows._enumerate_handles()
-                )
+            handle = win32_windows.application_handle(handle, win32gui.GetClassName(handle))
         except win32gui.error:
             return False  # Closed meanwhile.
         return process_id != 0 and self._window_pid(handle) == process_id
@@ -817,14 +813,6 @@ class Desktop:
         """Raise ValueError if _has_same_process() is False."""
         if not self._has_same_process(handle, process_id):
             raise ValueError("The window has closed or changed its process. Try again.")
-
-    @staticmethod
-    def _refuse_screen_copy(_: BoundingBox) -> Image.Image:
-        """Stand in for the screen copy of a window capture while a scope is set."""
-        raise ValueError(
-            "The window did not draw itself, and copying it from the screen is not allowed "
-            "while access is limited to certain applications."
-        )
 
     def _get_window_state(
         self,
@@ -875,7 +863,7 @@ class Desktop:
             capture = window_capture.capture_window(
                 window,
                 windows,
-                self._refuse_screen_copy
+                None
                 if self.application_scope is not None
                 else lambda part: self.get_screenshot(
                     uia.Rect(part.left, part.top, part.right, part.bottom)
@@ -1068,9 +1056,12 @@ class Desktop:
         """
         if self.application_scope is not None:
             # The UI Automation list and the last capture are not limited to the scope.
-            if window := self._find_unlisted_window(name):
-                return window, ""
-            return None, f"No window of a permitted application found for {name!r}."
+            window = self._find_win32_window(name, self._list_windows())
+            if window is None:
+                return None, f"No window of a permitted application found for {name!r}."
+            if is_host_window(window.handle):
+                return None, host_windows_note(1)
+            return self._as_window(window), ""
         if win32_windows.is_window_id(name) and (window := self._find_unlisted_window(name)):
             return window, ""
         if refresh_state or self.desktop_state is None or not self.desktop_state.windows:
@@ -1229,6 +1220,10 @@ class Desktop:
         window = self._find_win32_window(name, windows)
         if window is None:
             return None
+        return self._as_window(window)
+
+    @staticmethod
+    def _as_window(window: win32_windows.WindowInfo) -> Window:
         return Window(
             name=window.title or window.process_name,
             is_browser=Browser.has_process(window.process_name),

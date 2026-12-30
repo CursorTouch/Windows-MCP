@@ -550,6 +550,8 @@ windows-mcp serve --exclude-tools "PowerShell,Registry" # Disable specific tools
 
 Tool names are not case-sensitive. A name that matches no tool stops the server with an error that lists the tool names.
 
+To limit capture and window management by executable name, see [Work with selected applications](#work-with-selected-applications).
+
 ### TLS/HTTPS
 ```shell
 openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes
@@ -709,8 +711,8 @@ narrow the selection further.
 | `App` | Specify `name` and one of `switch`, `resize`, `minimize`, `maximize` or `restore`. The application must already be running. |
 | `ControlStatus` | Inspect desktop ownership or release control. |
 
-Window selection uses the permitted window list. A process name can match
-multiple windows. Use a hexadecimal window handle to pick one. Global input,
+Window selection uses the permitted window list. A name can also match another
+window's title. Use a hexadecimal window handle when names overlap. Global input,
 launches, shell commands, file operations and other tools remain unavailable,
 even when requested with `--tools`. The scoped tool guidance is in English.
 

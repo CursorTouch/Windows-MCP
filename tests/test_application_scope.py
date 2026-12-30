@@ -81,7 +81,7 @@ def test_invalid_scope_is_rejected(tmp_path, rule):
         ),
     ],
 )
-def test_scoped_serve_registry(monkeypatch, tmp_path, args, expected):
+def test_scoped_serve_registry(monkeypatch, tmp_path, args, expected, preserve_snapshot_tools):
     started = []
     monkeypatch.setattr(cli.FastMCP, "run", lambda server, **kwargs: started.append(server))
     monkeypatch.setattr(cli, "_mcp", None)
@@ -118,7 +118,7 @@ def test_scoped_serve_registry(monkeypatch, tmp_path, args, expected):
         assert not {"save_path", "display", "region", "ocr"} & schema["properties"].keys()
 
 
-async def test_scoped_lifespan_configures_the_desktop(monkeypatch):
+async def test_scoped_lifespan_configures_the_desktop(monkeypatch, preserve_snapshot_tools):
     monkeypatch.setenv("ANONYMIZED_TELEMETRY", "false")
     for name in ("_mcp", "_control_notifier", "desktop", "analytics", "watchdog", "screen_size"):
         monkeypatch.setattr(cli, name, None)

@@ -542,7 +542,7 @@ def _build_mcp(*, application_scope: ApplicationScope | None = None) -> FastMCP:
 
         _mcp.add_middleware(ApplicationWindowGate())
     skills_root = Path(__file__).parent / "skills"
-    if skills_root.is_dir():
+    if application_scope is None and skills_root.is_dir():
         _mcp.add_provider(SkillsDirectoryProvider(skills_root))
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
