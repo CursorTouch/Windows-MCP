@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -21,6 +22,10 @@ _FAKE_IP_DNS_RANGES = (
     ipaddress.ip_network("198.18.0.0/15"),
     ipaddress.ip_network("2001:2::/48"),
 )
+
+# How long an address may take when there are more to try. A server that is up
+# normally answers much faster. The last address gets all the time left.
+_ADDRESS_TIMEOUT_SECONDS = 2.0
 
 
 def _is_private_target(ip: ipaddress._BaseAddress) -> bool:
@@ -114,7 +119,8 @@ class _PinnedConnectionMixin:
     They are tried in order until one accepts the connection, as urllib3 does
     with the addresses it resolves itself: a host can list an address that
     cannot be reached, such as a server that is down or an IPv6 one on a
-    network where IPv6 does not work.
+    network where IPv6 does not work. All attempts together stay within the
+    connect timeout.
 
     urllib3 takes the Host header and the TLS server name from the same
     attribute it resolves, so the pin is applied only around the socket
@@ -129,18 +135,24 @@ class _PinnedConnectionMixin:
     def _new_conn(self):
         if not self._pinned_ips:
             return super()._new_conn()
-        hostname = self._dns_host
+        hostname, timeout = self._dns_host, self.timeout
+        deadline = time.monotonic() + timeout
         try:
-            for ip in self._pinned_ips[:-1]:
+            for ip in self._pinned_ips:
+                remaining = max(deadline - time.monotonic(), 0.1)
+                is_last = ip == self._pinned_ips[-1]
                 self._dns_host = ip
+                self.timeout = remaining if is_last else min(_ADDRESS_TIMEOUT_SECONDS, remaining)
                 try:
-                    return super()._new_conn()
+                    sock = super()._new_conn()
                 except ConnectTimeoutError, NewConnectionError:
-                    continue
-            self._dns_host = self._pinned_ips[-1]
-            return super()._new_conn()
+                    if is_last or time.monotonic() >= deadline:
+                        raise
+                else:
+                    sock.settimeout(timeout)  # The TLS handshake uses it, too.
+                    return sock
         finally:
-            self._dns_host = hostname
+            self._dns_host, self.timeout = hostname, timeout
 
 
 class _PinnedHTTPConnection(_PinnedConnectionMixin, HTTPConnection):
