@@ -975,7 +975,20 @@ sampling filters transient readings but cannot distinguish persistent query fail
 
 | Variable | Default | Description |
 |---|---|---|
-| `WINDOWS_MCP_AUDIT_LOG` | _(off)_ | Path to a file (for example `~/.windows-mcp/audit.jsonl`). When set, every tool call appends one JSON line with `ts`, `tool`, `arguments`, `result` (`ok`, `error` or `cancelled`), `error` and `duration_ms`. The values of `text`, `content`, `value`, `command` and `message`, and strings inside lists (such as MultiEdit text or App arguments), are replaced by `<redacted N chars>`; `labels`, `locs` and `args` sent as a JSON string are parsed and redacted the same way, or hidden entirely when the string is not valid JSON; for `url`, only the scheme, host and path are kept, a login (user name and password) is replaced by `<redacted login>`, and the query string and fragment are replaced by `<redacted query>` and `<redacted fragment>`; in MultiEdit `locs` (`[x, y, text]`) and `labels` (`[label, text]`) the typed text is hidden even when it is sent as an unquoted number; other strings are cut to 200 characters. `error` records only the exception type (the original one when FastMCP wraps it in a `ToolError`), never its message. Tool output is never logged. A failed write only produces a warning; the tool call is unaffected. The file is not rotated. |
+| `WINDOWS_MCP_AUDIT_LOG` | _(off)_ | Path to a file (for example `~/.windows-mcp/audit.jsonl`). When set, every tool call appends one JSON line with `ts`, `tool`, `arguments`, `result` (`ok`, `error` or `cancelled`), `error` and `duration_ms`. The values of `text`, `content`, `value`, `command` and `message`, and strings inside lists (such as MultiEdit text or App arguments), are replaced by `<redacted N chars>`; `labels`, `locs` and `args` sent as a JSON string are parsed and redacted the same way, or hidden entirely when the string is not valid JSON; for `url`, only the scheme, host and path are kept, a login (user name and password) is replaced by `<redacted login>`, and the query string and fragment are replaced by `<redacted query>` and `<redacted fragment>`; in MultiEdit `locs` (`[x, y, text]`) and `labels` (`[label, text]`) the typed text is hidden even when it is sent as an unquoted number; other strings are cut to 200 characters. `error` records only the exception type (the original one when FastMCP wraps it in a `ToolError`), never its message. Tool output is never logged. A failed write only produces a warning; the tool call is unaffected. The file is not rotated by default. |
+| `WINDOWS_MCP_AUDIT_LOG_MAX_BYTES` | `0` | Rotate a nonempty log before the next UTF-8 line would exceed this many bytes. Set to `0` to disable rotation. |
+| `WINDOWS_MCP_AUDIT_LOG_BACKUP_COUNT` | `3` | Number of backups to keep when rotation is enabled (1–100). |
+
+For example, set `WINDOWS_MCP_AUDIT_LOG` to `~/.windows-mcp/audit.jsonl` and
+`WINDOWS_MCP_AUDIT_LOG_MAX_BYTES` to `10485760` for a 10 MiB target. By default,
+`audit.jsonl.1` holds the newest backup and `audit.jsonl.3` the oldest. Reserve
+these numbered filenames for rotation and use a separate path per server process.
+Lowering the count leaves existing higher-numbered backups in place.
+
+A single oversized record stays intact. If a rename fails, the server warns and
+tries to append to the current file, which may exceed the target. Backups may
+already have shifted and the oldest may have been replaced. Invalid rotation
+settings produce a warning and leave logging in append-only mode.
 
 ### WatchDog
 

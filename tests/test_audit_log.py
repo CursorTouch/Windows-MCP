@@ -1,6 +1,7 @@
 """Tests for the opt-in JSONL audit log middleware."""
 
 import json
+import os
 import sys
 
 import pytest
@@ -8,11 +9,19 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from windows_mcp.infrastructure.audit import (
+    AUDIT_LOG_BACKUP_COUNT_ENV,
     AUDIT_LOG_ENV,
+    AUDIT_LOG_MAX_BYTES_ENV,
     AuditLogMiddleware,
     audit_log_path,
     redact_arguments,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clear_rotation_env(monkeypatch):
+    monkeypatch.delenv(AUDIT_LOG_MAX_BYTES_ENV, raising=False)
+    monkeypatch.delenv(AUDIT_LOG_BACKUP_COUNT_ENV, raising=False)
 
 
 def _server(path) -> FastMCP:
@@ -94,6 +103,97 @@ async def test_rows_are_appended_one_per_line(tmp_path):
 
     assert [r["tool"] for r in _rows(log)] == ["Echo", "Echo"]
     assert b"\r\n" not in log.read_bytes()
+
+
+@pytest.mark.parametrize("limit", [None, "0"])
+def test_rotation_is_opt_in(tmp_path, monkeypatch, limit):
+    if limit is not None:
+        monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, limit)
+    log = tmp_path / "audit.jsonl"
+    log.write_bytes(b"{}\n")
+    AuditLogMiddleware(log).write({"tool": "Echo"})
+    assert [row.get("tool") for row in _rows(log)] == [None, "Echo"]
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_rotation_counts_utf8_bytes_and_newline(tmp_path, monkeypatch, extra):
+    log = tmp_path / "audit.jsonl"
+    record = {"ts": "fixed", "tool": "Olá"}
+    line = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, str(2 * len(line) - extra))
+    log.write_bytes(line)
+    AuditLogMiddleware(log).write(record)
+    backup = tmp_path / "audit.jsonl.1"
+    if extra:
+        assert backup.read_bytes() == log.read_bytes() == line
+    else:
+        assert not backup.exists()
+        assert log.read_bytes() == line * 2
+
+
+@pytest.mark.parametrize("count", [None, 1, 2])
+def test_oversized_records_stay_whole_and_backups_are_bounded(tmp_path, monkeypatch, count):
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, "1")
+    if count is not None:
+        monkeypatch.setenv(AUDIT_LOG_BACKUP_COUNT_ENV, str(count))
+    log = tmp_path / "audit.jsonl"
+    middleware = AuditLogMiddleware(log)
+    for i in range(6):
+        middleware.write({"seq": i})
+    assert _rows(log)[0]["seq"] == 5
+    backups = sorted(tmp_path.glob("audit.jsonl.*"))
+    assert len(backups) == (count or 3)
+    for index, path in enumerate(backups, 1):
+        assert path.name == f"audit.jsonl.{index}"
+        (row,) = _rows(path)
+        assert row["seq"] == 5 - index
+
+
+@pytest.mark.parametrize("limit,count", [("-1", "3"), ("bad", "3"), ("1", "0"), ("1", "101")])
+def test_invalid_rotation_settings_keep_appending(tmp_path, monkeypatch, caplog, limit, count):
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, limit)
+    monkeypatch.setenv(AUDIT_LOG_BACKUP_COUNT_ENV, count)
+    log = tmp_path / "audit.jsonl"
+    log.write_bytes(b"{}\n")
+    AuditLogMiddleware(log).write({"tool": "Echo"})
+    assert len(_rows(log)) == 2
+    assert "rotation disabled" in caplog.text
+
+
+@pytest.mark.parametrize("locked_name", ["audit.jsonl", "audit.jsonl.1"])
+async def test_failed_rotation_still_appends_and_retries(
+    tmp_path, monkeypatch, caplog, locked_name
+):
+    log = tmp_path / "audit.jsonl"
+    monkeypatch.setenv(AUDIT_LOG_MAX_BYTES_ENV, "1")
+    mcp = _server(log)
+    await mcp.call_tool("Echo", {"text": "first"})
+    for i in range(1, 4):
+        (tmp_path / f"audit.jsonl.{i}").write_bytes(json.dumps({"seq": i}).encode() + b"\n")
+    replace = os.replace
+
+    def locked(src, dst):
+        if src == tmp_path / locked_name:
+            raise PermissionError("locked")
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", locked)
+        for text in ("second", "retry"):
+            result = await mcp.call_tool("Echo", {"text": text})
+            assert result.content[0].text == text
+    assert "Could not rotate audit log" in caplog.text
+    await mcp.call_tool("Echo", {"text": "unlocked"})
+    backup = tmp_path / "audit.jsonl.1"
+    assert [r["arguments"]["text"] for r in _rows(backup)] == [
+        "<redacted 5 chars>",
+        "<redacted 6 chars>",
+        "<redacted 5 chars>",
+    ]
+    # Repeated failures must not evict another backup on each attempt.
+    assert _rows(tmp_path / "audit.jsonl.2") == [{"seq": 1}]
+    assert _rows(tmp_path / "audit.jsonl.3") == [{"seq": 2}]
+    assert len(_rows(log)) == 1
 
 
 def test_redact_arguments():
