@@ -31,3 +31,14 @@ jobs:
 
       - name: Run unit tests
         run: uv run --frozen --extra dev pytest
+
+      - name: Check the tools in the installed wheel
+        timeout-minutes: 5
+        run: |
+          uv build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $wheel = (Resolve-Path dist/windows_mcp-*.whl).Path
+          $check = (Resolve-Path scripts/check_installed_tools.py).Path
+          $manifest = (Resolve-Path manifest.json).Path
+          Set-Location $env:RUNNER_TEMP
+          uv run --isolated --no-project --python 3.14 --with $wheel python $check $manifest
