@@ -120,6 +120,17 @@ def _prepare_env() -> dict[str, str]:
     return env
 
 
+def _set_output_env(env: dict[str, str]) -> None:
+    """Make the programs of a command write text that the agent can read."""
+    # NO_COLOR suppresses ANSI escape sequences in pwsh 7.2+ (and many other CLI tools).
+    # PS5.1 has no ANSI output, so this is harmlessly ignored there.
+    # https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_ansi_terminals#disabling-ansi-output
+    env["NO_COLOR"] = "1"
+    # wsl.exe writes its own messages as UTF-16 unless this is 1.
+    if "WSL_UTF8" not in map(str.upper, env):
+        env["WSL_UTF8"] = "1"
+
+
 _WINDOWS_POWERSHELL = os.path.join("System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
@@ -300,10 +311,7 @@ class PowerShellExecutor:
         """
         try:
             env = _prepare_env()
-            # NO_COLOR suppresses ANSI escape sequences in pwsh 7.2+ (and many other CLI tools).
-            # PS5.1 has no ANSI output, so this is harmlessly ignored there.
-            # https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_ansi_terminals#disabling-ansi-output
-            env["NO_COLOR"] = "1"
+            _set_output_env(env)
 
             shell = _resolve_shell(shell, env)
             # Nobody can answer a prompt here: stdin is empty and the console is hidden.
