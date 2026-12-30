@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "WindowInfo",
+    "application_handle",
     "find_windows",
     "list_windows",
     "window_at",
@@ -215,6 +216,19 @@ def _store_app_window(frame: int, title: str, handles: Iterable[int]) -> int:
     return frame
 
 
+def application_handle(
+    handle: int, class_name: str, title: str | None = None, handles: Iterable[int] | None = None
+) -> int:
+    """Resolve a Store app frame to the app's own window when checking the process."""
+    if class_name != _STORE_FRAME_CLASS:
+        return handle
+    return _store_app_window(
+        handle,
+        title if title is not None else win32gui.GetWindowText(handle),
+        handles if handles is not None else _enumerate_handles(),
+    )
+
+
 def _overlap_area(a: BoundingBox, b: BoundingBox) -> int:
     width = min(a.right, b.right) - max(a.left, b.left)
     height = min(a.bottom, b.bottom) - max(a.top, b.top)
@@ -298,8 +312,8 @@ def list_windows() -> list[WindowInfo]:
             title = win32gui.GetWindowText(handle)
             process_name = _process_name(process_id, process_names)
             excluded = process_name.casefold() in excluded_processes
-            if class_name == _STORE_FRAME_CLASS:
-                core = _store_app_window(handle, title, handles)
+            core = application_handle(handle, class_name, title, handles)
+            if core != handle:
                 process_id = win32process.GetWindowThreadProcessId(core)[1]
                 process_name = _process_name(process_id, process_names)
                 excluded = excluded or process_name.casefold() in excluded_processes

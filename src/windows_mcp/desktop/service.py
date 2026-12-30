@@ -45,7 +45,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from itertools import pairwise
 from locale import getpreferredencoding
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from markdownify import MarkdownConverter
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
@@ -99,6 +99,9 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 import windows_mcp.uia as uia  # noqa: E402
+
+if TYPE_CHECKING:
+    from windows_mcp.infrastructure.application_scope import ApplicationScope
 
 # Key name aliases for shortcut keys that differ from UIA SpecialKeyNames
 _KEY_ALIASES = {
@@ -388,6 +391,9 @@ def _repaired_process_environment() -> Iterator[None]:
 
 
 class Desktop:
+    #: The applications that window captures and App may reach, or None for no restriction.
+    application_scope: "ApplicationScope | None" = None
+
     def __init__(self):
         self.encoding = getpreferredencoding()
         self.tree = Tree(self)
@@ -442,6 +448,11 @@ class Desktop:
                 update_labels=update_labels,
                 tree_deadline=tree_deadline,
                 max_tree_elements=max_tree_elements,
+            )
+        if self.application_scope is not None:
+            raise ValueError(
+                "Access is limited to certain applications, so window is required: "
+                "the desktop cannot be captured as a whole."
             )
 
         start_time = time()
@@ -775,6 +786,34 @@ class Desktop:
             )
         return screenshot, scale
 
+    def _list_windows(self) -> list[win32_windows.WindowInfo]:
+        """List the windows with Win32, only those of permitted programs if a scope is set."""
+        windows = win32_windows.list_windows()
+        scope = self.application_scope
+        if scope is None:
+            return windows
+        # The process name is empty if it could not be read. Such a window is not permitted.
+        return [w for w in windows if w.process_name and scope.permits(w.process_name)]
+
+    def _has_same_process(self, handle: int, process_id: int) -> bool:
+        """Tell whether a listed window still belongs to the process it was listed with.
+
+        Windows can give the handle of a closed window to another program. Always True without a
+        scope.
+        """
+        if self.application_scope is None:
+            return True
+        try:
+            handle = win32_windows.application_handle(handle, win32gui.GetClassName(handle))
+        except win32gui.error:
+            return False  # Closed meanwhile.
+        return process_id != 0 and self._window_pid(handle) == process_id
+
+    def _require_same_process(self, handle: int, process_id: int) -> None:
+        """Raise ValueError if _has_same_process() is False."""
+        if not self._has_same_process(handle, process_id):
+            raise ValueError("The window has closed or changed its process. Try again.")
+
     def _get_window_state(
         self,
         target: int | str,
@@ -807,7 +846,7 @@ class Desktop:
             ValueError: If there is no such window or no picture of it can be taken.
         """
         start_time = time()
-        windows = win32_windows.list_windows()
+        windows = self._list_windows()
         matches = win32_windows.find_windows(target, windows)
         if not matches:
             names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
@@ -818,15 +857,23 @@ class Desktop:
         menus = window_capture.open_menus_of(window, windows)
         box = window_capture.union_box([window.bounding_box, *(m.bounding_box for m in menus)])
         notes = []
+        for part in (window, *menus):
+            self._require_same_process(part.handle, part.process_id)
         if use_vision:
             capture = window_capture.capture_window(
                 window,
                 windows,
-                lambda part: self.get_screenshot(
+                None
+                if self.application_scope is not None
+                else lambda part: self.get_screenshot(
                     uia.Rect(part.left, part.top, part.right, part.bottom)
                 ),
             )
             menus, box, notes = capture.menus, capture.bounding_box, capture.notes
+            # A menu's pixels are already part of the image. Discard the whole
+            # capture if any of its handles changed hands while it was drawing.
+            for part in (window, *menus):
+                self._require_same_process(part.handle, part.process_id)
         minimized = window.status == Status.MINIMIZED
         if capture is not None and not capture.from_screen and not minimized:
             # get_screenshot() shows the flash for a picture that was copied from the screen.
@@ -1007,6 +1054,14 @@ class Desktop:
         If refresh_state is True, always list the windows again before searching;
         otherwise do so only when desktop_state is absent or empty.
         """
+        if self.application_scope is not None:
+            # The UI Automation list and the last capture are not limited to the scope.
+            window = self._find_win32_window(name, self._list_windows())
+            if window is None:
+                return None, f"No window of a permitted application found for {name!r}."
+            if is_host_window(window.handle):
+                return None, host_windows_note(1)
+            return self._as_window(window), ""
         if win32_windows.is_window_id(name) and (window := self._find_unlisted_window(name)):
             return window, ""
         if refresh_state or self.desktop_state is None or not self.desktop_state.windows:
@@ -1161,10 +1216,14 @@ class Desktop:
 
         The windows of the program that launched the server stay out, see is_host_window().
         """
-        windows = [w for w in win32_windows.list_windows() if not is_host_window(w.handle)]
+        windows = [w for w in self._list_windows() if not is_host_window(w.handle)]
         window = self._find_win32_window(name, windows)
         if window is None:
             return None
+        return self._as_window(window)
+
+    @staticmethod
+    def _as_window(window: win32_windows.WindowInfo) -> Window:
         return Window(
             name=window.title or window.process_name,
             is_browser=Browser.has_process(window.process_name),
@@ -1194,6 +1253,7 @@ class Desktop:
                 return "No active window found", 1
 
         # target_window is guaranteed to be non-None here
+        self._require_same_process(target_window.handle, target_window.process_id)
         if target_window.status == Status.MINIMIZED:
             return f"{target_window.name} is minimized", 1
         elif target_window.status == Status.MAXIMIZED:
@@ -1210,6 +1270,8 @@ class Desktop:
                 size = (width, height)
             x, y = loc
             width, height = size
+            # Reading the position waits for the program, so check again.
+            self._require_same_process(target_window.handle, target_window.process_id)
             if not window_control.MoveWindow(x, y, width, height):
                 return (
                     f"Windows did not let {target_window.name} be moved or resized. "
@@ -1246,7 +1308,7 @@ class Desktop:
                 change within a second, or it is the window of the program that launched the
                 server and was not named.
         """
-        windows = win32_windows.list_windows()
+        windows = self._list_windows()
         if name is not None:
             window = self._find_win32_window(name, windows)
             if window is None:
@@ -1258,6 +1320,7 @@ class Desktop:
             if is_host_window(window.handle):
                 raise ValueError(f"No active window found. {FOCUSED_HOST_WINDOW_NOTE}")
         handle, title = window.handle, window.title or window.process_name
+        self._require_same_process(handle, window.process_id)
         # Without the button, a dialog shrinks to a stub that has no taskbar button, and the program
         # behind a modal one then looks frozen.
         button = {"minimize": win32con.WS_MINIMIZEBOX, "maximize": win32con.WS_MAXIMIZEBOX}.get(mode)
@@ -1306,6 +1369,15 @@ class Desktop:
         loc: tuple[int, int] | None = None,
         size: tuple[int, int] | None = None,
     ):
+        if self.application_scope is not None:
+            if mode == "launch":
+                raise ValueError(
+                    "Launching is not available while access is limited to certain applications."
+                )
+            if not name or not name.strip():
+                raise ValueError(
+                    f'mode="{mode}" requires name while access is limited to certain applications.'
+                )
         match mode:
             case "launch":
                 open_before = set(self.get_controls_handles())
@@ -1430,6 +1502,7 @@ class Desktop:
                 return error, 1
 
             target_handle = window.handle
+            self._require_same_process(target_handle, window.process_id)
 
             was_minimized = uia.IsIconic(target_handle)
             self.bring_window_to_top(target_handle)

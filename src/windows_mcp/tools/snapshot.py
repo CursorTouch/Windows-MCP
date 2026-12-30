@@ -18,6 +18,7 @@ from windows_mcp.tools._snapshot_helpers import (
     build_snapshot_response,
 )
 from windows_mcp.desktop.screenshot_file import save_screenshot
+from windows_mcp.desktop.window_capture import ScreenCopyDisabled
 
 import windows_mcp.uia as uia
 
@@ -182,6 +183,8 @@ def register(mcp, *, get_desktop, get_analytics):
                 max_tree_elements=tree_budget,
                 window=window,
             )
+        except ScreenCopyDisabled as e:
+            return [f"Error capturing desktop state: {e}"]
         except Exception as e:
             logger.warning(
                 "Snapshot failed with display=%s region=%s use_vision=%s use_dom=%s",
@@ -272,6 +275,8 @@ def register(mcp, *, get_desktop, get_analytics):
                 tool_name="Screenshot tool",
                 window=window,
             )
+        except ScreenCopyDisabled as e:
+            return [f"Error capturing screenshot: {e}"]
         except Exception as e:
             logger.warning(
                 "Screenshot failed with display=%s region=%s",

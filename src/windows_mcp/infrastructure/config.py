@@ -8,6 +8,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from windows_mcp.infrastructure.application_scope import ApplicationScope
 from windows_mcp.infrastructure.oauth import (
     parse_oauth_redirect_uris,
     validate_oauth_public_url,
@@ -70,6 +71,7 @@ class WindowsMCPConfig:
     tools: ToolsConfig = field(default_factory=ToolsConfig)
     control: ControlConfig = field(default_factory=ControlConfig)
     source_path: Path | None = None
+    applications: ApplicationScope | None = None
 
 
 CONFIG_DIR = Path("~/.windows-mcp").expanduser()
@@ -164,6 +166,16 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
     security = _table(data, "security")
     tools = _table(data, "tools")
     control = _table(data, "control")
+    if "applications" in data:
+        apps = _table(data, "applications")
+        if apps.keys() - {"allow", "exclude"}:
+            raise ValueError("[applications] accepts only allow and exclude")
+        if "allow" in apps and not apps["allow"]:
+            raise ValueError("applications.allow must be a nonempty array of executable names")
+        cfg.applications = ApplicationScope(
+            allow=tuple(_list_of_strings(apps.get("allow"), "applications.allow")),
+            exclude=tuple(_list_of_strings(apps.get("exclude"), "applications.exclude")),
+        )
 
     _VALID_TRANSPORTS = {"stdio", "sse", "streamable-http"}
     if "transport" in server:
@@ -325,6 +337,15 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
     if cfg.tools.exclude:
         items = ", ".join(_toml_string(t) for t in cfg.tools.exclude)
         lines += ["[tools]", f"exclude = [{items}]", ""]
+
+    if cfg.applications is not None:
+        lines.append("[applications]")
+        for key in ("allow", "exclude"):
+            names = getattr(cfg.applications, key)
+            if names:
+                items = ", ".join(_toml_string(name) for name in names)
+                lines.append(f"{key} = [{items}]")
+        lines.append("")
 
     ctrl, default_ctrl = cfg.control, ControlConfig()
     control_lines = [

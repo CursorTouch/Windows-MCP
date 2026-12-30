@@ -550,6 +550,8 @@ windows-mcp serve --exclude-tools "PowerShell,Registry" # Disable specific tools
 
 Tool names are not case-sensitive. A name that matches no tool stops the server with an error that lists the tool names.
 
+To limit capture and window management by executable name, see [Work with selected applications](#work-with-selected-applications).
+
 ### TLS/HTTPS
 ```shell
 openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes
@@ -683,6 +685,41 @@ openssl req -x509 -newkey rsa:4096 \
   -out ~/.windows-mcp/cert.pem \
   -days 365 -nodes
 ```
+
+#### Work with selected applications
+
+To keep a session focused on existing windows, add an `[applications]` table to
+`config.toml` and restart the server. For example:
+
+```toml
+[applications]
+allow = ["Blender.exe", "UnrealEditor.exe"]
+```
+
+Use exact executable names including `.exe`, without paths or wildcards. Matching
+ignores case. You can also use `exclude = ["Chat.exe"]` to omit an application.
+Exclusions take precedence. With only `exclude`, other identified applications
+are eligible. Windows with unknown process names are always skipped. Remove the
+table and restart to return to the normal tool set.
+
+Adding this table limits the session to four tools. Existing tool filters can
+narrow the selection further.
+
+| Tool | How to use it |
+|---|---|
+| `Screenshot`, `Snapshot` | Specify `window`, for example `window="Blender.exe"`. Captures stay in memory. If the window cannot draw itself, image capture fails instead of copying desktop pixels. |
+| `App` | Specify `name` and one of `switch`, `resize`, `minimize`, `maximize` or `restore`. The application must already be running. |
+| `ControlStatus` | Inspect desktop ownership or release control. |
+
+Window selection uses the permitted window list. A name can also match another
+window's title. Use a hexadecimal window handle when names overlap. Global input,
+launches, shell commands, file operations and other tools remain unavailable,
+even when requested with `--tools`. The scoped tool guidance is in English.
+
+**This setting limits window targeting.** Executable names do not verify identity.
+The selected application can display sensitive content, including documents or
+embedded views from other programs. Managing a window can change desktop focus.
+Use a separate Windows environment when you need isolation.
 
 ### Tool description language
 

@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from windows_mcp.config import enable_debug, is_debug
+from windows_mcp.infrastructure.application_scope import ApplicationScope
 from windows_mcp.infrastructure.config import (
     ControlConfig,
     validate_idle_timeout,
@@ -337,11 +338,11 @@ def _start_watchdog(desktop):
         return None
 
 
-def _build_mcp() -> FastMCP:
+def _build_mcp(*, application_scope: ApplicationScope | None = None) -> FastMCP:
     """Create the MCP server instance."""
     global _mcp, _control_notifier
 
-    if _mcp is not None:
+    if _mcp is not None and application_scope is None:
         return _mcp
 
     try:
@@ -486,6 +487,8 @@ def _build_mcp() -> FastMCP:
         if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
             analytics = PostHogAnalytics()
         desktop = Desktop()
+        if application_scope is not None:
+            desktop.application_scope = application_scope
         screen_size = desktop.get_screen_size()
 
         watchdog = _start_watchdog(desktop)
@@ -534,8 +537,12 @@ def _build_mcp() -> FastMCP:
     if (audit_path := audit_log_path()) is not None:
         # Outermost, so calls refused by the control gate are recorded too.
         _mcp.add_middleware(AuditLogMiddleware(audit_path))
+    if application_scope is not None:
+        from windows_mcp.tools.application_scope import ApplicationWindowGate
+
+        _mcp.add_middleware(ApplicationWindowGate())
     skills_root = Path(__file__).parent / "skills"
-    if skills_root.is_dir():
+    if application_scope is None and skills_root.is_dir():
         _mcp.add_provider(SkillsDirectoryProvider(skills_root))
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
@@ -664,6 +671,7 @@ def _run_server(
     language: str = text_language.ENGLISH,
     oauth_resource_metadata_url: str | None = None,
     oauth_public_paths: tuple[str, ...] | None = None,
+    window_tools_only: bool = False,
 ) -> None:
     mcp = _build_mcp()
     from windows_mcp.tree import host_process
@@ -685,6 +693,10 @@ def _run_server(
     text = text_language.text_for(language)
     if text is not None:
         asyncio.run(text_language.apply(mcp, text))
+    if window_tools_only:
+        from windows_mcp.tools.application_scope import restrict_window_tools
+
+        restrict_window_tools(mcp)
     match transport:
         case Transport.STDIO.value:
             mcp.run(transport=Transport.STDIO.value, show_banner=False)
@@ -1085,6 +1097,9 @@ def serve(
     oauth_validator = None
     oauth_resource_metadata_url = None
     oauth_public_paths = None
+    if cfg.applications is not None:
+        # OAuth setup and _run_server reuse this instance and its scoped lifespan.
+        _build_mcp(application_scope=cfg.applications)
     if configured_oauth:
         mcp = _build_mcp()
         oauth_store = OAuthStore()
@@ -1139,6 +1154,7 @@ def serve(
             auth_key=auth_key,
             ip_allowlist=parsed_allowlist,
             explicit_tools=cli_tools or None,
+            window_tools_only=cfg.applications is not None,
             exclude_tools=cli_exclude or None,
             ssl_certfile=ssl_certfile,
             ssl_keyfile=ssl_keyfile,

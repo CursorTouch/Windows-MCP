@@ -22,7 +22,7 @@ from windows_mcp.desktop.views import Status
 from windows_mcp.desktop.window_list import WindowInfo, is_fully_visible
 from windows_mcp.tree.views import BoundingBox
 
-__all__ = ["WindowCapture", "capture_window", "open_menus_of", "union_box"]
+__all__ = ["ScreenCopyDisabled", "WindowCapture", "capture_window", "open_menus_of", "union_box"]
 
 #: A program that does not answer a message for this long is treated as hung.
 _ANSWER_TIMEOUT_MS = 2000
@@ -64,6 +64,10 @@ _shcore.GetDpiForMonitor.argtypes = [
     ctypes.POINTER(wintypes.UINT),
 ]
 GrabScreen = Callable[[BoundingBox], Image.Image]
+
+
+class ScreenCopyDisabled(ValueError):
+    """The requested window needs a screen copy, which this session forbids."""
 
 
 @dataclass
@@ -190,13 +194,18 @@ def _is_blank(image: Image.Image) -> bool:
 
 
 def _capture_one(
-    window: WindowInfo, grab_screen: GrabScreen, *, hung: bool, deadline: float
+    window: WindowInfo, grab_screen: GrabScreen | None, *, hung: bool, deadline: float
 ) -> tuple[Image.Image, bool]:
     """Prefer window pixels. Read the screen only when the target is unobstructed."""
     if not hung:
         image = _draw_window(window.handle, window.bounding_box, deadline)
         if image is not None and not _is_blank(image):
             return image, False
+    if grab_screen is None:
+        raise ScreenCopyDisabled(
+            "The window did not draw itself, and copying it from the screen is not allowed "
+            "while access is limited to certain applications."
+        )
     if window.visible_percent < 100 or not is_fully_visible(window):
         raise ValueError("The window cannot be captured while it is covered or off screen.")
     image = grab_screen(window.bounding_box)
@@ -245,7 +254,7 @@ def _describe(window: WindowInfo) -> str:
 
 
 def capture_window(
-    window: WindowInfo, windows: list[WindowInfo], grab_screen: GrabScreen
+    window: WindowInfo, windows: list[WindowInfo], grab_screen: GrabScreen | None
 ) -> WindowCapture:
     """Take a picture of one window with its open menus, without changing the desktop.
 
@@ -256,6 +265,7 @@ def capture_window(
         window: The window to capture, from :func:`list_windows`.
         windows: The whole list it comes from.
         grab_screen: Copies a part of the screen, for windows that do not draw themselves.
+            Pass None to forbid copying from the screen, even for a fully visible window.
 
     Returns:
         The picture and its position.
@@ -304,7 +314,7 @@ def _shows_only_a_title_bar(image: Image.Image) -> bool:
 def _capture_shown(
     window: WindowInfo,
     windows: list[WindowInfo],
-    grab_screen: GrabScreen,
+    grab_screen: GrabScreen | None,
     *,
     hung: bool,
     deadline: float,

@@ -263,6 +263,7 @@ def capture_desktop_state(
         "image_size": image_size,
         "use_ui_tree": use_ui_tree,
         "captured_window": captured_window,
+        "window_tools_only": captured_window is not None and desktop.application_scope is not None,
     }
 
 
@@ -322,7 +323,9 @@ def build_snapshot_response(
         example = (
             f"(e.g. image pixel ({x}, {y}) → screen coordinate ({origin_x + sx}, {origin_y + sy}))"
         )
-        if scale < 1.0:
+        if capture_result.get("window_tools_only"):
+            metadata_text += f"Screenshot Original Size: {orig.to_string()}\n"
+        elif scale < 1.0:
             fx, fy = round(orig.width / width, 6), round(orig.height / height, 6)
             coord_scale = fx if fx == fy else f"(x: {fx}, y: {fy})"
             conversion = (
