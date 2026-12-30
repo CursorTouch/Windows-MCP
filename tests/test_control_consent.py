@@ -79,6 +79,18 @@ def test_unattended_timeout_grants_until_the_user_takes_over():
     assert owner.open_consent()
 
 
+def test_unanswered_prompt_does_not_grant_when_timeout_denies():
+    owner = _ready_owner()
+    owner.consent_timeout = "deny"
+    assert owner.open_consent()
+    owner.close_consent("timeout")
+    assert owner.status()["state"] == "ready"
+    assert owner.open_consent()  # Nothing was granted, so the next call asks again.
+    owner.close_consent("allow")
+    owner.end_call(owner.begin_call("Click"))
+    assert owner.status()["state"] == "ai"
+
+
 def test_prompt_can_be_disabled_and_never_interrupts_a_lease():
     owner = _ready_owner()
     owner.consent_countdown_seconds = 0
@@ -145,11 +157,20 @@ async def test_gate_asks_an_active_user_instead_of_refusing():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("answer", "code"),
-    [("allow", None), ("deny", "CONTROL_DENIED"), ("error", "CONTROL_UNAVAILABLE")],
+    ("answer", "on_timeout", "code"),
+    [
+        ("allow", "allow", None),
+        ("timeout", "allow", None),
+        ("deny", "allow", "CONTROL_DENIED"),
+        ("error", "allow", "CONTROL_UNAVAILABLE"),
+        ("allow", "deny", None),
+        ("timeout", "deny", "CONTROL_DENIED"),
+        ("error", "deny", "CONTROL_UNAVAILABLE"),
+    ],
 )
-async def test_gate_asks_once_per_control_period(answer, code):
+async def test_gate_asks_once_per_control_period(answer, on_timeout, code):
     owner = _ready_owner()
+    owner.consent_timeout = on_timeout
     asked, effects = [], []
     mcp = FastMCP("consent")
     mcp.add_middleware(
@@ -185,6 +206,42 @@ def test_ask_maps_exit_status_to_answer(monkeypatch, code, answer):
     monkeypatch.setattr(control_consent, "_process", None)
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
     assert control_consent.ask(10) == answer
+
+
+@pytest.mark.asyncio
+async def test_strict_policy_denies_an_unanswered_screenshot():
+    owner = _ready_owner()
+    owner.policy = "strict"
+    owner.consent_timeout = "deny"
+    captured = []
+    mcp = FastMCP("consent")
+    mcp.add_middleware(
+        ControlToolGate(owner, ControlNotifier(owner), ask_consent=lambda s: "timeout")
+    )
+
+    @mcp.tool(name="Screenshot")
+    def screenshot():
+        captured.append(True)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("Screenshot", raise_on_error=False)
+    assert result.is_error and "CONTROL_DENIED" in result.content[0].text
+    assert captured == []
+
+
+def test_dialog_is_told_what_a_timeout_does(monkeypatch):
+    commands = []
+
+    class FakeProcess:
+        def wait(self, timeout=None):
+            return 12
+
+    monkeypatch.setattr(control_consent, "_process", None)
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda args, **kwargs: commands.append(args) or FakeProcess()
+    )
+    assert control_consent.ask(10, "deny") == "timeout"
+    assert commands[0][-1] == "deny"
 
 
 def test_buttons_stay_the_same_width_in_english():

@@ -12,6 +12,7 @@
         "consent_title": "AI is about to take control of this computer",
         "consent_note": "If you keep using the computer without answering, you stay in control.",
         "consent_countdown": "Starting in {seconds} s",
+        "consent_countdown_deny": "Denying in {seconds} s",
         "consent_allow": "Allow now",
         "consent_deny": "Deny"
       },

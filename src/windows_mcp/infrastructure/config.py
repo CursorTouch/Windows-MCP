@@ -61,6 +61,8 @@ class ControlConfig:
     policy: str = "relaxed"
     # Countdown before AI starts a new control period; 0 disables the prompt.
     consent_countdown_seconds: int = 10
+    # What an unanswered countdown does: "allow" starts control, "deny" refuses the call.
+    consent_timeout: str = "allow"
 
 
 @dataclass
@@ -250,6 +252,11 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
             raise ValueError("control.consent_countdown_seconds must be between 0 and 60")
         cfg.control.consent_countdown_seconds = value
 
+    if "consent_timeout" in control:
+        if control["consent_timeout"] not in ("allow", "deny"):
+            raise ValueError("control.consent_timeout must be allow or deny")
+        cfg.control.consent_timeout = control["consent_timeout"]
+
     for key in ("mouse_takeover_units", "mouse_takeover_pixels"):
         if key in control:
             value = _strict_int(control[key], f"control.{key}")
@@ -334,6 +341,8 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
     ]
     if ctrl.policy != default_ctrl.policy:
         control_lines.append(f"policy = {_toml_string(ctrl.policy)}")
+    if ctrl.consent_timeout != default_ctrl.consent_timeout:
+        control_lines.append(f"consent_timeout = {_toml_string(ctrl.consent_timeout)}")
     if ctrl.enabled != default_ctrl.enabled:
         control_lines.append(f"enabled = {str(ctrl.enabled).lower()}")
     if ctrl.idle_timeout_seconds != default_ctrl.idle_timeout_seconds:

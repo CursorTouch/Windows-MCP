@@ -12,6 +12,7 @@
         "consent_title": "AI がこのコンピューターの制御を開始しようとしています",
         "consent_note": "応答せずにコンピューターを使い続けた場合、制御はあなたのままです。",
         "consent_countdown": "{seconds} 秒後に開始",
+        "consent_countdown_deny": "{seconds} 秒後に拒否",
         "consent_allow": "今すぐ許可",
         "consent_deny": "拒否"
       },
