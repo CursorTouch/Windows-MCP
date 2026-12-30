@@ -554,7 +554,9 @@ Tool names are not case-sensitive. A name that matches no tool stops the server 
 
 Add `--show-permissions` to your usual `serve` command to print the effective
 settings and exit without starting the server. Run it with the same environment
-and config file your MCP client uses.
+and config file your MCP client uses. The preview checks each disabled tool
+through the same lookup a call uses. If any still resolve, it lists them and
+exits with an error.
 
 ```shell
 windows-mcp serve --show-permissions

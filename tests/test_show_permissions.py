@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from click.testing import CliRunner
+from fastmcp.server.providers import LocalProvider
 
 from windows_mcp import __main__ as cli
 from windows_mcp.infrastructure import PostHogAnalytics
@@ -82,7 +83,7 @@ async def test_preview_matches_server_registry(monkeypatch):
     from windows_mcp.desktop import control
 
     excluded = ["registry", "Process", "ControlStatus"]
-    output = cli._permissions_report(
+    output = await cli._permissions_report(
         control=cli.ControlConfig(),
         transport="stdio",
         loopback=True,
@@ -195,3 +196,29 @@ def test_oauth_path_is_validated_before_preview(preview, monkeypatch):
 )
 def test_preview_uses_serve_validation(preview, args, error):
     assert error in preview(*args, exit_code=1)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--exclude-tools", "PowerShell,Registry"],
+        ["--tools", "Click"],
+    ],
+    ids=["exclude-tools", "tools"],
+)
+def test_preview_rejects_callable_disabled_tools(preview, monkeypatch, args):
+    """Fail if a filter drops tools from ``_components`` without unindexing them (pre-#902)."""
+
+    def remove_from_list_only(provider, name, *, version=None):
+        for key, component in list(provider._components.items()):
+            if key.startswith("tool:") and component.name == name:
+                del provider._components[key]
+
+    monkeypatch.setattr(LocalProvider, "remove_tool", remove_from_list_only)
+    output = preview(*args, exit_code=1)
+    assert "Disabled tools are still callable:" in output
+    assert "PowerShell" in output
+    assert "Registry" in output
+    assert "Click" not in output
+    assert "ControlStatus" not in output
+    assert "Disabled tools (" not in output

@@ -660,7 +660,7 @@ def _apply_tool_filter(
     logger.debug("Tool filter applied: explicit=%s exclude=%s", explicit_tools, exclude_tools)
 
 
-def _permissions_report(
+async def _permissions_report(
     *,
     control: ControlConfig,
     transport: str,
@@ -689,9 +689,16 @@ def _permissions_report(
         name: tool.parameters.get("properties", {}).get("mode", {}).get("enum", [])
         for name, tool in _registered_tools(preview).items()
     }
+    disabled = sorted(registered.keys() - enabled.keys())
+    # A call uses a separate index that can still contain a tool missing from the list (#901).
+    still_callable = [name for name in disabled if await preview.get_tool(name) is not None]
+    if still_callable:
+        raise click.ClickException(
+            f"Disabled tools are still callable: {', '.join(still_callable)}"
+        )
     return format_permissions(
         enabled,
-        sorted(registered.keys() - enabled.keys()),
+        disabled,
         control,
         transport=transport,
         loopback=loopback,
@@ -988,7 +995,7 @@ def serve(
     show_permissions,
 ):
     global _control_config
-    if not show_permissions:  # The preview runs no event loop.
+    if not show_permissions:  # The preview starts no server loop.
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
         install_selfpipe_guard()
         if transport == Transport.STDIO.value:
@@ -1161,18 +1168,17 @@ def serve(
             raise click.ClickException(f"Invalid OAuth transport path: {exc}") from None
 
     if show_permissions:
-        click.echo(
-            _permissions_report(
-                control=cfg.control,
-                transport=transport,
-                loopback=is_loopback_host(host),
-                ip_allowlist=bool(parsed_allowlist),
-                auth_key=bool(auth_key),
-                oauth=configured_oauth,
-                explicit_tools=cli_tools or None,
-                exclude_tools=cli_exclude or None,
-            )
+        report = _permissions_report(
+            control=cfg.control,
+            transport=transport,
+            loopback=is_loopback_host(host),
+            ip_allowlist=bool(parsed_allowlist),
+            auth_key=bool(auth_key),
+            oauth=configured_oauth,
+            explicit_tools=cli_tools or None,
+            exclude_tools=cli_exclude or None,
         )
+        click.echo(asyncio.run(report))
         return
 
     _control_config = cfg.control
