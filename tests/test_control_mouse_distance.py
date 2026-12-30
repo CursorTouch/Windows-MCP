@@ -71,7 +71,8 @@ def test_point_and_raw_are_not_added_together():
 def test_new_control_generation_clears_distance():
     owner, _ = owner_ready()
     owner._handle(("raw", 1, 400, 0))
-    owner._set_locked("ready")
+    with owner._lock:
+        owner._set_locked("ready")
     token = owner.begin_call("Move")
     owner._handle(("raw", 1, 100, 0))
     owner.checkpoint(token)

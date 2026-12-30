@@ -297,8 +297,9 @@ class ControlToolGate(Middleware):
             request_marker = current_request_closed.set(request_closed)
             try:
                 # A synchronous indicator failure can invalidate the lease
-                # during begin_call's state notification.
-                self.controller.checkpoint(token)
+                # during begin_call's state notification; run off-loop because
+                # checkpoint() may wait briefly for a concurrent capture pause.
+                await asyncio.to_thread(self.controller.checkpoint, token)
                 return await call_next(context)
             except Exception as exc:
                 from windows_mcp.desktop.control import ControlBlocked
