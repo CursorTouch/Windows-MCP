@@ -8,11 +8,18 @@ from windows_mcp.infrastructure import with_analytics
 from fastmcp import Context
 
 
-def _as_loc(value: list | str | None) -> list | None:
+def _as_loc(value: list | str | None, name: str = "locs") -> list | None:
     """Coerce a JSON-stringified list back to a list (Claude Desktop workaround)."""
     if value is None or isinstance(value, list):
         return value
-    return json.loads(value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a JSON array") from exc
+        if parsed is None or isinstance(parsed, list):
+            return parsed
+    raise ValueError(f"{name} must be a JSON array")
 
 
 def register(mcp, *, get_desktop, get_analytics):
@@ -35,8 +42,8 @@ def register(mcp, *, get_desktop, get_analytics):
         ctx: Context = None,
     ) -> str:
         desktop = get_desktop()
-        locs = _as_loc(locs)
-        labels = _as_loc(labels)
+        locs = _as_loc(locs, "locs")
+        labels = _as_loc(labels, "labels")
         if locs is None and labels is None:
             raise ValueError("Either locs or labels must be provided.")
         locs = locs or []
@@ -72,8 +79,8 @@ def register(mcp, *, get_desktop, get_analytics):
         ctx: Context = None,
     ) -> str:
         desktop = get_desktop()
-        locs = _as_loc(locs)
-        labels = _as_loc(labels)
+        locs = _as_loc(locs, "locs")
+        labels = _as_loc(labels, "labels")
         if locs is None and labels is None:
             raise ValueError("Either locs or labels must be provided.")
         locs = locs or []
