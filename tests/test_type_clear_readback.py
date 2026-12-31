@@ -339,6 +339,61 @@ def test_warns_when_a_message_box_takes_focus_while_typing(
     assert "Warning: focus moved to ButtonControl 'OK' while typing" in note
 
 
+def test_type_does_not_press_enter_on_a_dialog_button(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    button = FakeField(type_name="ButtonControl", name="OK", value_pattern=False)
+    keys = focus(FakeField(), after_typing=button)
+
+    with pytest.raises(
+        RuntimeError, match="focus moved to ButtonControl 'OK'.*Enter was not pressed"
+    ):
+        desktop.type(loc=(100, 100), text="x", clear=True, press_enter=True)
+
+    assert "{Enter}" not in keys
+
+
+def test_takeover_during_the_final_focus_check_stops_enter(
+    desktop: Desktop, focus: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    field = FakeField()
+    keys = focus(field)
+    read_back = False
+    taken = False
+
+    def focused() -> FakeField:
+        nonlocal read_back, taken
+        if field.text:
+            taken = read_back
+            read_back = True
+        return field
+
+    def checkpoint() -> None:
+        if taken:
+            raise ControlBlocked("CONTROL_PREEMPTED", {"state": "human"})
+
+    monkeypatch.setattr(service.uia, "GetFocusedControl", focused)
+    monkeypatch.setattr(service.get_controller(), "checkpoint_current", checkpoint)
+    with pytest.raises(ControlBlocked):
+        desktop.type(loc=(100, 100), text="x", clear=True, press_enter=True)
+
+    assert "{Enter}" not in keys
+
+
+@pytest.mark.parametrize("press_enter", [False, True])
+def test_clear_only_fails_if_the_old_value_remains(
+    desktop: Desktop, focus: Callable[..., list[str]], press_enter: bool
+) -> None:
+    keys = focus(FakeField("old", backspace_clears=False, read_only=True))
+    desktop._BUSY_SECONDS = 0
+
+    with pytest.raises(RuntimeError, match="still held text") as error:
+        desktop.type(loc=(100, 100), text="", clear=True, press_enter=press_enter)
+
+    assert ("Enter was not pressed" in str(error.value)) == press_enter
+    assert "{Enter}" not in keys
+
+
 def test_never_reads_back_a_password_field(
     desktop: Desktop, focus: Callable[..., list[str]]
 ) -> None:
