@@ -1696,8 +1696,8 @@ class Desktop:
 
         Raises:
             RuntimeError: The field reads back the wrong text, a clear-only request
-                left text behind, or focus moved to an unrelated control before
-                submission. Enter is withheld.
+                left text behind, or focus moved unexpectedly before submission.
+                A tab or line break can advance to another field in the same window.
             RuntimeError: The window at loc is disabled by an enabled popup. No input
                 is sent.
         """
@@ -1758,7 +1758,7 @@ class Desktop:
             if target is not None:
                 now = self._focused_control()
                 warning = self._focus_change(target, now)
-                if warning and not self._took_over(now, text):
+                if warning and not self._took_over(target, now, text):
                     raise RuntimeError(f"{warning} Enter was not pressed.")
             owner.checkpoint_current()
             uia.SendKeys("{Enter}", waitTime=0.05)
@@ -2015,10 +2015,35 @@ class Desktop:
             )
         return ""
 
-    def _took_over(self, now, text: str) -> bool:
-        """A search box or spreadsheet cell can hand the text to a new editor."""
+    @staticmethod
+    def _moves_on(control, now, text: str) -> bool:
+        """Tab and Enter can advance through fields without carrying over the whole text."""
+        try:
+            if now.ControlType == uia.ControlType.ButtonControl:
+                # A final Tab can land on Send. A button interrupting a word cannot.
+                if not text.endswith("\t"):
+                    return False
+            elif now.ControlType not in (
+                uia.ControlType.EditControl,
+                uia.ControlType.DocumentControl,
+                uia.ControlType.ComboBoxControl,
+                uia.ControlType.DataItemControl,
+            ):
+                return False
+            source = control.GetTopLevelControl()
+            destination = now.GetTopLevelControl()
+            if source is None or destination is None:
+                return False
+            return uia.ControlsAreSame(source, destination)
+        except Exception:
+            return False
+
+    def _took_over(self, control, now, text: str) -> bool:
+        """Follow field navigation or a search box that hands its text to a new editor."""
         if now is None or not text:
             return False
+        if "\t" in text or "\n" in text:
+            return self._moves_on(control, now, text)
         try:
             if now.ControlType not in (
                 uia.ControlType.EditControl,
@@ -2040,7 +2065,7 @@ class Desktop:
         waits for focus to settle); without it the element focused now is read.
 
         Returns a note and whether to proceed. A focus change blocks submission
-        unless the new editor holds the typed text.
+        unless the new editor holds the typed text or navigation advanced within the window.
         For nonempty input, compare letters and digits ignoring case.
         Fields that autocomplete, change case, keep text a clear could not remove,
         or format what is typed (a phone mask, thousands separators, a date picker's
@@ -2052,7 +2077,9 @@ class Desktop:
             if control is None:
                 return "", True
         elif warning := self._focus_change(control, now):
-            if press_enter and self._took_over(now, text):
+            if press_enter and self._took_over(control, now, text):
+                if "\t" in text or "\n" in text:
+                    return warning, True
                 return "The newly focused editor holds the typed text.", True
             return warning, not press_enter
         if self._is_password(control) or (not clear and self._is_multiline(control)):

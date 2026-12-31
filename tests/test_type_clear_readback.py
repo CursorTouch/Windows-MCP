@@ -62,6 +62,11 @@ class FakeTextEditPattern:
 class FakeField:
     """A focused element whose text follows the keys the test sends."""
 
+    window = object()
+
+    def GetTopLevelControl(self) -> object:
+        return self.window
+
     def __init__(
         self,
         text: str = "",
@@ -125,10 +130,12 @@ def focus(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
         field: FakeField,
         after_typing: FakeField | None = None,
         at_click: FakeField | None = None,
+        next_fields: tuple[FakeField, ...] = (),
     ) -> list[str]:
         """at_click is the element under the click; by default the focused one."""
         keys: list[str] = []
         state = {"focused": field}
+        remaining = iter(next_fields)
 
         def send_keys(key: str, *args: object, **kwargs: object) -> None:
             keys.append(key)
@@ -136,6 +143,8 @@ def focus(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
             if key == "{Back}":
                 if target.backspace_clears:
                     target.text = ""
+            elif key in ("{Tab}", "{Enter}"):
+                state["focused"] = next(remaining, target)
             elif not key.startswith("{"):
                 target.text += target.on_type(key)
                 if after_typing is not None:
@@ -350,6 +359,85 @@ def test_type_does_not_press_enter_on_a_dialog_button(
     ):
         desktop.type(loc=(100, 100), text="x", clear=True, press_enter=True)
 
+    assert "{Enter}" not in keys
+
+
+@pytest.mark.parametrize("password", [True, False])
+def test_enter_after_tab_to_another_field(
+    desktop: Desktop, focus: Callable[..., list[str]], password: bool
+) -> None:
+    name, second = FakeField(), FakeField(password=password)
+    if password:
+        second.GetPattern = lambda _: pytest.fail("Do not read the password")
+    keys = focus(name, next_fields=(second,))
+
+    note = desktop.type(loc=(100, 100), text="ann\tsecret", clear=True, press_enter=True)
+
+    assert (name.text, second.text) == ("ann", "secret")
+    assert "focus moved" in note and "secret" not in note
+    assert keys.count("{Enter}") == 1 and keys[-1] == "{Enter}"
+
+
+def test_enter_after_line_breaks_advance_through_cells(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    first, second, third = FakeField(), FakeField(), FakeField()
+    keys = focus(first, next_fields=(second, third))
+
+    note = desktop.type(loc=(100, 100), text="1\n2\n3", clear=True, press_enter=True)
+
+    assert (first.text, second.text, third.text) == ("1", "2", "3")
+    assert "focus moved" in note
+    assert keys[-6:] == ["1", "{Enter}", "2", "{Enter}", "3", "{Enter}"]
+
+
+@pytest.mark.parametrize("popup", [False, True])
+def test_a_final_tab_can_land_on_send_but_not_on_a_popup(
+    desktop: Desktop, focus: Callable[..., list[str]], popup: bool
+) -> None:
+    button = FakeField(control_type=service.uia.ControlType.ButtonControl, name="Send")
+    if popup:
+        button.window = object()
+    keys = focus(FakeField(), next_fields=(FakeField(), button))
+
+    if popup:
+        with pytest.raises(RuntimeError, match="Enter was not pressed"):
+            desktop.type(loc=(100, 100), text="Ann\tSmith\t", clear=True, press_enter=True)
+        assert "{Enter}" not in keys
+    else:
+        desktop.type(loc=(100, 100), text="Ann\tSmith\t", clear=True, press_enter=True)
+        assert keys[-2:] == ["{Tab}", "{Enter}"]
+
+
+@pytest.mark.parametrize("text", ["Ann\tSmith", "1\n2\n3"])
+def test_a_button_taking_focus_after_navigation_does_not_get_the_final_enter(
+    desktop: Desktop, focus: Callable[..., list[str]], text: str
+) -> None:
+    button = FakeField(control_type=service.uia.ControlType.ButtonControl, name="OK")
+    keys = focus(FakeField(), next_fields=(button, button))
+
+    with pytest.raises(RuntimeError, match="Enter was not pressed"):
+        desktop.type(loc=(100, 100), text=text, clear=True, press_enter=True)
+    assert keys.count("{Enter}") == text.count("\n")
+
+
+def test_focus_is_checked_again_after_the_last_tab(
+    desktop: Desktop, focus: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = FakeField(control_type=service.uia.ControlType.ButtonControl, name="Send")
+    popup = FakeField(control_type=service.uia.ControlType.ButtonControl, name="OK")
+    popup.window = object()
+    keys = focus(FakeField(), next_fields=(send,))
+    focused = service.uia.GetFocusedControl
+
+    def switch_after_readback() -> FakeField:
+        if focused() is send:
+            monkeypatch.setattr(service.uia, "GetFocusedControl", lambda: popup)
+        return focused()
+
+    monkeypatch.setattr(service.uia, "GetFocusedControl", switch_after_readback)
+    with pytest.raises(RuntimeError, match="Enter was not pressed"):
+        desktop.type(loc=(100, 100), text="Ann\t", clear=True, press_enter=True)
     assert "{Enter}" not in keys
 
 
