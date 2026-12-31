@@ -1711,7 +1711,9 @@ class Desktop:
         self._refuse_if_blocked(x, y)
         uia.Click(x, y)
         owner.record_step_current()
-        if caret_position in ("start", "end"):
+        # An empty field has only one caret position. Home or End before a clear
+        # can move focus to a different cell before we even look at the target.
+        if not clear and caret_position in ("start", "end"):
             key = "{Home}" if caret_position == "start" else "{End}"
             # In a multi-line field Home and End stop at the ends of the clicked
             # line; Ctrl+Home and Ctrl+End reach the start and end of the text.
@@ -1846,6 +1848,43 @@ class Desktop:
         style = self._edit_style(control)
         return bool(style is not None and style & self._ES_MULTILINE)
 
+    @staticmethod
+    def _is_cell(control) -> bool:
+        try:
+            kind = control.ControlType
+            if kind == uia.ControlType.DataItemControl:
+                return True
+            # WinForms DataGridView can expose a cell as an edit.
+            if kind == uia.ControlType.EditControl:
+                prop = uia.PropertyId.IsGridItemPatternAvailableProperty
+                return control.GetPropertyValue(prop) is True
+        except Exception:
+            pass
+        return False
+
+    def _clear_cell(self, control) -> str:
+        """Home can move to another column, so clear the cell only through its value."""
+        name = self._describe(control)
+        owner = get_controller()
+        try:
+            pattern = control.GetPattern(uia.PatternId.ValuePattern)
+            if pattern is None or pattern.IsReadOnly:
+                return f"Warning: did not clear {name}: no writable UIA ValuePattern."
+            # A line break can be the actual contents of a cell.
+            if self._read_value(control) != "":
+                owner.checkpoint_current()
+                pattern.SetValue("", waitTime=0.05)
+                owner.record_step_current()
+                # No keys are pending. Some grids report a placeholder for an
+                # empty cell, indistinguishable from that same literal text.
+                if self._read_value(control) != "":
+                    return f"Warning: could not verify that {name} was cleared."
+        except ControlBlocked:
+            raise
+        except Exception:
+            return f"Warning: could not clear {name} with UIA ValuePattern."
+        return f"Cleared {name} with UIA ValuePattern."
+
     def _is_text_field(self, control) -> bool:
         """Whether the element takes text: an edit, a document, or anything with a writable value."""
         try:
@@ -1917,7 +1956,10 @@ class Desktop:
         Shift+End (Ctrl+Shift+End for multi-line fields) selects to the end, and
         Backspace deletes the selection. If the field still holds text afterwards and
         exposes a writable UIA ValuePattern, the value is set to "" directly.
+        Cells use only ValuePattern because the keys can move to another cell.
         """
+        if control is not None and self._is_cell(control):
+            return self._clear_cell(control)
         owner = get_controller()
         if control is not None and not self._is_text_field(control):
             # Home, Shift+End and Backspace would move or extend a selection in a grid
