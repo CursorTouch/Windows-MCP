@@ -1696,7 +1696,8 @@ class Desktop:
 
         Raises:
             RuntimeError: The field reads back the wrong text, a clear-only request
-                left text behind, or focus moved before submission. Enter is withheld.
+                left text behind, or focus moved to an unrelated control before
+                submission. Enter is withheld.
             RuntimeError: The window at loc is disabled by an enabled popup. No input
                 is sent.
         """
@@ -1755,8 +1756,9 @@ class Desktop:
         if press_enter:
             # Focus can change while waiting for late text or restoring the clipboard.
             if target is not None:
-                warning = self._focus_change(target, self._focused_control())
-                if warning:
+                now = self._focused_control()
+                warning = self._focus_change(target, now)
+                if warning and not self._took_over(now, text):
                     raise RuntimeError(f"{warning} Enter was not pressed.")
             owner.checkpoint_current()
             uia.SendKeys("{Enter}", waitTime=0.05)
@@ -2013,6 +2015,22 @@ class Desktop:
             )
         return ""
 
+    def _took_over(self, now, text: str) -> bool:
+        """A search box or spreadsheet cell can hand the text to a new editor."""
+        if now is None or not text:
+            return False
+        try:
+            if now.ControlType not in (
+                uia.ControlType.EditControl,
+                uia.ControlType.DocumentControl,
+                uia.ControlType.ComboBoxControl,
+            ):
+                return False
+        except Exception:
+            return False
+        value = self._read_value(now)
+        return value is not None and self._holds(value, text)
+
     def _read_back(
         self, control, text: str, clear: bool, has_control_chars: bool, press_enter: bool
     ) -> tuple[str, bool]:
@@ -2021,7 +2039,8 @@ class Desktop:
         control is the element focused before typing (known only after a clear, which
         waits for focus to settle); without it the element focused now is read.
 
-        Returns a note and whether to proceed. A focus change blocks submission.
+        Returns a note and whether to proceed. A focus change blocks submission
+        unless the new editor holds the typed text.
         For nonempty input, compare letters and digits ignoring case.
         Fields that autocomplete, change case, keep text a clear could not remove,
         or format what is typed (a phone mask, thousands separators, a date picker's
@@ -2033,6 +2052,8 @@ class Desktop:
             if control is None:
                 return "", True
         elif warning := self._focus_change(control, now):
+            if press_enter and self._took_over(now, text):
+                return "The newly focused editor holds the typed text.", True
             return warning, not press_enter
         if self._is_password(control) or (not clear and self._is_multiline(control)):
             return "", True
@@ -2047,6 +2068,8 @@ class Desktop:
         if clear and not text:
             if self._is_empty(control, value):
                 return "Field is empty.", True
+            if "_" in value and not self._letters_and_digits(value):
+                return "Field shows an empty input mask.", True
             return "The field is not empty after clearing.", False
         deadline = perf_counter() + self._LATE_TEXT_SECONDS
         while not has_control_chars:

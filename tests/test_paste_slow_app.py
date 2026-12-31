@@ -251,6 +251,24 @@ def test_clear_only_can_submit_an_empty_editor(app: App, empty: str) -> None:
     assert app.keys.count("{Enter}") == 1
 
 
+def test_clear_only_can_submit_an_empty_date_mask(app: App) -> None:
+    app.text, app.empty = "12/31/2026", "__/__/____"
+
+    Desktop.__new__(Desktop).type((1, 2), "", clear=True, press_enter=True)
+
+    assert app.text == "__/__/____"
+    assert app.keys.count("{Enter}") == 1
+
+
+def test_clear_only_rejects_a_partially_filled_date_mask(app: App) -> None:
+    app.text, app.empty = "12/31/2026", "12/__/____"
+
+    with pytest.raises(RuntimeError, match="Enter was not pressed"):
+        Desktop.__new__(Desktop).type((1, 2), "", clear=True, press_enter=True)
+
+    assert "{Enter}" not in app.keys
+
+
 @pytest.mark.parametrize("old", [PLACEHOLDER, "old value"], ids=["empty", "old text"])
 @pytest.mark.parametrize("busy", [0.0, 0.4])
 def test_a_placeholder_is_not_text_to_clear(app: App, busy: float, old: str) -> None:

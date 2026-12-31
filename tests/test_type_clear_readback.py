@@ -353,6 +353,37 @@ def test_type_does_not_press_enter_on_a_dialog_button(
     assert "{Enter}" not in keys
 
 
+def test_enter_follows_a_search_box_that_opens_a_larger_editor(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    editor = FakeField()
+
+    def expand(first: str) -> str:
+        editor.text = first
+        return ""
+
+    keys = focus(FakeField(on_type=expand), after_typing=editor)
+
+    desktop.type(loc=(100, 100), text="cat", clear=True, press_enter=True)
+
+    assert editor.text == "cat"
+    assert keys.count("{Enter}") == 1
+
+
+def test_matching_text_on_a_dialog_button_does_not_authorize_enter(
+    desktop: Desktop, focus: Callable[..., list[str]]
+) -> None:
+    button = FakeField(
+        "OK", control_type=service.uia.ControlType.ButtonControl, type_name="ButtonControl"
+    )
+    keys = focus(FakeField(), after_typing=button)
+
+    with pytest.raises(RuntimeError, match="Enter was not pressed"):
+        desktop.type(loc=(100, 100), text="O", clear=True, press_enter=True)
+
+    assert "{Enter}" not in keys
+
+
 def test_takeover_during_the_final_focus_check_stops_enter(
     desktop: Desktop, focus: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
