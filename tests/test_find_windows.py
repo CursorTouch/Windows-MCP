@@ -55,6 +55,14 @@ def test_target_without_a_window(target: int | str) -> None:
     assert find_windows(target, WINDOWS) == []
 
 
+@pytest.mark.parametrize("target", ["notepad++.exe", "Notepad++", "NOTEPAD.EXE", "notepad"])
+def test_exact_process_name_wins_before_punctuation_is_removed(target: str) -> None:
+    plain = _window(401, "notes.txt", "notepad.exe", 41, is_foreground=True)
+    expected = EDITOR if "++" in target else plain
+
+    assert find_windows(target, [plain, EDITOR]) == [expected]
+
+
 def test_a_closed_handle_is_not_looked_up_as_a_title() -> None:
     log = _window(600, "Crash at 0xdead", "viewer.exe", 60)
 
