@@ -243,3 +243,46 @@ def test_switch_takes_a_number_as_handle_or_process_id_and_then_as_a_title(
     desktop.app("switch", name)
 
     desktop.bring_window_to_top.assert_called_once_with(expected)
+
+
+def _start_menu(desktop: Desktop) -> None:
+    """Open the start menu in front of the other windows."""
+    start = replace(_window("Start", 900, is_foreground=True), is_system=True)
+    desktop.windows = [start, replace(EDITOR, is_foreground=False), PLAYER]
+    desktop.states[900] = NORMAL
+
+
+@pytest.mark.parametrize("mode", ["minimize", "maximize", "restore"])
+@pytest.mark.parametrize("name", [None, "900"])
+def test_a_window_of_windows_itself_is_not_changed(desktop, mode, name) -> None:
+    _start_menu(desktop)
+    with pytest.raises(ValueError, match="Start belongs to Windows .* Nothing was changed"):
+        desktop.app(mode, name)
+    assert desktop.commands == []
+
+
+def test_a_name_means_the_program_and_not_a_window_of_windows_itself(desktop) -> None:
+    # The task view belongs to explorer.exe, like the File Explorer.
+    task_view = replace(
+        _window("Task View", 900, is_foreground=True), process_name="explorer.exe", is_system=True
+    )
+    desktop.windows = [task_view, replace(PLAYER, title="Files", process_name="explorer.exe")]
+    assert desktop.app("minimize", "explorer") == "Files is now minimized."
+    assert [handle for handle, _ in desktop.commands] == [PLAYER.handle]
+
+
+def test_the_start_menu_in_front_is_not_resized(desktop, monkeypatch) -> None:
+    front = SimpleNamespace(handle=900, name="Start", status=NORMAL)
+    monkeypatch.setattr(desktop, "get_active_window", lambda: front)
+    monkeypatch.setattr(service.win32_windows, "is_system_window", lambda handle: handle == 900)
+    monkeypatch.setattr(service.uia, "ControlFromHandle", Mock(side_effect=AssertionError))
+    assert "Start belongs to Windows" in desktop.app("resize", size=(500, 400), loc=(0, 0))
+
+
+def test_the_question_of_the_firewall_is_left_to_the_person(desktop, monkeypatch) -> None:
+    _start_menu(desktop)
+    monkeypatch.setattr(service.win32gui, "GetAncestor", lambda handle, _: handle)
+    monkeypatch.setattr(service.win32gui, "GetClassName", lambda handle: "Shell_SystemDialog")
+    with pytest.raises(ValueError) as error:
+        desktop.app("minimize")
+    assert "decision of the person" in str(error.value) and "Esc" not in str(error.value)

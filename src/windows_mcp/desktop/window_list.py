@@ -31,7 +31,9 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "WindowInfo",
     "find_windows",
+    "is_system_window",
     "list_windows",
+    "top_level_handles",
     "window_at",
     "windows_in_region",
     "windows_to_string",
@@ -48,7 +50,10 @@ _FUZZY_CUTOFF = 75
 _VISIBILITY_GRID = 16
 
 #: The wallpaper and menu shadows: neither listed nor able to hide a window.
-_IGNORED_CLASSES = frozenset({"Progman", "WorkerW", "SysShadow"})
+#: The last two are transparent and cover the whole screen while Windows shows something of its own.
+_IGNORED_CLASSES = frozenset(
+    {"Progman", "WorkerW", "SysShadow", "Shell_SystemDim", "Shell_LightDismissOverlay"}
+)
 #: Window classes of the desktop control overlay. A client can run several servers at once, so
 #: the windows on screen may belong to another one.
 _OVERLAY_CLASS_PREFIX = "WindowsMCP"
@@ -90,6 +95,7 @@ class WindowInfo:
         owner: Handle of the owner window (dialogs, menus, tool windows), 0 if there is none.
         is_foreground: True for the window with the keyboard focus.
         is_menu: True for an open menu.
+        is_system: True for a window of Windows itself, see :func:`is_system_window`.
         display: Zero-based index of the display that shows most of the window, None if no
             display does.
         visible_percent: Estimated share of the window that is on a display and not covered by
@@ -107,6 +113,7 @@ class WindowInfo:
     owner: int = 0
     is_foreground: bool = False
     is_menu: bool = False
+    is_system: bool = False
     display: int | None = None
     visible_percent: int = 100
 
@@ -175,8 +182,8 @@ def _is_menu(class_name: str, style: int, extended_style: int) -> bool:
     )
 
 
-def _enumerate_handles() -> list[int]:
-    """Return every top-level window, front to back (the order EnumWindows uses)."""
+def _enumerated_handles() -> list[int]:
+    """Return the windows that EnumWindows knows, front to back: those of desktop programs."""
     handles: list[int] = []
 
     def callback(handle: int, _: object) -> bool:
@@ -185,6 +192,38 @@ def _enumerate_handles() -> list[int]:
 
     win32gui.EnumWindows(callback, None)
     return handles
+
+
+def is_system_window(handle: int) -> bool:
+    """True for a window of Windows itself, such as the start menu or "Open with".
+
+    They can be read and clicked, but not changed: a minimized notification center, for example,
+    stays invisible when it is opened the next time.
+    """
+    if not win32gui.IsWindow(handle):
+        return False
+    root = win32gui.GetAncestor(handle, win32con.GA_ROOT)  # UI Automation can name an inner window.
+    return root not in _enumerated_handles()
+
+
+def top_level_handles() -> list[int]:
+    """Return every top-level window, front to back, including those Windows itself shows.
+
+    ``EnumWindows`` leaves out the start menu, search, "Open with" and the question of the
+    firewall, even while they have the focus. ``FindWindowEx`` returns them, too. While they are
+    closed, they still exist, hidden (cloaked) by DWM, and are left out here.
+    """
+    known = dict.fromkeys(_enumerated_handles())
+    walked: dict[int, None] = {}
+    handle = win32gui.FindWindowEx(0, 0, None, None)
+    while handle and handle not in walked:
+        walked[handle] = None
+        try:
+            handle = win32gui.FindWindowEx(0, handle, None, None)
+        except win32gui.error:
+            break  # This window closed meanwhile. EnumWindows knows the rest.
+    shown = [handle for handle in walked if handle in known or not _is_cloaked(handle)]
+    return list(dict.fromkeys([*shown, *known]))
 
 
 def _process_name(process_id: int, cache: dict[int, str]) -> str:
@@ -266,7 +305,8 @@ def list_windows() -> list[WindowInfo]:
     Returns:
         The windows in Z-order. A window that closes meanwhile is skipped.
     """
-    handles = _enumerate_handles()
+    handles = top_level_handles()
+    known = set(_enumerated_handles())  # Read last: a window opened meanwhile is no system window.
     displays = [
         (
             display.index,
@@ -328,6 +368,7 @@ def list_windows() -> list[WindowInfo]:
                             win32gui.GetWindowLong(handle, win32con.GWL_STYLE),
                             extended_style,
                         ),
+                        is_system=handle not in known,
                         display=display,
                         visible_percent=0
                         if display is None
@@ -442,7 +483,7 @@ def is_fully_visible(window: WindowInfo) -> bool:
         for display in uia.GetDisplays()
     ):
         return False
-    for handle in _enumerate_handles():
+    for handle in top_level_handles():
         if handle == window.handle:
             return get_frame_box(handle) == box and not win32gui.IsIconic(handle)
         try:

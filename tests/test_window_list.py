@@ -47,6 +47,7 @@ class FakeWindow:
     style: int = OVERLAPPED
     extended_style: int = 0
     closes: bool = False
+    system: bool = False  # EnumWindows leaves it out, like the start menu or "Open with".
     children: dict[str, "FakeWindow"] = field(default_factory=dict)
 
 
@@ -57,20 +58,30 @@ class FakeDesktop:
         self.windows: list[FakeWindow] = []
         self.displays = [PRIMARY]
         self.foreground = 0
+        self.walk_ends_at = -1
         self.process_names: dict[int, str] = {}
         real = window_list.win32gui
 
         def enum_windows(callback, extra) -> None:
             for window in self.windows:
-                callback(window.handle, extra)
+                if not window.system:
+                    callback(window.handle, extra)
 
         def find_child(parent, after, class_name, title) -> int:
+            if not parent:  # The top-level windows, one after the other.
+                handles = [window.handle for window in self.windows]
+                if after == self.walk_ends_at:
+                    raise real.error(1400, "FindWindowEx", "Invalid window handle")
+                index = handles.index(after) + 1 if after else 0
+                return handles[index] if index < len(handles) else 0
             child = self[parent].children.get(class_name)
             return child.handle if child else 0
 
         win32gui = SimpleNamespace(
             error=real.error,
             EnumWindows=enum_windows,
+            IsWindow=lambda handle: any(window.handle == handle for window in self.windows),
+            GetAncestor=lambda handle, _: handle,
             GetForegroundWindow=lambda: self.foreground,
             IsWindowVisible=lambda handle: self[handle].visible,
             IsIconic=lambda handle: self[handle].minimized,
@@ -403,3 +414,39 @@ def test_the_overlay_of_the_server_does_not_prevent_screen_copy(desktop: FakeDes
     target = next(window for window in list_windows() if window.handle == 10)
 
     assert window_list.is_fully_visible(target)
+
+
+def test_windows_of_windows_itself_are_listed_in_z_order(desktop) -> None:
+    desktop.windows = [
+        FakeWindow(1, title="Front"),
+        FakeWindow(2, title="", class_name="Open With", system=True),
+        FakeWindow(3, title="Back"),
+    ]
+    windows = window_list.list_windows()
+    assert [(window.handle, window.is_system) for window in windows] == [
+        (1, False),
+        (2, True),
+        (3, False),
+    ]
+    assert [window_list.is_system_window(handle) for handle in (1, 2, 99)] == [False, True, False]
+
+
+@pytest.mark.parametrize("class_name", ["Shell_SystemDim", "Shell_LightDismissOverlay"])
+def test_the_dimming_of_windows_is_not_listed_and_hides_nothing(desktop, class_name) -> None:
+    dim = FakeWindow(1, rect=(0, 0, 1920, 1080), class_name=class_name, system=True)
+    desktop.windows = [dim, FakeWindow(2)]
+    (window,) = window_list.list_windows()
+    assert (window.handle, window.visible_percent) == (2, 100)
+
+
+def test_a_window_that_closes_during_the_walk_does_not_shorten_the_list(desktop) -> None:
+    desktop.windows = [FakeWindow(1), FakeWindow(2), FakeWindow(3)]
+    desktop.walk_ends_at = 1
+    assert [window.handle for window in window_list.list_windows()] == [1, 2, 3]
+
+
+def test_a_closed_window_of_windows_itself_is_left_out_everywhere(desktop) -> None:
+    start_menu = FakeWindow(1, title="Start", cloaked=True, system=True)
+    store_app = FakeWindow(2, title="Settings", cloaked=True)  # As before: the callers decide.
+    desktop.windows = [start_menu, store_app, FakeWindow(3)]
+    assert window_list.top_level_handles() == [2, 3]
