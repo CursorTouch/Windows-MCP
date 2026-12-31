@@ -48,6 +48,7 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     desktop.states = {100: NORMAL, 200: NORMAL}
     desktop.before_minimizing = NORMAL
     monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: h in desktop.states)
+    monkeypatch.setattr(service.win32gui, "IsWindowVisible", lambda h: h in desktop.states)
     desktop.post = Mock()
     monkeypatch.setattr(service.win32gui, "PostMessage", desktop.post)
     desktop.commands = []
@@ -210,14 +211,51 @@ async def test_close_requests_only_the_named_window_even_if_the_app_stays_open(
         with pytest.raises(ToolError, match="require mode"):
             await client.call_tool("App", {"mode": "close", "name": name, "window_loc": [0, 0]})
 
-    assert "Asked Media Player to close" in result.content[0].text
+    assert result.content[0].text == (
+        "Media Player is still open after 2 seconds. "
+        "The program may be busy or have declined the request."
+    )
+    assert service.perf_counter() == pytest.approx(2.0)
     desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
 
 
 def test_close_reports_when_the_window_is_already_gone_after_the_request(desktop) -> None:
     desktop.post.side_effect = lambda handle, *_: desktop.states.pop(handle)
     assert desktop.app("close", PLAYER.title) == "The window Media Player has closed."
+    assert service.perf_counter() == 0
     assert EDITOR.handle in desktop.states
+
+
+@pytest.mark.parametrize("hide", [False, True])
+def test_close_waits_for_a_window_to_close_or_hide(desktop, monkeypatch, hide) -> None:
+    # A tray app hides its window but keeps the handle.
+    check = "IsWindowVisible" if hide else "IsWindow"
+    monkeypatch.setattr(service.win32gui, check, lambda h: service.perf_counter() < 0.6)
+    assert desktop.app("close", PLAYER.title) == "The window Media Player has closed."
+    assert service.perf_counter() == pytest.approx(0.6)
+    assert bool(service.win32gui.IsWindow(PLAYER.handle)) == hide
+    desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
+
+
+def test_close_reports_only_a_new_dialog_owned_by_the_target(desktop) -> None:
+    desktop.windows.append(replace(_window("Existing", 300), owner=PLAYER.handle))
+
+    def show_dialog(handle, *_) -> None:
+        desktop.windows.extend(
+            [
+                replace(_window("Unrelated", 400), owner=EDITOR.handle),
+                replace(_window("", 500), owner=handle, is_menu=True),
+                replace(_window("Save changes?", 600), owner=handle),
+            ]
+        )
+
+    desktop.post.side_effect = show_dialog
+    assert desktop.app("close", PLAYER.title) == (
+        "Media Player is still open and shows the dialog 'Save changes?' "
+        "(handle 600). Answer it to go on."
+    )
+    assert service.perf_counter() == 0
+    desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
 
 
 @pytest.mark.parametrize("name", [None, " ", "Media", "app200.exe", "123", "0x7B", "456"])

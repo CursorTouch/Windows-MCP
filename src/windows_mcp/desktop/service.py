@@ -1321,6 +1321,7 @@ class Desktop:
                 "Cannot close a menu or a window of the program that launched this server."
             )
         title = window.title or window.process_name
+        known = {w.handle for w in windows}
         if not win32gui.IsWindow(window.handle):
             raise ValueError(f"The window {title} has closed.")
         try:
@@ -1329,9 +1330,21 @@ class Desktop:
             raise ValueError(
                 f"Windows could not send the close request to {title}. {error}"
             ) from error
-        if not win32gui.IsWindow(window.handle):
-            return f"The window {title} has closed."
-        return f"Asked {title} to close. Check Snapshot to see if it closed or needs a response."
+        deadline = perf_counter() + 2.0
+        while win32gui.IsWindow(window.handle) and win32gui.IsWindowVisible(window.handle):
+            for other in win32_windows.list_windows():
+                if other.owner == window.handle and other.handle not in known and not other.is_menu:
+                    return (
+                        f"{title} is still open and shows the dialog {other.title!r} "
+                        f"(handle {other.handle}). Answer it to go on."
+                    )
+            if perf_counter() >= deadline:
+                return (
+                    f"{title} is still open after 2 seconds. "
+                    "The program may be busy or have declined the request."
+                )
+            sleep(0.05)
+        return f"The window {title} has closed."
 
     def app(
         self,
