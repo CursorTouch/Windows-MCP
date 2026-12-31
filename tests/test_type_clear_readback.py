@@ -163,6 +163,101 @@ def test_clear_never_sends_ctrl_a(desktop: Desktop, focus: Callable[..., list[st
     assert keys[:3] == ["{Home}", "{Shift}{End}", "{Back}"]
 
 
+@pytest.mark.parametrize("caret_position", ["idle", "start", "end"])
+@pytest.mark.parametrize(
+    ("old", "text", "expected"),
+    [
+        ("", "hello", list("hello")),
+        ("old value", "hello", list("hello")),
+        ("\n", "1\n2\n3", ["1", "{Enter}", "2", "{Enter}", "3"]),
+        ("old value", "7\t8\t9", ["7", "{Tab}", "8", "{Tab}", "9"]),
+    ],
+)
+def test_clears_a_spreadsheet_cell_without_keys(
+    desktop: Desktop,
+    focus: Callable[..., list[str]],
+    old: str,
+    text: str,
+    expected: list[str],
+    caret_position: str,
+) -> None:
+    # Home goes to the first column there, so the keys would empty another cell.
+    cell = FakeField(
+        old,
+        control_type=service.uia.ControlType.DataItemControl,
+        type_name="DataItemControl",
+        name="C3",
+    )
+    keys = focus(cell)
+
+    note = desktop.type(
+        loc=(100, 100), text=text, clear=True, press_enter=True, caret_position=caret_position
+    )
+
+    assert keys == [*expected, "{Enter}"]
+    assert cell.pattern.set_calls == ([""] if old else [])
+    if text == "hello":
+        assert cell.text == text
+    assert "Cleared DataItemControl 'C3' with UIA ValuePattern." in note
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_grid_cell_exposed_as_an_edit_does_not_get_navigation_keys(
+    desktop: Desktop, focus: Callable[..., list[str]], read_only: bool
+) -> None:
+    # WinForms DataGridView can expose the cell as EditControl with GridItemPattern.
+    class Cell(FakeField):
+        def GetPropertyValue(self, property_id: int) -> bool:
+            return property_id == service.uia.PropertyId.IsGridItemPatternAvailableProperty
+
+    cell = Cell("old", read_only=read_only)
+    keys = focus(cell)
+
+    note = desktop._clear_field(cell)
+
+    assert keys == []
+    assert cell.text == ("old" if read_only else "")
+    assert ("Warning" in note) == read_only
+
+
+@pytest.mark.parametrize("value_pattern", [True, False])
+def test_does_not_clear_a_cell_without_a_writable_value(
+    desktop: Desktop, focus: Callable[..., list[str]], value_pattern: bool
+) -> None:
+    cell = FakeField(
+        "keep",
+        control_type=service.uia.ControlType.DataItemControl,
+        type_name="DataItemControl",
+        value_pattern=value_pattern,
+        read_only=True,
+    )
+    keys = focus(cell)
+
+    note = desktop._clear_field(cell)
+
+    assert keys == []
+    assert cell.text == "keep"
+    assert "Warning: did not clear" in note
+
+
+@pytest.mark.parametrize("value", [None, "(null)"])
+def test_warns_when_the_cell_clear_cannot_be_verified(
+    desktop: Desktop,
+    focus: Callable[..., list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str | None,
+) -> None:
+    cell = FakeField("old", control_type=service.uia.ControlType.DataItemControl)
+    keys = focus(cell)
+    monkeypatch.setattr(desktop, "_read_value", lambda control: value)
+
+    note = desktop._clear_field(cell)
+
+    assert keys == []
+    assert cell.text == ""
+    assert "Warning: could not verify" in note
+
+
 def test_clear_sends_no_keys_to_a_grid_and_warns(
     desktop: Desktop, focus: Callable[..., list[str]]
 ) -> None:
