@@ -57,6 +57,7 @@ def desktop():
     with (
         patch.object(Desktop, "__init__", lambda self: None),
         patch(f"{SERVICE}.win32gui.EnumWindows", side_effect=enum_windows),
+        patch(f"{SERVICE}.win32gui.FindWindowEx", return_value=0),
         patch(f"{SERVICE}.win32gui.IsWindow", return_value=True),
         patch(f"{SERVICE}.win32gui.IsWindowVisible", return_value=True),
         patch(f"{SERVICE}.is_window_on_current_desktop", return_value=True),

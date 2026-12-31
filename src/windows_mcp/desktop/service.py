@@ -1150,6 +1150,8 @@ class Desktop:
         """
         if win32_windows.is_window_id(name):
             return next(iter(win32_windows.find_windows(name, windows)), None)
+        # A name means a program. "explorer" must not hit the task view or the emoji panel.
+        windows = [w for w in windows if not w.is_system]
         if found := win32_windows.windows_of_process(name, windows):
             return found[0]
         browsers = {w.title for w in windows if Browser.has_process(w.process_name)}
@@ -1175,6 +1177,20 @@ class Desktop:
             process_id=window.process_id,
         )
 
+    @staticmethod
+    def _system_window_note(handle: int, title: str) -> str:
+        # The question of the firewall locks the screen, and Esc does not close it.
+        try:
+            root = win32gui.GetAncestor(handle, win32con.GA_ROOT)
+            question = win32gui.GetClassName(root) in ("Shell_SystemDialog", "Shell_SystemDim")
+        except win32gui.error:
+            question = False  # Closed meanwhile.
+        return (
+            f"{title or 'This window'} belongs to Windows and can only be read and clicked. "
+            "Nothing was changed. "
+            + ("It asks for a decision of the person." if question else "Esc usually closes it.")
+        )
+
     def resize_app(
         self, name: str | None = None, size: tuple[int, int] = None, loc: tuple[int, int] = None
     ) -> tuple[str, int]:
@@ -1192,6 +1208,9 @@ class Desktop:
                 if self.get_foreground_host_window() is not None:
                     return f"No active window found. {FOCUSED_HOST_WINDOW_NOTE}", 1
                 return "No active window found", 1
+
+        if win32_windows.is_system_window(target_window.handle):
+            return self._system_window_note(target_window.handle, target_window.name), 1
 
         # target_window is guaranteed to be non-None here
         if target_window.status == Status.MINIMIZED:
@@ -1258,6 +1277,8 @@ class Desktop:
             if is_host_window(window.handle):
                 raise ValueError(f"No active window found. {FOCUSED_HOST_WINDOW_NOTE}")
         handle, title = window.handle, window.title or window.process_name
+        if window.is_system:
+            raise ValueError(self._system_window_note(handle, title))
         # Without the button, a dialog shrinks to a stub that has no taskbar button, and the program
         # behind a modal one then looks frozen.
         button = {"minimize": win32con.WS_MINIMIZEBOX, "maximize": win32con.WS_MAXIMIZEBOX}.get(mode)
@@ -2534,7 +2555,7 @@ class Desktop:
     def visible_window_titles() -> list[str]:
         """Titles of the visible top-level windows, on any virtual desktop.
 
-        Read with EnumWindows rather than the UI tree, so dialogs and message
+        Read with Win32 rather than the UI tree, so dialogs and message
         boxes count even where get_windows leaves them out, and no tree capture
         is needed. A window missed here reads as closed, so only these are left
         out: this server's own overlays, the windows of the program that launched
@@ -2563,9 +2584,9 @@ class Desktop:
                     titles.append(title)
             except Exception:
                 pass
-            return True
 
-        win32gui.EnumWindows(callback, None)
+        for handle in win32_windows.top_level_handles():
+            callback(handle, None)
         return titles
 
     def get_controls_handles(self, optimized: bool = False) -> list[int]:
@@ -2597,7 +2618,8 @@ class Desktop:
                 # Skip invalid handles without logging (common during window enumeration)
                 pass
 
-        win32gui.EnumWindows(callback, None)
+        for handle in win32_windows.top_level_handles():
+            callback(handle, None)
 
         if desktop_hwnd := win32gui.FindWindow("Progman", None):
             handles.append(desktop_hwnd)
@@ -2605,9 +2627,9 @@ class Desktop:
             handles.append(taskbar_hwnd)
         if secondary_taskbar_hwnd := win32gui.FindWindow("Shell_SecondaryTrayWnd", None):
             handles.append(secondary_taskbar_hwnd)
-        # EnumWindows reports the windows in z-order (front first), and get_windows() takes the
-        # position as each window's depth. The shell windows are usually reported by EnumWindows
-        # too, so keep each handle at its first position only.
+        # The windows come in z-order (front first), and get_windows() takes the position as each
+        # window's depth. The shell windows are usually among them, so keep each handle at its
+        # first position only.
         return list(dict.fromkeys(handles))
 
     # Tuned retry envelope for transient UIA empty results. The OS

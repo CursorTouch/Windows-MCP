@@ -730,6 +730,7 @@ def test_visible_window_titles_keep_every_window_that_may_be_on_screen(
             callback(handle, extra)
 
     monkeypatch.setattr(service.win32gui, "EnumWindows", enum_windows)
+    monkeypatch.setattr(service.win32gui, "FindWindowEx", lambda *_: 0)
     monkeypatch.setattr(service.win32gui, "IsWindowVisible", lambda h: windows[h][0])
     monkeypatch.setattr(
         service.win32process, "GetWindowThreadProcessId", lambda h: (1, windows[h][1])
