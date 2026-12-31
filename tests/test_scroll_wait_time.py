@@ -29,7 +29,8 @@ class _StubOwner:
         if self._fail_on_checkpoint is not None and self.checkpoints == self._fail_on_checkpoint:
             raise RuntimeError("CONTROL_PREEMPTED")
 
-    def record_step_current(self) -> None:
+    def record_step_current(self, *, scroll_progress: bool) -> None:
+        assert scroll_progress
         self.steps += 1
 
     def physical_key_down(self, _vk: int) -> bool:

@@ -34,7 +34,7 @@ from windows_mcp.tree.host_process import (
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import ControlBlocked, get_controller
-from windows_mcp.desktop.control_context import current_request_closed, get_step_count
+from windows_mcp.desktop.control_context import current_request_closed, current_token
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop import window_capture
 from windows_mcp.desktop import window_list as win32_windows
@@ -155,7 +155,7 @@ def _capture_input_guard(*, for_input: bool = False) -> Iterator[None]:
 
     def preempted() -> ControlBlocked:
         return ControlBlocked(
-            "CONTROL_PREEMPTED", {**owner.status(), "executed_steps": get_step_count()}
+            "CONTROL_PREEMPTED", owner.preemption_status(current_token.get())
         )
 
     while True:
@@ -2221,7 +2221,7 @@ class Desktop:
             for i in range(wheel_times):
                 owner.checkpoint_current()
                 wheel_fn(1, waitTime=0.0 if i < wheel_times - 1 else uia.OPERATION_WAIT_TIME)
-                owner.record_step_current()
+                owner.record_step_current(scroll_progress=True)
 
         match type:
             case "vertical":
