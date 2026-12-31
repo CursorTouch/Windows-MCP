@@ -1,14 +1,20 @@
 """Snapshot's OCR option: clean full-resolution capture and response wiring."""
 
 import asyncio
+import io
 import threading
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
 
+from windows_mcp.desktop import service
+from windows_mcp.desktop.service import Desktop
 from windows_mcp.ocr.service import OcrError, OcrLine, OcrResult, OcrWord
 from windows_mcp.tools import snapshot as snapshot_module
+from windows_mcp.tree.views import TreeState
+from windows_mcp.uia import Rect
 
 
 def _result() -> OcrResult:
@@ -120,13 +126,17 @@ class FakeMCP:
         return decorator
 
 
-def _snapshot_tool(monkeypatch, desktop=None):
-    desktop = desktop or FakeDesktop()
+def _registered_snapshot(monkeypatch, desktop):
     mcp = FakeMCP()
     # register() replaces these two for the whole test run. monkeypatch puts them back.
     for name in ("state_tool", "screenshot_tool"):
         monkeypatch.setattr(snapshot_module, name, getattr(snapshot_module, name))
     snapshot_module.register(mcp, get_desktop=lambda: desktop, get_analytics=lambda: None)
+    return mcp.tools["Snapshot"]
+
+
+def _snapshot_tool(monkeypatch, desktop=None):
+    tool = _registered_snapshot(monkeypatch, desktop or FakeDesktop())
     monkeypatch.setattr(
         snapshot_module,
         "capture_desktop_state",
@@ -140,7 +150,61 @@ def _snapshot_tool(monkeypatch, desktop=None):
         "build_snapshot_response",
         lambda capture_result, **kwargs: ["snapshot text"],
     )
-    return mcp.tools["Snapshot"]
+    return tool
+
+
+@pytest.mark.parametrize("annotate", [True, False], ids=["annotated", "save-with-grid"])
+def test_snapshot_ocr_and_preview_use_one_frame(monkeypatch, tmp_path, annotate):
+    desktop = Desktop.__new__(Desktop)
+    desktop.tree = MagicMock()
+    desktop.tree.get_state.return_value = TreeState(status=True)
+    desktop.get_displays = lambda: []
+    desktop.get_controls_handles = lambda: []
+    desktop.get_windows = lambda controls_handles: ([], set())
+    desktop.get_active_window = lambda windows: None
+    desktop.get_cursor_location = lambda: (60, 60)
+    monkeypatch.setattr(service.uia, "GetVirtualScreenRect", lambda: (0, 0, 800, 600))
+    monkeypatch.setattr(service, "get_current_desktop", lambda: {"name": "Desktop 1"})
+    monkeypatch.setattr(service, "get_all_desktops", lambda: [{"name": "Desktop 1"}])
+    monkeypatch.setenv("WINDOWS_MCP_SCREENSHOT_SCALE", "0.5")
+    monkeypatch.setenv("WINDOWS_MCP_MAX_IMAGE_SIZE", "none")
+    # A second capture would see a different screen.
+    frames = [Image.new("RGB", (200, 100), color) for color in ("white", "blue")]
+    desktop.get_screenshot = MagicMock(side_effect=frames)
+    recognize = MagicMock(return_value=_result())
+    monkeypatch.setattr(snapshot_module, "recognize", recognize)
+    tool = _registered_snapshot(monkeypatch, desktop)
+    path = tmp_path / "preview.png"
+    text, preview = asyncio.run(
+        tool(
+            ocr=True,
+            ocr_boxes=True,
+            use_vision=annotate,
+            save_path=None if annotate else str(path),
+            use_annotation=annotate,
+            width_reference_line=2,
+            height_reference_line=2,
+            region=[10, 20, 210, 120],
+        )
+    )
+
+    desktop.get_screenshot.assert_called_once_with(capture_rect=Rect(10, 20, 210, 120))
+    recognize.assert_called_once_with(frames[0], "")
+    assert frames[0].size == (200, 100) and frames[0].getextrema() == ((255, 255),) * 3
+    assert "[20,40 60x18] Hello" in text
+    assert desktop.desktop_state.screenshot is None
+    with Image.open(io.BytesIO(preview.data)) as image:
+        assert image.size == (100, 50)
+        assert image.getpixel((50, 45)) != (255, 255, 255)  # grid
+        assert (image.getpixel((25, 20)) != (255, 255, 255)) == annotate  # cursor
+    if not annotate:
+        assert path.read_bytes() == preview.data
+
+    # OCR on the next call must capture a fresh frame even without a preview.
+    result = asyncio.run(tool(ocr=True, region=[10, 20, 210, 120]))
+    assert len(result) == 1 and "Hello" in result[0]
+    assert desktop.get_screenshot.call_count == 2
+    recognize.assert_called_with(frames[1], "")
 
 
 def test_snapshot_tool_appends_ocr_text_when_asked(monkeypatch):

@@ -411,6 +411,7 @@ class Desktop:
         tree_window_name: str | None = None,
         max_tree_elements: int | None = None,
         window: int | str | None = None,
+        on_screenshot: Callable[[Image.Image], None] | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -667,15 +668,18 @@ class Desktop:
             if screenshot_region and not self._point_in_region(cursor_position, screenshot_region):
                 cursor_position = None
             if use_vision:
+                if not use_annotation or on_screenshot is not None:
+                    screenshot = self.get_screenshot(capture_rect=capture_rect)
+                    if on_screenshot is not None:
+                        on_screenshot(screenshot)
                 if use_annotation:
                     screenshot = self.get_annotated_screenshot(
                         nodes=tree_state.interactive_nodes,
                         cursor_pos=cursor_position,
                         grid_lines=grid_lines,
                         capture_rect=capture_rect,
+                        **({"screenshot": screenshot} if screenshot is not None else {}),
                     )
-                else:
-                    screenshot = self.get_screenshot(capture_rect=capture_rect)
 
         screenshot_original_size = None
         applied_scale = None

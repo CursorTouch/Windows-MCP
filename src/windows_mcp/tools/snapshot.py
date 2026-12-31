@@ -52,17 +52,15 @@ def _capture_snapshot_ocr_image(
     region: list[int] | None,
     display: list[int] | None,
 ):
-    """Capture a clean full-resolution image of the snapshot area, for OCR.
-
-    Snapshot's returned image may be annotated or downscaled, so OCR uses a
-    separate capture of the same display or region.
-    """
+    """Use the preview's original frame, or capture the area for OCR alone."""
     desktop_state = capture_result["desktop_state"]
     region_box = getattr(desktop_state, "screenshot_region", None)
-    rect = None
-    if region_box is not None:
-        rect = uia.Rect(region_box.left, region_box.top, region_box.right, region_box.bottom)
-    image = desktop.get_screenshot(capture_rect=rect)
+    image = capture_result.get("ocr_image")
+    if image is None:
+        rect = None
+        if region_box is not None:
+            rect = uia.Rect(region_box.left, region_box.top, region_box.right, region_box.bottom)
+        image = desktop.get_screenshot(capture_rect=rect)
     if region_box is not None:
         origin = (int(region_box.left), int(region_box.top))
     else:
@@ -181,6 +179,7 @@ def register(mcp, *, get_desktop, get_analytics):
                 tool_name="Snapshot tool",
                 max_tree_elements=tree_budget,
                 window=window,
+                ocr=ocr_enabled,
             )
         except Exception as e:
             logger.warning(
