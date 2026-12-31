@@ -1695,9 +1695,10 @@ class Desktop:
         what it reads back, when the focused element exposes its text.
 
         Raises:
-            RuntimeError: The field can be read and the typed text is not in it
-                (wrong characters or nothing arrived). Enter is then not pressed, so a
-                wrong value is never submitted.
+            RuntimeError: The field reads back the wrong text, a clear-only request
+                left text behind, or focus moved unexpectedly before submission.
+                A new editor or a highlighted search result can take over. A final
+                Tab can select a control in the same window.
             RuntimeError: The window at loc is disabled by an enabled popup. No input
                 is sent.
         """
@@ -1734,7 +1735,7 @@ class Desktop:
         has_control_chars = any(c in text for c in ("\n", "\t", "{", "}"))
         pasted = None
         if len(text) >= self._LONG_TEXT_PASTE_THRESHOLD and not has_control_chars:
-            pasted = self._paste_text(text, target, clear)
+            pasted = self._paste_text(text, target, clear, press_enter)
         if pasted is None:
             # Bump interval from 0.02 → 0.04. Keeps short-text speed acceptable
             # while reducing key-loss; each character is a cancellation point.
@@ -1745,13 +1746,21 @@ class Desktop:
             if text:
                 sleep(0.05)
         if clear or text:
-            note, landed = pasted or self._read_back(target, text, clear, has_control_chars)
+            note, can_proceed = pasted or self._read_back(
+                target, text, clear, has_control_chars, press_enter
+            )
             notes.append(note)
-            if not landed:
+            if not can_proceed:
                 if press_enter:
                     notes.append("Enter was not pressed.")
                 raise RuntimeError(" ".join(note for note in notes if note))
         if press_enter:
+            # Focus can change while waiting for late text or restoring the clipboard.
+            if target is not None:
+                now = self._focused_control()
+                warning = self._focus_change(target, now)
+                if warning and not self._took_over(target, now, text):
+                    raise RuntimeError(f"{warning} Enter was not pressed.")
             owner.checkpoint_current()
             uia.SendKeys("{Enter}", waitTime=0.05)
             owner.record_step_current()
@@ -1992,17 +2001,81 @@ class Desktop:
             return win32api.GetKeyboardLayout(thread) & 0x3FF in self._IME_LANGUAGES
         except Exception:
             return False
+
+    def _focus_change(self, control, now) -> str:
+        if now is None:
+            return ""
+        try:
+            moved = not uia.ControlsAreSame(control, now)
+        except Exception:
+            return ""
+        if moved:
+            return (
+                f"Warning: focus moved to {self._describe(now)} while typing;"
+                " some keystrokes may have gone there."
+            )
+        return ""
+
+    @staticmethod
+    def _same_window(control, now) -> bool:
+        try:
+            window = control.GetTopLevelControl()
+            return window is not None and uia.ControlsAreSame(window, now.GetTopLevelControl())
+        except Exception:
+            return False
+
+    # Enter activates these controls or the default button of their dialog.
+    _PRESSED_BY_ENTER = frozenset(
+        {
+            uia.ControlType.ButtonControl,
+            uia.ControlType.SplitButtonControl,
+            uia.ControlType.CheckBoxControl,
+            uia.ControlType.RadioButtonControl,
+            uia.ControlType.HyperlinkControl,
+            uia.ControlType.WindowControl,
+        }
+    )
+    _FIELDS = frozenset(
+        {
+            uia.ControlType.EditControl,
+            uia.ControlType.DocumentControl,
+            uia.ControlType.ComboBoxControl,
+        }
+    )
+
+    def _took_over(self, control, now, text: str) -> bool:
+        """Whether Enter may go to the control that took focus while typing.
+
+        A cell can open its own editor, a code can span several boxes, and a
+        search box can highlight a result while the caret is still in the box.
+        """
+        if now is None or not text:
+            return False
+        if text.endswith("\t"):
+            # A trailing Tab can reach any control in this window, including a link.
+            return self._same_window(control, now)
+        try:
+            kind = now.ControlType
+        except Exception:
+            return False
+        if kind in self._PRESSED_BY_ENTER:
+            return False
+        # A final Enter can advance to an empty field. Passwords and some cell
+        # editors cannot be read, so only a known empty value rules out a handoff.
+        return kind not in self._FIELDS or text.endswith("\n") or self._read_value(now) != ""
+
     def _read_back(
-        self, control, text: str, clear: bool, has_control_chars: bool
+        self, control, text: str, clear: bool, has_control_chars: bool, press_enter: bool
     ) -> tuple[str, bool]:
         """Say what the field holds after typing, and whether focus moved away.
 
         control is the element focused before typing (known only after a clear, which
         waits for focus to settle); without it the element focused now is read.
 
-        Returns the note and whether the text landed. It counts as not landed only when
-        the field was read and the typed letters and digits are nowhere in it, ignoring
-        case: fields that autocomplete, change case, keep text a clear could not remove,
+        Returns a note and whether to proceed. When focus moves, keep the warning
+        unless the new editor confirms that it holds the typed text.
+        For nonempty input, compare letters and digits ignoring case.
+        Fields that autocomplete, change case, keep text a clear could not remove,
         or format what is typed (a phone mask, thousands separators, a date picker's
         dashes) still hold the typed text, and those stay warnings.
         """
@@ -2011,17 +2084,13 @@ class Desktop:
             control = now
             if control is None:
                 return "", True
-        elif now is not None:
-            try:
-                moved = not uia.ControlsAreSame(control, now)
-            except Exception:
-                moved = False
-            if moved:
-                return (
-                    f"Warning: focus moved to {self._describe(now)} while typing;"
-                    " some keystrokes may have gone there.",
-                    True,
-                )
+        elif warning := self._focus_change(control, now):
+            if press_enter and self._took_over(control, now, text):
+                value = self._read_value(now)
+                if value is not None and self._holds(value, text):
+                    return "The newly focused editor holds the typed text.", True
+                return warning, True
+            return warning, not press_enter
         if self._is_password(control) or (not clear and self._is_multiline(control)):
             return "", True
         value = self._read_value(control)
@@ -2032,6 +2101,12 @@ class Desktop:
                 f"Could not read the text back: the focused element is {self._describe(control)}.",
                 True,
             )
+        if clear and not text:
+            if self._is_empty(control, value):
+                return "Field is empty.", True
+            if "_" in value and not self._letters_and_digits(value):
+                return "Field shows an empty input mask.", True
+            return "The field is not empty after clearing.", False
         deadline = perf_counter() + self._LATE_TEXT_SECONDS
         while not has_control_chars:
             landed = self._holds(value, text)
@@ -2111,7 +2186,11 @@ class Desktop:
             sleep(0.05)
 
     def _paste_text(
-        self, text: str, control: "uia.Control | None" = None, clear: bool = False
+        self,
+        text: str,
+        control: "uia.Control | None" = None,
+        clear: bool = False,
+        press_enter: bool = False,
     ) -> tuple[str, bool] | None:
         """Stash text on the clipboard, Ctrl+V, read the field back, restore prior clipboard.
         Plain-text only — control chars (newlines, tabs, braces) need to
@@ -2151,7 +2230,9 @@ class Desktop:
             uia.SendKeys("{Ctrl}v", waitTime=0.05)
             owner.record_step_current()
             self._wait_for_paste(field, before, text)
-            return self._read_back(control, text, clear, has_control_chars=False)
+            return self._read_back(
+                control, text, clear, has_control_chars=False, press_enter=press_enter
+            )
         finally:
             # Do not overwrite a clipboard value changed by the user.
             try:

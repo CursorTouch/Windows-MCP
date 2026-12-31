@@ -180,6 +180,53 @@ def test_type_does_not_wait_for_an_app_that_keeps_up(app: App) -> None:
     assert app.clipboard == OLD
 
 
+@pytest.mark.parametrize("when", ["paste", "restore"])
+def test_type_checks_focus_before_submitting_a_paste(
+    app: App, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    other = App()
+
+    def focused() -> App:
+        if app.text == TEXT and (when == "paste" or app.clipboard == OLD):
+            return other
+        return app
+
+    monkeypatch.setattr(service.uia, "GetFocusedControl", focused)
+    with pytest.raises(RuntimeError, match="focus moved.*Enter was not pressed"):
+        Desktop.__new__(Desktop).type((1, 2), TEXT, clear=True, press_enter=True)
+
+    assert app.text == TEXT
+    assert app.clipboard == OLD
+    assert "{Enter}" not in app.keys
+
+
+@pytest.mark.parametrize("popup", [False, True])
+def test_type_rechecks_a_highlighted_result_after_clipboard_restore(
+    app: App, monkeypatch: pytest.MonkeyPatch, popup: bool
+) -> None:
+    result, dialog = App(), App()
+    result.ControlType = ControlType.ListItemControl
+    dialog.ControlType = ControlType.WindowControl
+
+    def focused() -> App:
+        if app.text != TEXT:
+            return app
+        return dialog if popup and app.clipboard == OLD else result
+
+    monkeypatch.setattr(service.uia, "GetFocusedControl", focused)
+    desktop = Desktop.__new__(Desktop)
+    if popup:
+        with pytest.raises(RuntimeError, match="Enter was not pressed"):
+            desktop.type((1, 2), TEXT, clear=True, press_enter=True)
+        assert "{Enter}" not in app.keys
+    else:
+        desktop.type((1, 2), TEXT, clear=True, press_enter=True)
+        assert app.keys[-1] == "{Enter}"
+
+    assert app.text == TEXT
+    assert app.clipboard == OLD
+
+
 def test_type_gives_up_on_text_that_never_arrives(app: App) -> None:
     app.per_key = 60.0
 
@@ -218,6 +265,35 @@ def test_a_busy_app_keeps_the_text_after_a_clear(
 
 READ_ONLY = "readonly=true;expanded=false;multiline=false"
 PLACEHOLDER = "Write a message\n"
+
+
+@pytest.mark.parametrize("empty", ["", "\n", PLACEHOLDER])
+def test_clear_only_can_submit_an_empty_editor(app: App, empty: str) -> None:
+    app.text, app.empty = "old value", empty
+    app.pieces = lambda: [("Write a message", READ_ONLY), ("\n", "expanded=false")]
+
+    Desktop.__new__(Desktop).type((1, 2), "", clear=True, press_enter=True)
+
+    assert app.text == empty
+    assert app.keys.count("{Enter}") == 1
+
+
+def test_clear_only_can_submit_an_empty_date_mask(app: App) -> None:
+    app.text, app.empty = "12/31/2026", "__/__/____"
+
+    Desktop.__new__(Desktop).type((1, 2), "", clear=True, press_enter=True)
+
+    assert app.text == "__/__/____"
+    assert app.keys.count("{Enter}") == 1
+
+
+def test_clear_only_rejects_a_partially_filled_date_mask(app: App) -> None:
+    app.text, app.empty = "12/31/2026", "12/__/____"
+
+    with pytest.raises(RuntimeError, match="Enter was not pressed"):
+        Desktop.__new__(Desktop).type((1, 2), "", clear=True, press_enter=True)
+
+    assert "{Enter}" not in app.keys
 
 
 @pytest.mark.parametrize("old", [PLACEHOLDER, "old value"], ids=["empty", "old text"])
