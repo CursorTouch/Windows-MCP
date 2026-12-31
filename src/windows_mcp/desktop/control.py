@@ -23,6 +23,7 @@ from windows_mcp.desktop.control_win32 import (
     _user32,
     _key,
     _interactive_desktop,
+    missing_desktop_reason,
     run_input_monitor,
     wake_pump,
 )
@@ -663,6 +664,8 @@ class ControlCoordinator:
             self.input_ledger.release_all()
         except Exception:
             pass  # Keep failed holds for the next watchdog/recovery attempt.
+        if reason := missing_desktop_reason():
+            self._fail_reason = reason  # The recovery clears it when the desktop is back.
         if not self._lock.acquire(blocking=False):
             return
         try:

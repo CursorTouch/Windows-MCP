@@ -14,6 +14,7 @@ import win32con
 import win32profile
 import win32security
 
+from windows_mcp.desktop.control_win32 import missing_desktop_reason
 from windows_mcp.desktop.utils import is_elevated
 from windows_mcp.powershell.utils import decode_clixml, run_with_graceful_timeout
 
@@ -353,6 +354,8 @@ class PowerShellExecutor:
                 message += f". Output collected before the timeout:\n{partial}"
             else:
                 message += ". No output was collected before the timeout."
+            if reason := missing_desktop_reason():
+                message += f" {reason}"
             return message, COMMAND_TIMED_OUT
         except Exception as e:
             # WinError 2 does not say which file was missing, so name the shell.

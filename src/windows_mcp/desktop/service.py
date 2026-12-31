@@ -34,6 +34,7 @@ from windows_mcp.tree.host_process import (
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import ControlBlocked, get_controller
+from windows_mcp.desktop.control_win32 import missing_desktop_reason
 from windows_mcp.desktop.control_context import current_request_closed, get_step_count
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop import window_capture
@@ -1316,10 +1317,13 @@ class Desktop:
 
                 handle = self._wait_for_launched_window(name, pid, open_before, front_before)
                 if handle is None:
-                    return (
+                    message = (
                         f"Launching {name.title()} sent, but window not detected yet."
                         f"{self._host_windows_suffix()}"
                     )
+                    if reason := missing_desktop_reason():
+                        message += f" {reason}"
+                    return message
                 # Windows may open the new window behind the current foreground window. Say so:
                 # the next Click or Type would otherwise reach whatever is in front of it.
                 if not self._wait_until_foreground(handle):

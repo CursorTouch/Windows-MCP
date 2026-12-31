@@ -17,6 +17,7 @@ from windows_mcp.tools._snapshot_helpers import (
     capture_desktop_state,
     build_snapshot_response,
 )
+from windows_mcp.desktop.control_win32 import missing_desktop_reason
 from windows_mcp.desktop.screenshot_file import save_screenshot
 
 import windows_mcp.uia as uia
@@ -191,6 +192,8 @@ def register(mcp, *, get_desktop, get_analytics):
                 use_dom if "use_dom" in locals() else None,
                 exc_info=True,
             )
+            if reason := missing_desktop_reason():
+                return [f"Error capturing desktop state: {reason}"]
             return [f"Error capturing desktop state: {str(e).rstrip('.')}. Please try again."]
 
         saved_path = None
@@ -234,6 +237,8 @@ def register(mcp, *, get_desktop, get_analytics):
         )
         if ocr_text is not None:
             response[0] = f"{response[0]}\n\nOCR:\n{ocr_text}"
+        if reason := missing_desktop_reason():
+            response[0] = f"Warning: {reason}\n{response[0]}"
         return response
 
     @mcp.tool(
@@ -279,6 +284,8 @@ def register(mcp, *, get_desktop, get_analytics):
                 region,
                 exc_info=True,
             )
+            if reason := missing_desktop_reason():
+                return [f"Error capturing screenshot: {reason}"]
             return [f"Error capturing screenshot: {str(e).rstrip('.')}. Please try again."]
 
         saved_path = None
