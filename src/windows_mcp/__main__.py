@@ -719,6 +719,7 @@ def _run_server(
 
 
 @click.group(cls=_LegacyAwareGroup, no_args_is_help=False)
+@click.version_option(package_name="windows-mcp", prog_name="windows-mcp")
 def main():
     """Windows-MCP: MCP server for Windows desktop automation."""
 
