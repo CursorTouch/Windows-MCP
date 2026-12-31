@@ -154,6 +154,7 @@ def capture_desktop_state(
     tool_name: str,
     max_tree_elements: int | None = None,
     window: int | str | None = None,
+    ocr: bool = False,
 ):
     profile_enabled = _snapshot_profile_enabled()
     profile_started_at = time.perf_counter()
@@ -173,6 +174,8 @@ def capture_desktop_state(
 
     scale = _screenshot_scale()
     max_image_size = _max_image_size()
+    # Keep the clean frame local to this request. Desktop retains the label state.
+    ocr_frames = []
     desktop_state = desktop.get_state(
         use_vision=use_vision,
         use_dom=use_dom,
@@ -189,6 +192,7 @@ def capture_desktop_state(
         update_labels=use_ui_tree,
         max_tree_elements=max_tree_elements,
         window=window,
+        on_screenshot=ocr_frames.append if ocr else None,
     )
     _log_capped_scale(scale, desktop_state, max_image_size)
     if profile_enabled:
@@ -260,6 +264,7 @@ def capture_desktop_state(
         "active_desktop": active_desktop,
         "all_desktops": all_desktops,
         "screenshot_bytes": screenshot_bytes,
+        "ocr_image": ocr_frames[0] if ocr_frames else None,
         "image_size": image_size,
         "use_ui_tree": use_ui_tree,
         "captured_window": captured_window,
