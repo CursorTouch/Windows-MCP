@@ -1,14 +1,17 @@
 """While Windows asks for administrator rights (UAC), the answers say so."""
 
+import itertools
 import subprocess
+import threading
 from unittest.mock import MagicMock
 
 import pytest
 
 import windows_mcp.__main__ as main_module
-from windows_mcp.desktop import control, control_win32
+from windows_mcp.desktop import control, control_win32, service
 from windows_mcp.desktop.service import Desktop
-from windows_mcp.powershell import service as powershell_service
+from windows_mcp.powershell import COMMAND_TIMED_OUT, PowerShellExecutor
+from windows_mcp.powershell import service as powershell
 from windows_mcp.tools import snapshot
 
 
@@ -24,16 +27,21 @@ def no_desktop(monkeypatch):
 
 def test_there_is_no_reason_while_the_desktop_is_on_screen(monkeypatch) -> None:
     monkeypatch.setattr(control_win32, "_interactive_desktop", lambda: True)
+    assert control_win32.uac_reason() is None
     assert control_win32.missing_desktop_reason() is None
 
 
 def test_a_uac_question_is_named(no_desktop) -> None:
     no_desktop.append((1, 20, "consent.exe", None))
-    assert "administrator rights (UAC)" in control_win32.missing_desktop_reason()
+    reason = control_win32.missing_desktop_reason()
+    assert reason is not None
+    assert "administrator rights (UAC)" in reason
+    assert "go on afterwards" in reason
 
 
 def test_a_uac_question_of_another_session_does_not_count(no_desktop) -> None:
     no_desktop.append((2, 20, "consent.exe", None))
+    assert control_win32.uac_reason() is None
     assert "locked or disconnected" in control_win32.missing_desktop_reason()
 
 
@@ -86,35 +94,71 @@ async def test_snapshot_error_names_the_question_instead_of_try_again(
     assert "(UAC)" in answer and "Please try again" not in answer
 
 
-def test_powershell_timeout_mentions_uac_when_desktop_is_hidden(no_desktop, monkeypatch) -> None:
-    no_desktop.append((1, 20, "consent.exe", None))
-    monkeypatch.setattr(
-        powershell_service,
-        "run_with_graceful_timeout",
-        MagicMock(side_effect=subprocess.TimeoutExpired(cmd="pwsh", timeout=5)),
-    )
-    message, status = powershell_service.PowerShellExecutor().execute_command(
-        "Start-Process cmd -Verb RunAs -Wait", timeout=5
-    )
-    assert status == powershell_service.COMMAND_TIMED_OUT
-    assert "(UAC)" in message
-
-
-def test_app_launch_without_window_mentions_uac_when_desktop_is_hidden(
-    no_desktop, monkeypatch
-) -> None:
-    no_desktop.append((1, 20, "consent.exe", None))
-    desktop = object.__new__(Desktop)
-    monkeypatch.setattr(desktop, "get_controls_handles", lambda: set())
-    monkeypatch.setattr(desktop, "launch_app", lambda name: ("", 0, 1234))
-    monkeypatch.setattr(desktop, "_wait_for_launched_window", lambda *args: None)
-    monkeypatch.setattr(desktop, "_host_windows_suffix", lambda: "")
-    message = desktop.app(mode="launch", name="regedit")
-    assert "window not detected yet" in message
-    assert "(UAC)" in message
-
-
 def test_a_failed_lookup_never_raises(no_desktop, monkeypatch) -> None:
     lookup = MagicMock(side_effect=OSError("access denied"))
     monkeypatch.setattr(control_win32.win32ts, "WTSEnumerateProcesses", lookup)
-    assert control_win32.missing_desktop_reason() is None
+    assert control_win32.uac_reason() is None
+    assert "locked or disconnected" in control_win32.missing_desktop_reason()
+
+
+def test_a_command_that_waits_for_the_question_says_so(no_desktop, monkeypatch) -> None:
+    no_desktop.append((1, 20, "consent.exe", None))
+    timeout = MagicMock(side_effect=subprocess.TimeoutExpired(["powershell"], 5))
+    monkeypatch.setattr(powershell, "run_with_graceful_timeout", timeout)
+    message, status = PowerShellExecutor.execute_command("Start-Process x -Verb RunAs", 5)
+    assert status == COMMAND_TIMED_OUT
+    assert "timed out" in message and "(UAC)" in message
+
+
+def test_powershell_timeout_stays_quiet_without_uac(no_desktop, monkeypatch) -> None:
+    timeout = MagicMock(side_effect=subprocess.TimeoutExpired(["powershell"], 5))
+    monkeypatch.setattr(powershell, "run_with_graceful_timeout", timeout)
+    message, status = PowerShellExecutor.execute_command("Start-Sleep 60", 5)
+    assert status == COMMAND_TIMED_OUT
+    assert "(UAC)" not in message
+    assert "locked or disconnected" not in message
+
+
+def test_a_launched_program_that_waits_for_the_question_says_so(no_desktop, monkeypatch) -> None:
+    no_desktop.append((1, 20, "consent.exe", None))
+    desktop = Desktop.__new__(Desktop)
+    monkeypatch.setattr(desktop, "get_controls_handles", lambda: [])
+    monkeypatch.setattr(desktop, "launch_app", lambda name: ("", 0, 0))
+    monkeypatch.setattr(desktop, "_wait_for_launched_window", lambda *args: None)
+    answer = desktop.app("launch", name="setup")
+    assert answer.startswith("Launching Setup sent.") and "(UAC)" in answer
+
+
+def test_launch_answers_while_windows_waits_for_the_question(no_desktop, monkeypatch) -> None:
+    # ShellExecuteEx does not return before somebody has answered.
+    no_desktop.append((1, 20, "consent.exe", None))
+    answered = threading.Event()
+    monkeypatch.setattr(service.shell, "ShellExecuteEx", lambda **_: answered.wait(10))
+    desktop = Desktop.__new__(Desktop)
+    monkeypatch.setattr(desktop, "get_apps_from_start_menu", lambda: {"setup": r"C:\setup.exe"})
+    monkeypatch.setattr(service, "find_app_name", lambda name, apps: "setup")
+    try:
+        answer, status, pid = desktop.launch_app("setup")
+    finally:
+        answered.set()
+    assert answer.startswith("Launching Setup sent.") and "(UAC)" in answer
+    assert (status, pid) == (1, 0)
+
+
+def test_launch_stops_waiting_after_ten_seconds_without_uac(no_desktop, monkeypatch) -> None:
+    answered = threading.Event()
+    monkeypatch.setattr(service.shell, "ShellExecuteEx", lambda **_: answered.wait(10))
+    ticks = itertools.chain([0.0], itertools.repeat(10.0))
+    monkeypatch.setattr(service, "perf_counter", lambda: next(ticks))
+    desktop = Desktop.__new__(Desktop)
+    monkeypatch.setattr(desktop, "get_apps_from_start_menu", lambda: {"setup": r"C:\setup.exe"})
+    monkeypatch.setattr(service, "find_app_name", lambda name, apps: "setup")
+    try:
+        answer, status, pid = desktop.launch_app("setup")
+    finally:
+        answered.set()
+    assert (
+        answer
+        == "Launching Setup sent. Windows has not started it yet and may be asking something. Check Screenshot."
+    )
+    assert (status, pid) == (1, 0)

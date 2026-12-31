@@ -34,7 +34,7 @@ from windows_mcp.tree.host_process import (
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import ControlBlocked, get_controller
-from windows_mcp.desktop.control_win32 import missing_desktop_reason
+from windows_mcp.desktop.control_win32 import uac_reason
 from windows_mcp.desktop.control_context import current_request_closed, get_step_count
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop import window_capture
@@ -50,11 +50,12 @@ from typing import Literal
 from markdownify import MarkdownConverter
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
-from threading import RLock
+from threading import RLock, Thread
 from time import monotonic, sleep, time, perf_counter
 from psutil import Process, pid_exists
 from win32com.shell import shell, shellcon
 import comtypes.client
+import pythoncom
 import pywintypes
 import math
 import win32process
@@ -386,6 +387,48 @@ def _repaired_process_environment() -> Iterator[None]:
     finally:
         for name in changed:
             win32api.SetEnvironmentVariable(name, inherited[name])
+
+
+def _shell_execute(target: str) -> dict | str:
+    """Open *target* like a double-click. Return a text if Windows asks for administrator rights.
+
+    ShellExecuteEx returns only when that question is answered, which can take 2 minutes. So it
+    runs on a thread of its own, which goes on waiting: after a Yes, the program starts.
+    """
+    outcome: dict = {}
+
+    def execute() -> None:
+        pythoncom.CoInitialize()
+        try:
+            with _repaired_process_environment():
+                outcome["info"] = shell.ShellExecuteEx(
+                    # This thread has no message loop, so the launch must finish
+                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
+                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
+                    | shellcon.SEE_MASK_FLAG_NO_UI
+                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
+                    lpFile=target,
+                    lpDirectory=os.path.expanduser("~"),
+                    nShow=win32con.SW_SHOWNORMAL,
+                )
+        except Exception as error:
+            outcome["error"] = error
+        finally:
+            pythoncom.CoUninitialize()
+
+    thread = Thread(target=execute, name="shell-execute", daemon=True)
+    thread.start()
+    deadline = perf_counter() + 10.0
+    while thread.is_alive():
+        thread.join(0.2)
+        if thread.is_alive() and (reason := uac_reason()):
+            return reason
+        if thread.is_alive() and perf_counter() >= deadline:
+            # A question on the normal desktop, such as a security warning, can be clicked.
+            return "Windows has not started it yet and may be asking something. Check Screenshot."
+    if error := outcome.get("error"):
+        raise error
+    return outcome["info"]
 
 
 class Desktop:
@@ -1317,13 +1360,12 @@ class Desktop:
 
                 handle = self._wait_for_launched_window(name, pid, open_before, front_before)
                 if handle is None:
-                    message = (
+                    if reason := uac_reason():  # The program itself can ask, too, after its start.
+                        return f"Launching {name.title()} sent. {reason}"
+                    return (
                         f"Launching {name.title()} sent, but window not detected yet."
                         f"{self._host_windows_suffix()}"
                     )
-                    if reason := missing_desktop_reason():
-                        message += f" {reason}"
-                    return message
                 # Windows may open the new window behind the current foreground window. Say so:
                 # the next Click or Type would otherwise reach whatever is in front of it.
                 if not self._wait_until_foreground(handle):
@@ -1376,19 +1418,11 @@ class Desktop:
             return (f"Invalid app identifier: {appid}", 1, 0)
 
         try:
-            with _repaired_process_environment():
-                info = shell.ShellExecuteEx(
-                    # The UIA worker has no message loop, so the launch must finish
-                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
-                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
-                    | shellcon.SEE_MASK_FLAG_NO_UI
-                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
-                    lpFile=target,
-                    lpDirectory=os.path.expanduser("~"),
-                    nShow=win32con.SW_SHOWNORMAL,
-                )
+            info = _shell_execute(target)
         except pywintypes.error as e:
             return (f"Failed to launch {name.title()}: {e.strerror}", 1, 0)
+        if isinstance(info, str):
+            return (f"Launching {name.title()} sent. {info}", 1, 0)
 
         pid = 0
         if info["hProcess"]:
