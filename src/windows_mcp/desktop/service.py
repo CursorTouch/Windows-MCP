@@ -1697,8 +1697,8 @@ class Desktop:
         Raises:
             RuntimeError: The field reads back the wrong text, a clear-only request
                 left text behind, or focus moved unexpectedly before submission.
-                Another editor can take over, and a final Tab can select a control in
-                the same window.
+                A new editor or a highlighted search result can take over. A final
+                Tab can select a control in the same window.
             RuntimeError: The window at loc is disabled by an enabled popup. No input
                 is sent.
         """
@@ -2024,11 +2024,30 @@ class Desktop:
         except Exception:
             return False
 
+    # Enter activates these controls or the default button of their dialog.
+    _PRESSED_BY_ENTER = frozenset(
+        {
+            uia.ControlType.ButtonControl,
+            uia.ControlType.SplitButtonControl,
+            uia.ControlType.CheckBoxControl,
+            uia.ControlType.RadioButtonControl,
+            uia.ControlType.HyperlinkControl,
+            uia.ControlType.WindowControl,
+        }
+    )
+    _FIELDS = frozenset(
+        {
+            uia.ControlType.EditControl,
+            uia.ControlType.DocumentControl,
+            uia.ControlType.ComboBoxControl,
+        }
+    )
+
     def _took_over(self, control, now, text: str) -> bool:
         """Whether Enter may go to the control that took focus while typing.
 
-        A search box or a cell can open its own editor. A code can span several
-        boxes, so only the last digit may be in the field that now has focus.
+        A cell can open its own editor, a code can span several boxes, and a
+        search box can highlight a result while the caret is still in the box.
         """
         if now is None or not text:
             return False
@@ -2036,18 +2055,14 @@ class Desktop:
             # A trailing Tab can reach any control in this window, including a link.
             return self._same_window(control, now)
         try:
-            if now.ControlType not in (
-                uia.ControlType.EditControl,
-                uia.ControlType.DocumentControl,
-                uia.ControlType.ComboBoxControl,
-                uia.ControlType.DataItemControl,
-            ):
-                return False
+            kind = now.ControlType
         except Exception:
             return False
-        # A final Enter can advance to an empty cell. Passwords and some cell
+        if kind in self._PRESSED_BY_ENTER:
+            return False
+        # A final Enter can advance to an empty field. Passwords and some cell
         # editors cannot be read, so only a known empty value rules out a handoff.
-        return text.endswith("\n") or self._read_value(now) != ""
+        return kind not in self._FIELDS or text.endswith("\n") or self._read_value(now) != ""
 
     def _read_back(
         self, control, text: str, clear: bool, has_control_chars: bool, press_enter: bool

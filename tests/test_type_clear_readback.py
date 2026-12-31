@@ -516,12 +516,57 @@ def test_enter_after_the_first_login_field_is_gone(
     assert keys.count("{Enter}") == 2 and keys[-1] == "{Enter}"
 
 
+@pytest.mark.parametrize("kind", ["EditControl", "DocumentControl", "ComboBoxControl"])
 def test_enter_is_withheld_from_an_empty_field_that_took_focus(
-    desktop: Desktop, focus: Callable[..., list[str]]
+    desktop: Desktop, focus: Callable[..., list[str]], kind: str
 ) -> None:
-    keys = focus(FakeField(), after_typing=FakeField(on_type=lambda _: ""))
+    empty = FakeField(control_type=getattr(service.uia.ControlType, kind), on_type=lambda _: "")
+    keys = focus(FakeField(), after_typing=empty)
     with pytest.raises(RuntimeError, match="Enter was not pressed"):
         desktop.type(loc=(100, 100), text="hello", clear=True, press_enter=True)
+    assert "{Enter}" not in keys
+
+
+@pytest.mark.parametrize("kind", ["ListItemControl", "MenuItemControl"])
+def test_enter_opens_the_highlighted_search_result(
+    desktop: Desktop, focus: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    # The browser reports the highlighted result as focused while the caret stays in the box.
+    box = FakeField()
+    result = FakeField(
+        control_type=getattr(service.uia.ControlType, kind), type_name=kind, value_pattern=False
+    )
+    keys = focus(box)
+    monkeypatch.setattr(service.uia, "GetFocusedControl", lambda: result if box.text else box)
+
+    note = desktop.type(loc=(100, 100), text="cat", clear=True, press_enter=True)
+
+    assert box.text == "cat"
+    assert "focus moved" in note
+    assert keys[-4:] == ["c", "a", "t", "{Enter}"]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "SplitButtonControl",
+        "CheckBoxControl",
+        "RadioButtonControl",
+        "HyperlinkControl",
+        "WindowControl",
+    ],
+)
+def test_enter_is_withheld_from_other_parts_of_a_dialog(
+    desktop: Desktop, focus: Callable[..., list[str]], kind: str
+) -> None:
+    popup = FakeField(
+        control_type=getattr(service.uia.ControlType, kind), type_name=kind, value_pattern=False
+    )
+    keys = focus(FakeField(), after_typing=popup)
+
+    with pytest.raises(RuntimeError, match="Enter was not pressed"):
+        desktop.type(loc=(100, 100), text="c", clear=True, press_enter=True)
+
     assert "{Enter}" not in keys
 
 

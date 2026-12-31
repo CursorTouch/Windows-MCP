@@ -200,6 +200,33 @@ def test_type_checks_focus_before_submitting_a_paste(
     assert "{Enter}" not in app.keys
 
 
+@pytest.mark.parametrize("popup", [False, True])
+def test_type_rechecks_a_highlighted_result_after_clipboard_restore(
+    app: App, monkeypatch: pytest.MonkeyPatch, popup: bool
+) -> None:
+    result, dialog = App(), App()
+    result.ControlType = ControlType.ListItemControl
+    dialog.ControlType = ControlType.WindowControl
+
+    def focused() -> App:
+        if app.text != TEXT:
+            return app
+        return dialog if popup and app.clipboard == OLD else result
+
+    monkeypatch.setattr(service.uia, "GetFocusedControl", focused)
+    desktop = Desktop.__new__(Desktop)
+    if popup:
+        with pytest.raises(RuntimeError, match="Enter was not pressed"):
+            desktop.type((1, 2), TEXT, clear=True, press_enter=True)
+        assert "{Enter}" not in app.keys
+    else:
+        desktop.type((1, 2), TEXT, clear=True, press_enter=True)
+        assert app.keys[-1] == "{Enter}"
+
+    assert app.text == TEXT
+    assert app.clipboard == OLD
+
+
 def test_type_gives_up_on_text_that_never_arrives(app: App) -> None:
     app.per_key = 60.0
 
