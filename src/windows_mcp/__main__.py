@@ -1394,6 +1394,53 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
         click.echo("Use --force to reinstall.")
         return
 
+    # Validate configuration before stopping an existing server or changing its task.
+    config_path = discover_config_path(None)
+    try:
+        cfg = load_config(config_path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise click.ClickException(str(exc))
+
+    auth_key = os.environ.get("WINDOWS_MCP_AUTH_KEY") or cfg.server.auth_key
+    oauth_client_id = os.environ.get("WINDOWS_MCP_OAUTH_CLIENT_ID") or cfg.security.oauth_client_id
+    oauth_client_secret = (
+        os.environ.get("WINDOWS_MCP_OAUTH_CLIENT_SECRET") or cfg.security.oauth_client_secret
+    )
+    oauth_public_url = (
+        os.environ.get("WINDOWS_MCP_OAUTH_PUBLIC_URL") or cfg.security.oauth_public_url
+    )
+    oauth_redirect_uris = (
+        os.environ.get("WINDOWS_MCP_OAUTH_ALLOWED_REDIRECT_URIS")
+        or cfg.security.oauth_allowed_redirect_uris
+    )
+
+    configured_oauth = any(
+        (
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_public_url,
+            oauth_redirect_uris,
+        )
+    )
+
+    if configured_oauth and not (
+        (oauth_client_id or "").strip() and (oauth_client_secret or "").strip()
+    ):
+        raise click.ClickException(
+            "OAuth requires both a client ID and client secret in configuration or environment variables."
+        )
+
+    if (
+        not is_loopback_host(host)
+        and not auth_key
+        and not configured_oauth
+        and not cfg.server.allow_insecure_remote
+    ):
+        raise click.ClickException(
+            f"Refusing to install a server on '{host}' without authentication.\n"
+            "  Run `windows-mcp auth` first. It saves a key that the background server uses."
+        )
+
     # Deleting a task does not stop its program, and the old server would keep the port. Stop
     # it before the start script changes, since cmd.exe reads a batch file while it runs.
     old_server = _find_background_server()
