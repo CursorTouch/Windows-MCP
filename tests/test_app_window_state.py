@@ -36,6 +36,7 @@ EDITOR, PLAYER = (
     _window("Untitled - Notepad", 100, is_foreground=True),
     _window("Media Player", 200),
 )
+NO_TITLE_BAR = 700
 
 
 @pytest.fixture
@@ -50,6 +51,7 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: h in desktop.states)
     monkeypatch.setattr(service.win32gui, "IsWindowVisible", lambda h: h in desktop.states)
     monkeypatch.setattr(service.win32gui, "IsWindowEnabled", lambda h: h in desktop.states)
+    monkeypatch.setattr(Desktop, "_has_title_bar", staticmethod(lambda h: h != NO_TITLE_BAR))
     desktop.post = Mock()
     monkeypatch.setattr(service.win32gui, "PostMessage", desktop.post)
     desktop.commands = []
@@ -214,7 +216,8 @@ async def test_close_requests_only_the_named_window_even_if_the_app_stays_open(
 
     assert result.content[0].text == (
         "Media Player is still open after 2 seconds. "
-        "The program may be busy or have declined the request."
+        "The program may be saving, be busy or have declined the request. "
+        f'WaitFor(condition="window_closed", window_name={PLAYER.title!r}) waits longer.'
     )
     assert service.perf_counter() == pytest.approx(2.0)
     desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
@@ -236,6 +239,47 @@ def test_close_waits_for_a_window_to_close_or_hide(desktop, monkeypatch, hide) -
     assert service.perf_counter() == pytest.approx(0.6)
     assert bool(service.win32gui.IsWindow(PLAYER.handle)) == hide
     desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
+
+
+def test_close_waits_through_a_transient_splash(desktop, monkeypatch) -> None:
+    splash = replace(_window("Media Player", NO_TITLE_BAR), owner=PLAYER.handle)
+    desktop.post.side_effect = lambda *_: desktop.windows.append(splash)
+    monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: service.perf_counter() < 0.7)
+    assert desktop.app("close", PLAYER.title) == "The window Media Player has closed."
+    assert service.perf_counter() == pytest.approx(0.7)
+
+
+def test_close_names_a_window_without_a_title_bar_only_after_timeout(desktop, monkeypatch) -> None:
+    prompt = replace(_window("Save?", NO_TITLE_BAR), owner=PLAYER.handle)
+    desktop.post.side_effect = lambda *_: desktop.windows.append(prompt)
+    monkeypatch.setattr(
+        service.win32gui, "IsWindowEnabled", lambda h: prompt not in desktop.windows
+    )
+    result = desktop.app("close", PLAYER.title)
+    assert "still open after 2 seconds" in result
+    assert "It also has open: 'Save?' (handle 700)." in result
+    assert service.perf_counter() == pytest.approx(2.0)
+
+
+def test_close_does_not_suggest_waiting_by_process_name(desktop) -> None:
+    desktop.windows = [replace(PLAYER, title="")]
+    result = desktop.app("close", str(PLAYER.handle))
+    assert "app200.exe is still open after 2 seconds" in result
+    assert "WaitFor" not in result
+
+
+def test_close_timeout_names_an_existing_owned_window_but_not_menus(desktop) -> None:
+    desktop.windows.extend(
+        [
+            replace(_window("Quit?", 600), owner=PLAYER.handle),
+            replace(_window("Other", 601), owner=EDITOR.handle),
+            replace(_window("Menu", 602), owner=PLAYER.handle, is_menu=True),
+        ]
+    )
+    result = desktop.app("close", PLAYER.title)
+    assert "still open after 2 seconds" in result
+    assert "'Quit?' (handle 600)" in result
+    assert "Other" not in result and "Menu" not in result
 
 
 def test_close_reports_only_a_new_dialog_owned_by_the_target(desktop) -> None:

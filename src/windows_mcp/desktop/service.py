@@ -1340,17 +1340,32 @@ class Desktop:
             ) from error
         deadline = perf_counter() + 2.0
         while win32gui.IsWindow(window.handle) and win32gui.IsWindowVisible(window.handle):
-            for other in win32_windows.list_windows():
-                if other.owner == window.handle and other.handle not in known and not other.is_menu:
+            owned = [
+                w
+                for w in win32_windows.list_windows()
+                if w.owner == window.handle and not w.is_menu
+            ]
+            for other in owned:
+                # A splash can reappear during shutdown without asking for input.
+                if other.handle not in known and Desktop._has_title_bar(other.handle):
                     return (
                         f"{title} is still open and shows the dialog {other.title!r} "
                         f"(handle {other.handle}). Answer it to go on."
                     )
             if perf_counter() >= deadline:
-                return (
+                result = (
                     f"{title} is still open after 2 seconds. "
-                    "The program may be busy or have declined the request."
+                    "The program may be saving, be busy or have declined the request."
                 )
+                if owned:
+                    others = ", ".join(f"{w.title!r} (handle {w.handle})" for w in owned)
+                    result += f" It also has open: {others}."
+                if window.title:
+                    result += (
+                        f' WaitFor(condition="window_closed", window_name={window.title!r})'
+                        " waits longer."
+                    )
+                return result
             sleep(0.05)
         return f"The window {title} has closed."
 
