@@ -1697,7 +1697,8 @@ class Desktop:
         Raises:
             RuntimeError: The field reads back the wrong text, a clear-only request
                 left text behind, or focus moved unexpectedly before submission.
-                A tab or line break can advance to another field in the same window.
+                Another editor can take over, and a final Tab can select a control in
+                the same window.
             RuntimeError: The window at loc is disabled by an enabled popup. No input
                 is sent.
         """
@@ -2016,45 +2017,37 @@ class Desktop:
         return ""
 
     @staticmethod
-    def _moves_on(control, now, text: str) -> bool:
-        """Tab and Enter can advance through fields without carrying over the whole text."""
+    def _same_window(control, now) -> bool:
         try:
-            if now.ControlType == uia.ControlType.ButtonControl:
-                # A final Tab can land on Send. A button interrupting a word cannot.
-                if not text.endswith("\t"):
-                    return False
-            elif now.ControlType not in (
+            window = control.GetTopLevelControl()
+            return window is not None and uia.ControlsAreSame(window, now.GetTopLevelControl())
+        except Exception:
+            return False
+
+    def _took_over(self, control, now, text: str) -> bool:
+        """Whether Enter may go to the control that took focus while typing.
+
+        A search box or a cell can open its own editor. A code can span several
+        boxes, so only the last digit may be in the field that now has focus.
+        """
+        if now is None or not text:
+            return False
+        if text.endswith("\t"):
+            # A trailing Tab can reach any control in this window, including a link.
+            return self._same_window(control, now)
+        try:
+            if now.ControlType not in (
                 uia.ControlType.EditControl,
                 uia.ControlType.DocumentControl,
                 uia.ControlType.ComboBoxControl,
                 uia.ControlType.DataItemControl,
             ):
                 return False
-            source = control.GetTopLevelControl()
-            destination = now.GetTopLevelControl()
-            if source is None or destination is None:
-                return False
-            return uia.ControlsAreSame(source, destination)
         except Exception:
             return False
-
-    def _took_over(self, control, now, text: str) -> bool:
-        """Follow field navigation or a search box that hands its text to a new editor."""
-        if now is None or not text:
-            return False
-        if "\t" in text or "\n" in text:
-            return self._moves_on(control, now, text)
-        try:
-            if now.ControlType not in (
-                uia.ControlType.EditControl,
-                uia.ControlType.DocumentControl,
-                uia.ControlType.ComboBoxControl,
-            ):
-                return False
-        except Exception:
-            return False
-        value = self._read_value(now)
-        return value is not None and self._holds(value, text)
+        # A final Enter can advance to an empty cell. Passwords and some cell
+        # editors cannot be read, so only a known empty value rules out a handoff.
+        return text.endswith("\n") or self._read_value(now) != ""
 
     def _read_back(
         self, control, text: str, clear: bool, has_control_chars: bool, press_enter: bool
@@ -2064,8 +2057,8 @@ class Desktop:
         control is the element focused before typing (known only after a clear, which
         waits for focus to settle); without it the element focused now is read.
 
-        Returns a note and whether to proceed. A focus change blocks submission
-        unless the new editor holds the typed text or navigation advanced within the window.
+        Returns a note and whether to proceed. When focus moves, keep the warning
+        unless the new editor confirms that it holds the typed text.
         For nonempty input, compare letters and digits ignoring case.
         Fields that autocomplete, change case, keep text a clear could not remove,
         or format what is typed (a phone mask, thousands separators, a date picker's
@@ -2078,9 +2071,10 @@ class Desktop:
                 return "", True
         elif warning := self._focus_change(control, now):
             if press_enter and self._took_over(control, now, text):
-                if "\t" in text or "\n" in text:
-                    return warning, True
-                return "The newly focused editor holds the typed text.", True
+                value = self._read_value(now)
+                if value is not None and self._holds(value, text):
+                    return "The newly focused editor holds the typed text.", True
+                return warning, True
             return warning, not press_enter
         if self._is_password(control) or (not clear and self._is_multiline(control)):
             return "", True
