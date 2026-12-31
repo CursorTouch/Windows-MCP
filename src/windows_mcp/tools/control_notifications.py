@@ -176,13 +176,49 @@ class ControlToolGate(Middleware):
         self._call_lock = asyncio.Lock()
 
     @staticmethod
-    def _blocked(exc: Exception) -> ToolError:
-        return ToolError(
-            json.dumps(
-                {"code": exc.code, "status": exc.status},
-                ensure_ascii=False,
+    def _blocked_hint(code: str, status: dict[str, Any]) -> str | None:
+        state = status.get("state")
+        if code == "TAKEOVER_PENDING" or (
+            code == "CONTROL_PREEMPTED" and state == "takeover_pending"
+        ):
+            return "Yield to the user and check ControlStatus before retrying."
+        if code == "PHYSICAL_INPUT_HELD":
+            return (
+                "Wait for the user to release all keys and mouse buttons, then check ControlStatus."
             )
-        )
+        if code == "USER_CONTROL" or (code == "CONTROL_PREEMPTED" and state == "user"):
+            wait = status.get("wait_seconds")
+            idle = status.get("idle_timeout_seconds")
+            cooldown = " Wait until input stops and the desktop is idle"
+            if type(wait) in (int, float) and wait > 0:
+                cooldown = f" Wait at least {wait:g}s"
+            if type(idle) in (int, float) and idle > 0:
+                cooldown += f" (idle_timeout_seconds={idle:g})"
+            return (
+                f"Yield to the user.{cooldown} and check ControlStatus for 'ready' before retrying."
+            )
+        if code == "CONTROL_PREEMPTED":
+            if status.get("reason") == "call_lease_timeout":
+                return (
+                    "The call stalled. Check ControlStatus and inspect executed_steps and the "
+                    "desktop before retrying only the remaining work in smaller batches."
+                )
+            return "Check ControlStatus, executed_steps and the desktop before retrying."
+        if code == "CONTROL_DENIED":
+            return (
+                "User denied the desktop control consent prompt. Do not retry until the user "
+                "re-authorizes desktop control."
+            )
+        return None
+
+    @classmethod
+    def _blocked(cls, exc: Exception) -> ToolError:
+        payload: dict[str, Any] = {"code": exc.code, "status": exc.status}
+        if isinstance(exc.status, dict):
+            hint = cls._blocked_hint(exc.code, exc.status)
+            if hint is not None:
+                payload["hint"] = hint
+        return ToolError(json.dumps(payload, ensure_ascii=False))
 
     async def _begin_call(self, name: str) -> int:
         """Wait for the visible lease off-loop, retaining ownership on cancel."""
@@ -286,7 +322,6 @@ class ControlToolGate(Middleware):
                 current_steps,
                 current_request_closed,
                 StepCounter,
-                get_step_count,
             )
 
             context_token = current_token.set(token)
@@ -306,24 +341,26 @@ class ControlToolGate(Middleware):
                 from windows_mcp.infrastructure.thread_affinity import UIAWorkerBusyError
 
                 cur: BaseException | None = exc
-                while cur is not None:
+                seen = set()
+                while cur is not None and id(cur) not in seen:
+                    seen.add(id(cur))
+                    # FastMCP can wrap exceptions raised inside a tool.
+                    if isinstance(cur, ControlBlocked):
+                        raise self._blocked(cur) from exc
+                    if isinstance(cur, InputUnavailable):
+                        status = self.controller.preemption_status(token)
+                        code = (
+                            "CONTROL_UNAVAILABLE"
+                            if status["state"] == "unavailable"
+                            else "CONTROL_PREEMPTED"
+                        )
+                        raise self._blocked(ControlBlocked(code, status)) from exc
                     if isinstance(cur, UIAWorkerBusyError):
                         release = getattr(self.controller, "release", None)
                         if callable(release):
                             release()
                         break
                     cur = cur.__cause__ or cur.__context__
-                if isinstance(exc, ControlBlocked):
-                    raise self._blocked(exc) from exc
-                if isinstance(exc, InputUnavailable):
-                    status = self.controller.status()
-                    status["executed_steps"] = get_step_count()
-                    code = (
-                        "CONTROL_UNAVAILABLE"
-                        if status["state"] == "unavailable"
-                        else "CONTROL_PREEMPTED"
-                    )
-                    raise self._blocked(ControlBlocked(code, status)) from exc
                 raise
             finally:
                 request_closed.set()

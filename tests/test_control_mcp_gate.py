@@ -37,6 +37,11 @@ class FakeController:
     def status(self):
         return {"state": self.state, "generation": self.generation, "wait_seconds": 0.0}
 
+    def preemption_status(self, token):
+        from windows_mcp.desktop.control_context import get_step_count
+
+        return dict(self.status(), executed_steps=get_step_count())
+
     def subscribe(self, callback):
         self.listeners.append(callback)
 

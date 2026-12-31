@@ -54,7 +54,8 @@ class ControlBlocked(RuntimeError):
     def __init__(self, code: str, status: dict):
         self.code = code
         self.status = status
-        super().__init__(f"{code}: {status['state']}")
+        detail = " (call_lease_timeout)" if status.get("reason") == "call_lease_timeout" else ""
+        super().__init__(f"{code}: {status['state']}{detail}")
 
 
 class ControlCoordinator:
@@ -80,6 +81,7 @@ class ControlCoordinator:
         self._generation = 0
         self._active_calls = 0
         self._active_call_since: float | None = None
+        self._expired_generation: int | None = None
         self._last_user = 0.0
         self._last_physical_event = 0.0  # Written before hook events enter the queue.
         self._last_point: tuple[int, int] | None = None  # Cursor baseline for activity.
@@ -243,6 +245,13 @@ class ControlCoordinator:
         }
 
     def status(self) -> dict:
+        return self._read_status()
+
+    def preemption_status(self, token: int | None) -> dict:
+        """Include call-specific details only in the interrupted caller's response."""
+        return dict(self._read_status(token), executed_steps=get_step_count())
+
+    def _read_status(self, token: int | None = None) -> dict:
         if not self.enabled:
             # A read must not tick ownership or release holds between MCP calls.
             return self._snapshot_locked(time.monotonic())
@@ -252,9 +261,24 @@ class ControlCoordinator:
         with self._lock:
             changed = self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
             result = self._snapshot_locked(now)
+            response = self._with_timeout_locked(result, token)
         if changed:
             self._notify(result)
-        return result
+        return response
+
+    def _with_timeout_locked(self, status: dict, token: int | None) -> dict:
+        if (
+            token is not None
+            and token == self._expired_generation
+            and status["generation"] == token + 1
+            and status["state"] == "ready"
+        ):
+            return dict(
+                status,
+                reason="call_lease_timeout",
+                call_lease_timeout_seconds=self.call_lease_timeout_seconds,
+            )
+        return status
 
     def _notify(self, result: dict) -> None:
         if result["state"] != "ai":
@@ -337,7 +361,8 @@ class ControlCoordinator:
             and self.call_lease_timeout_seconds > 0
             and now - self._active_call_since >= self.call_lease_timeout_seconds
         ):
-            # Time-bound the input suppression lease when an in-flight call stalls.
+            # Only the interrupted generation should report a stall.
+            self._expired_generation = self._generation
             return self._set_locked("ready")
         # Otherwise AI control ends on release(), a user takeover, or shutdown.
         return False
@@ -448,7 +473,7 @@ class ControlCoordinator:
                 self._begin_notification.active = False
         return token
 
-    def checkpoint(self, token: int) -> None:
+    def checkpoint(self, token: int, *, scroll_progress: bool = False) -> None:
         with self._lock:
             request_closed = current_request_closed.get()
             if (
@@ -462,9 +487,20 @@ class ControlCoordinator:
                 or self._emergency
                 or not self._suppress
             ):
-                status = self._snapshot_locked(time.monotonic())
-                status["executed_steps"] = get_step_count()
-                raise ControlBlocked("CONTROL_PREEMPTED", status)
+                changed = False
+            else:
+                # A slow notch can finish before the watchdog gets its next tick.
+                now = time.monotonic()
+                changed = self._tick_locked(now)
+                if not changed:
+                    if scroll_progress and self._active_calls == 1:
+                        self._active_call_since = now
+                    return
+            status = self._snapshot_locked(time.monotonic())
+            response = self._with_timeout_locked(status, token)
+        if changed:
+            self._notify(status)
+        raise ControlBlocked("CONTROL_PREEMPTED", dict(response, executed_steps=get_step_count()))
 
     def checkpoint_current(self) -> None:
         """Validate each desktop input step inside a guarded MCP call."""
@@ -472,10 +508,15 @@ class ControlCoordinator:
         if token is not None:
             self.checkpoint(token)
 
-    def record_step_current(self) -> None:
+    def record_step_current(self, *, scroll_progress: bool = False) -> None:
+        token = current_token.get()
+        if token is None:
+            return
         counter = current_steps.get()
-        if current_token.get() is not None and counter is not None:
+        if counter is not None:
             counter.value += 1
+        if scroll_progress:
+            self.checkpoint(token, scroll_progress=True)
 
     def physical_key_down(self, vk: int) -> bool:
         # A swallowed physical down did not reach the app, so the AI must
