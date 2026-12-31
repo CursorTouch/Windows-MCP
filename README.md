@@ -489,7 +489,7 @@ uvx windows-mcp serve --transport sse --host localhost --port 8000
 uvx windows-mcp serve --transport streamable-http --host localhost --port 8000
 ```
 
-To check which version is installed (useful in a bug report), run `windows-mcp --version`.
+To check which version you have (useful in a bug report), run `uvx windows-mcp --version`, or `windows-mcp --version` if you installed it.
 
 Optional environment variables can be set to customize behavior — see [Environment Variables](#-environment-variables) below.
 
