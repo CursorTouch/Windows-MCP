@@ -1325,6 +1325,14 @@ class Desktop:
         if not win32gui.IsWindow(window.handle):
             raise ValueError(f"The window {title} has closed.")
         try:
+            if not win32gui.IsWindowEnabled(window.handle):
+                popup = win32gui.GetWindow(window.handle, win32con.GW_ENABLEDPOPUP)
+                if popup and popup != window.handle:
+                    # Another close request can open a second copy of the same question.
+                    raise ValueError(
+                        f"{title} is waiting for an answer in the dialog "
+                        f"{win32gui.GetWindowText(popup)!r} (handle {popup}). Nothing was sent."
+                    )
             win32gui.PostMessage(window.handle, win32con.WM_CLOSE, 0, 0)
         except win32gui.error as error:
             raise ValueError(

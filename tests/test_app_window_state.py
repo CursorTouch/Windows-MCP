@@ -49,6 +49,7 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     desktop.before_minimizing = NORMAL
     monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: h in desktop.states)
     monkeypatch.setattr(service.win32gui, "IsWindowVisible", lambda h: h in desktop.states)
+    monkeypatch.setattr(service.win32gui, "IsWindowEnabled", lambda h: h in desktop.states)
     desktop.post = Mock()
     monkeypatch.setattr(service.win32gui, "PostMessage", desktop.post)
     desktop.commands = []
@@ -285,6 +286,22 @@ def test_close_refuses_the_host_menus_and_stale_handles(desktop, monkeypatch) ->
     for name in (EDITOR.title, "200", "300"):
         with pytest.raises(ValueError):
             desktop.app("close", name)
+    desktop.post.assert_not_called()
+
+
+def test_close_does_not_ask_again_while_a_dialog_is_open(desktop, monkeypatch) -> None:
+    monkeypatch.setattr(service.win32gui, "IsWindowEnabled", lambda h: h != PLAYER.handle)
+    popup = Mock(return_value=600)
+    monkeypatch.setattr(service.win32gui, "GetWindow", popup)
+    monkeypatch.setattr(service.win32gui, "GetWindowText", lambda h: {600: "Save changes?"}[h])
+
+    with pytest.raises(ValueError) as error:
+        desktop.app("close", PLAYER.title)
+    assert str(error.value) == (
+        "Media Player is waiting for an answer in the dialog 'Save changes?' "
+        "(handle 600). Nothing was sent."
+    )
+    popup.assert_called_once_with(PLAYER.handle, win32con.GW_ENABLEDPOPUP)
     desktop.post.assert_not_called()
 
 
