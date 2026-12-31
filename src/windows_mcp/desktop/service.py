@@ -34,6 +34,7 @@ from windows_mcp.tree.host_process import (
 )
 from windows_mcp.desktop import screenshot as screenshot_capture
 from windows_mcp.desktop.control import ControlBlocked, get_controller
+from windows_mcp.desktop.control_win32 import uac_reason
 from windows_mcp.desktop.control_context import current_request_closed, get_step_count
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop import window_capture
@@ -49,11 +50,12 @@ from typing import Literal
 from markdownify import MarkdownConverter
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
-from threading import RLock
+from threading import RLock, Thread
 from time import monotonic, sleep, time, perf_counter
 from psutil import Process, pid_exists
 from win32com.shell import shell, shellcon
 import comtypes.client
+import pythoncom
 import pywintypes
 import math
 import win32process
@@ -385,6 +387,88 @@ def _repaired_process_environment() -> Iterator[None]:
     finally:
         for name in changed:
             win32api.SetEnvironmentVariable(name, inherited[name])
+
+
+def _own_questions() -> list[int]:
+    """Return visible dialogs in which Windows asks something before starting a program.
+
+    ShellExecuteEx opens them in this process, for example "Open File - Security Warning". The
+    window list leaves out the windows of this process, so nobody else would report them.
+    """
+    found: list[int] = []
+
+    def callback(handle: int, _: object) -> bool:
+        try:
+            if (
+                win32gui.IsWindowVisible(handle)
+                and win32process.GetWindowThreadProcessId(handle)[1] == os.getpid()
+                and win32gui.GetClassName(handle) == "#32770"
+            ):
+                found.append(handle)
+        except win32gui.error:
+            pass  # Closed meanwhile.
+        return True
+
+    win32gui.EnumWindows(callback, None)
+    return found
+
+
+def _shell_execute(target: str) -> dict | str:
+    """Open *target* like a double-click. Return a text if Windows asks something before.
+
+    ShellExecuteEx returns only when the question is answered. For administrator rights that can
+    take 2 minutes, for a security warning there is no end. So it runs on a thread of its own,
+    which goes on waiting: after a Yes, the program starts.
+    """
+    outcome: dict = {}
+
+    def execute() -> None:
+        pythoncom.CoInitialize()
+        try:
+            with _repaired_process_environment():
+                outcome["info"] = shell.ShellExecuteEx(
+                    # This thread has no message loop, so the launch must finish
+                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
+                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
+                    | shellcon.SEE_MASK_FLAG_NO_UI
+                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
+                    lpFile=target,
+                    lpDirectory=os.path.expanduser("~"),
+                    nShow=win32con.SW_SHOWNORMAL,
+                )
+        except Exception as error:
+            outcome["error"] = error
+        finally:
+            pythoncom.CoUninitialize()
+
+    known = set(_own_questions())  # Those of a launch that is still waiting.
+    thread = Thread(target=execute, name="shell-execute", daemon=True)
+    thread.start()
+    deadline = perf_counter() + 10.0
+    while thread.is_alive():
+        thread.join(0.2)
+        if thread.is_alive() and (reason := uac_reason()):
+            return reason
+        if thread.is_alive() and (new := [h for h in _own_questions() if h not in known]):
+            question = new[0]
+            # It can open behind other windows, where neither a screenshot nor a click finds it.
+            flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+            try:
+                win32gui.SetWindowPos(question, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+                title = win32gui.GetWindowText(question)
+            except win32gui.error:
+                continue
+            return (
+                f"Windows asks before it starts the program: {title!r}. "
+                "The question is in front now. Read it with Screenshot, and ask the user before "
+                "you allow it."
+            )
+        if thread.is_alive() and perf_counter() >= deadline:
+            # A question on the normal desktop, such as a security warning, can be clicked.
+            return "Windows has not started it yet and may be asking something. Check Screenshot."
+    if error := outcome.get("error"):
+        raise error
+    return outcome["info"]
 
 
 class Desktop:
@@ -1316,6 +1400,8 @@ class Desktop:
 
                 handle = self._wait_for_launched_window(name, pid, open_before, front_before)
                 if handle is None:
+                    if reason := uac_reason():  # The program itself can ask, too, after its start.
+                        return f"Launching {name.title()} sent. {reason}"
                     return (
                         f"Launching {name.title()} sent, but window not detected yet."
                         f"{self._host_windows_suffix()}"
@@ -1372,19 +1458,11 @@ class Desktop:
             return (f"Invalid app identifier: {appid}", 1, 0)
 
         try:
-            with _repaired_process_environment():
-                info = shell.ShellExecuteEx(
-                    # The UIA worker has no message loop, so the launch must finish
-                    # before the call returns (SEE_MASK_NOASYNC, alias FLAG_DDEWAIT).
-                    fMask=shellcon.SEE_MASK_NOCLOSEPROCESS
-                    | shellcon.SEE_MASK_FLAG_NO_UI
-                    | shellcon.SEE_MASK_FLAG_DDEWAIT,
-                    lpFile=target,
-                    lpDirectory=os.path.expanduser("~"),
-                    nShow=win32con.SW_SHOWNORMAL,
-                )
+            info = _shell_execute(target)
         except pywintypes.error as e:
             return (f"Failed to launch {name.title()}: {e.strerror}", 1, 0)
+        if isinstance(info, str):
+            return (f"Launching {name.title()} sent. {info}", 1, 0)
 
         pid = 0
         if info["hProcess"]:

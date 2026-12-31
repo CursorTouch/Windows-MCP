@@ -1,10 +1,13 @@
 """Win32 structures, API bindings and desktop health for input ownership."""
 
 import ctypes
+import os
 import threading
 import time
 from ctypes import wintypes
 from typing import Any
+
+import win32ts
 
 from windows_mcp.desktop.control_recovery import StaleInputRecovery
 
@@ -276,6 +279,36 @@ def _interactive_desktop() -> bool:
         )
     finally:
         _user32.CloseDesktop(desktop)
+
+
+def uac_reason() -> str | None:
+    """Return what to tell the client while Windows asks for administrator rights, else None."""
+    try:
+        if _interactive_desktop():
+            return None
+        session = win32ts.ProcessIdToSessionId(os.getpid())
+        if not any(
+            process_session == session and name.casefold() == "consent.exe"
+            for process_session, _, name, _ in win32ts.WTSEnumerateProcesses()
+        ):
+            return None
+    except Exception:
+        return None  # Only an explanation: it must never get in the way of a recovery.
+    return (
+        "Windows is asking for administrator rights (UAC) and hides the desktop meanwhile. "
+        "No program can see or answer this question, only the person at the PC. "
+        "Tell them, and go on afterwards. Unanswered, it counts as No after 2 minutes."
+    )
+
+
+def missing_desktop_reason() -> str | None:
+    """Say why the normal desktop is not on screen, or return None if it is."""
+    try:
+        if _interactive_desktop():
+            return None
+    except Exception:
+        return None
+    return uac_reason() or "The desktop is not on screen: Windows may be locked or disconnected."
 
 
 def run_input_monitor(owner: Any) -> None:
