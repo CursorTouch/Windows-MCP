@@ -437,5 +437,45 @@ def test_failed_monitor_start_retries_once_per_fault_interval(monkeypatch):
     control_worker.run_control_worker(owner, lambda: True)
 
     assert len(attempts) >= 2
-    assert all(b - a >= control_worker._FAULT_INTERVAL - 1e-8 for a, b in zip(attempts, attempts[1:]))
+    assert all(
+        b - a >= control_worker._FAULT_INTERVAL - 1e-8 for a, b in zip(attempts, attempts[1:])
+    )
     assert all(wait <= control_worker._FAULT_INTERVAL + 0.001 for wait in wake.waits[1:])
+
+
+def test_failed_monitor_restart_repairs_lost_hide_without_extra_wake(monkeypatch):
+    from windows_mcp.desktop import control_overlay
+
+    owner, clock, wake = worker_fixture(monkeypatch, limit=5)
+    owner._thread = None
+    with owner._lock:
+        owner._set_locked("ai")
+    indicator = control_overlay._Indicator()
+    indicator.active = True
+    indicator.generation = owner._generation
+    indicator.version = 1
+    owner.reconcile_indicator_hide = indicator.reconcile_hide
+    attempts = []
+    states = []
+    before_ack = []
+    # No renderer listener: the original async hide is lost.
+    owner.subscribe(lambda status: states.append(status["state"]))
+
+    def fail_start():
+        attempts.append(clock[0])
+        if len(attempts) == 3:
+            # Earlier reconciliation could not supersede an in-flight change.
+            before_ack.append(indicator.active)
+            indicator.applied = indicator.version
+        raise RuntimeError("monitor failed to start")
+
+    monkeypatch.setattr(owner, "_start_monitor", fail_start)
+    control_worker.run_control_worker(owner, lambda: True)
+
+    assert len(attempts) == 4
+    assert not indicator.active and indicator.version == 2
+    assert indicator.generation == owner._generation
+    assert before_ack == [True]
+    assert states == ["unavailable"]
+    assert owner._emergency and not owner._suppress
+    assert all(wait >= control_worker._FAULT_INTERVAL - 1e-8 for wait in wake.waits[1:])

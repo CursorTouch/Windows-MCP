@@ -88,6 +88,9 @@ class ControlCoordinator:
         self._raw_distance = 0.0
         self._raw_device: int | None = None
         self._listeners: list[Callable[[dict], None]] = []
+        # Installed only for the lifetime of the server's visual indicator.
+        self.reconcile_indicator_hide: Callable[[int], None] | None = None
+        self.retry_indicator_hide: Callable[[dict], None] | None = None
         self.input_ledger = InputLedger()
         self._health_probe: Callable[[], bool] | None = None
         self._begin_notification = threading.local()
@@ -241,6 +244,33 @@ class ControlCoordinator:
                 else {}
             ),
         }
+
+    def newer_indicator_recovered(self, failed_generation: int) -> bool:
+        """Only an acknowledged, still healthy newer lease supersedes a visual fault."""
+        with self._lock:
+            generation = self._generation
+            probe = self._health_probe
+            if generation <= failed_generation or not self._visual_armed or probe is None:
+                return False
+        # Never call the renderer under the ownership lock. The lease may
+        # change during the probe, so validate it again before ignoring a fault.
+        try:
+            if not probe():
+                return False
+        except Exception:
+            return False
+        with self._lock:
+            return (
+                generation == self._generation
+                and self._visual_armed
+                and not self._visual_paused
+                and self._snapshot_locked(time.monotonic())["state"] == "ai"
+            )
+
+    def indicator_snapshot(self) -> dict:
+        """Read ownership without advancing timers or queuing more indicator updates."""
+        with self._lock:
+            return self._snapshot_locked(time.monotonic())
 
     def status(self) -> dict:
         if not self.enabled:
@@ -507,6 +537,12 @@ class ControlCoordinator:
             result = self._snapshot_locked(now)
         if changed:
             self._notify(result)
+        elif result["state"] in ("ready", "user", "unavailable"):
+            # An explicit release can repair a lost hide without replaying input
+            # cleanup or broadcasting a state transition that never happened.
+            retry = self.retry_indicator_hide
+            if retry is not None:
+                retry(result)
         return result
 
     def start(self) -> None:
@@ -668,10 +704,15 @@ class ControlCoordinator:
         try:
             changed = self._set_locked("unavailable")
             result = self._snapshot_locked(time.monotonic())
+            reconcile = self.reconcile_indicator_hide
         finally:
             self._lock.release()
         if changed:
             self._notify(result)
+        elif reconcile is not None:
+            # Failed monitor restarts can skip every periodic tick. Retry only
+            # the visual cleanup, outside the ownership lock, on that path too.
+            reconcile(result["generation"])
 
     def _recover_after_rehook(
         self, fault=None, *, healthy: bool | None = None, sampled_at: float | None = None
@@ -791,8 +832,17 @@ class ControlCoordinator:
                             self._last_user = now
                             changed = self._set_locked("user") or changed
             result = self._snapshot_locked(now)
+            reconcile = self.reconcile_indicator_hide
         if changed:
             self._notify(result)
+        elif (
+            event[0] == "tick"
+            and reconcile is not None
+            and result["state"] in ("ready", "user", "unavailable")
+        ):
+            # An async hide can be lost even when ownership is already correct.
+            # Use the existing watchdog cadence without replaying input cleanup.
+            reconcile(result["generation"])
 
     def _install_hooks(self, instance) -> None:
         mouse = _user32.SetWindowsHookExW(14, self._mouse_callback, instance, 0)

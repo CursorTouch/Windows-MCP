@@ -306,6 +306,28 @@ class _Indicator:
         if self.error or not self.thread.is_alive():
             raise RuntimeError("AI control indicator thread failed at startup") from self.error
 
+    def reconcile_hide(self, generation: int) -> None:
+        """Retire a stale visual without blocking the control watchdog for an ack."""
+        if not self.condition.acquire(blocking=False):
+            return  # The next tick can try again.
+        try:
+            if (
+                self.stopping
+                or self.error is not None
+                or not self.active
+                or self.generation > generation
+                or self.applied < self.version
+            ):
+                return
+            # Commit under the same condition as change(). Preserve consent
+            # and capture depth, and never supersede an in-flight request.
+            self.generation = generation
+            self.active = self.pending = False
+            self.version += 1
+            self.condition.notify_all()
+        finally:
+            self.condition.release()
+
     def change(
         self,
         *,
@@ -326,6 +348,16 @@ class _Indicator:
                 raise RuntimeError("AI control indicator failed") from self.error
             if not self.thread.is_alive():
                 raise RuntimeError("AI control indicator stopped")
+            # A warning can overtake an AI refresh after its snapshot. At the
+            # same generation the warning wins, but a hide must still work.
+            if (
+                generation is not None
+                and generation == self.generation
+                and self.pending
+                and active is True
+                and pending is False
+            ):
+                return False
             prior_active = self.active
             prior_pending = self.pending
             prior_consent = self.consent
@@ -576,6 +608,12 @@ _instance: _Indicator | None = None
 # Bumped whenever _instance is created or removed, so stale updates cannot
 # reach a replacement indicator.
 _epoch = 0
+
+
+def hide_reconciler() -> Callable[[int], None] | None:
+    """Bind to this lifespan's owner so late ticks cannot target its successor."""
+    with _lock:
+        return _instance.reconcile_hide if _instance is not None else None
 
 
 def instance_epoch() -> int:

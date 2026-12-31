@@ -368,14 +368,18 @@ def _build_mcp() -> FastMCP:
     def apply_control_state(status: dict, update_epoch: int, overlay_epoch: int) -> None:
         if shutting_down or update_epoch != server_epoch:
             return
+        generation = status.get("generation")
         try:
-            # Queued input-thread updates can arrive after a later takeover.
-            # Never let an old AI event re-show the indicator in user mode.
-            if status.get("generation") is not None and status[
-                "generation"
-            ] != controller.status().get("generation"):
-                return
-            generation = status.get("generation")
+            if generation is not None:
+                current = controller.indicator_snapshot()
+                if generation != current["generation"] or status["state"] != current["state"]:
+                    # A delayed hide can still clear an older lease. Never replay
+                    # a stale show or hide a new lease or its takeover warning.
+                    visible = ("ai", "takeover_pending")
+                    if status["state"] in visible or current["state"] in visible:
+                        return
+                    status = current
+                    generation = current["generation"]
             if status["state"] == "ai":
                 applied = control_overlay.set_active(
                     True, generation=generation, epoch=overlay_epoch
@@ -387,6 +391,10 @@ def _build_mcp() -> FastMCP:
             else:
                 control_overlay.set_active(False, generation=generation, epoch=overlay_epoch)
         except Exception as exc:
+            if shutting_down or update_epoch != server_epoch:
+                return
+            if generation is not None and controller.newer_indicator_recovered(generation):
+                return
             with transition_lock:
                 if shutting_down or update_epoch != server_epoch:
                     return
@@ -501,6 +509,8 @@ def _build_mcp() -> FastMCP:
         try:
             if controller.enabled:
                 control_overlay.start()
+                controller.reconcile_indicator_hide = control_overlay.hide_reconciler()
+                controller.retry_indicator_hide = show_control_state
                 controller.set_health_probe(control_overlay.is_healthy)
             controller.start()
             if controller.enabled:
@@ -518,6 +528,8 @@ def _build_mcp() -> FastMCP:
                         shutting_down = True
                     try:
                         if controller.enabled:
+                            controller.reconcile_indicator_hide = None
+                            controller.retry_indicator_hide = None
                             control_overlay.stop()
                     finally:
                         try:
