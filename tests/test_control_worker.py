@@ -448,7 +448,8 @@ def test_failed_monitor_restart_repairs_lost_hide_without_extra_wake(monkeypatch
 
     owner, clock, wake = worker_fixture(monkeypatch, limit=5)
     owner._thread = None
-    owner._set_locked("ai")
+    with owner._lock:
+        owner._set_locked("ai")
     indicator = control_overlay._Indicator()
     indicator.active = True
     indicator.generation = owner._generation
