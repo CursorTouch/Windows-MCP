@@ -389,11 +389,36 @@ def _repaired_process_environment() -> Iterator[None]:
             win32api.SetEnvironmentVariable(name, inherited[name])
 
 
-def _shell_execute(target: str) -> dict | str:
-    """Open *target* like a double-click. Return a text if Windows asks for administrator rights.
+def _own_questions() -> list[int]:
+    """Return visible dialogs in which Windows asks something before starting a program.
 
-    ShellExecuteEx returns only when that question is answered, which can take 2 minutes. So it
-    runs on a thread of its own, which goes on waiting: after a Yes, the program starts.
+    ShellExecuteEx opens them in this process, for example "Open File - Security Warning". The
+    window list leaves out the windows of this process, so nobody else would report them.
+    """
+    found: list[int] = []
+
+    def callback(handle: int, _: object) -> bool:
+        try:
+            if (
+                win32gui.IsWindowVisible(handle)
+                and win32process.GetWindowThreadProcessId(handle)[1] == os.getpid()
+                and win32gui.GetClassName(handle) == "#32770"
+            ):
+                found.append(handle)
+        except win32gui.error:
+            pass  # Closed meanwhile.
+        return True
+
+    win32gui.EnumWindows(callback, None)
+    return found
+
+
+def _shell_execute(target: str) -> dict | str:
+    """Open *target* like a double-click. Return a text if Windows asks something before.
+
+    ShellExecuteEx returns only when the question is answered. For administrator rights that can
+    take 2 minutes, for a security warning there is no end. So it runs on a thread of its own,
+    which goes on waiting: after a Yes, the program starts.
     """
     outcome: dict = {}
 
@@ -416,6 +441,7 @@ def _shell_execute(target: str) -> dict | str:
         finally:
             pythoncom.CoUninitialize()
 
+    known = set(_own_questions())  # Those of a launch that is still waiting.
     thread = Thread(target=execute, name="shell-execute", daemon=True)
     thread.start()
     deadline = perf_counter() + 10.0
@@ -423,6 +449,20 @@ def _shell_execute(target: str) -> dict | str:
         thread.join(0.2)
         if thread.is_alive() and (reason := uac_reason()):
             return reason
+        if thread.is_alive() and (new := [h for h in _own_questions() if h not in known]):
+            question = new[0]
+            # It can open behind other windows, where neither a screenshot nor a click finds it.
+            flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+            try:
+                win32gui.SetWindowPos(question, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+                title = win32gui.GetWindowText(question)
+            except win32gui.error:
+                continue
+            return (
+                f"Windows asks before it starts the program: {title!r}. "
+                "The question is in front now. Read it with Screenshot, and ask the user before "
+                "you allow it."
+            )
         if thread.is_alive() and perf_counter() >= deadline:
             # A question on the normal desktop, such as a security warning, can be clicked.
             return "Windows has not started it yet and may be asking something. Check Screenshot."

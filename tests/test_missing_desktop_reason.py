@@ -3,6 +3,7 @@
 import itertools
 import subprocess
 import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -148,6 +149,7 @@ def test_launch_answers_while_windows_waits_for_the_question(no_desktop, monkeyp
 def test_launch_stops_waiting_after_ten_seconds_without_uac(no_desktop, monkeypatch) -> None:
     answered = threading.Event()
     monkeypatch.setattr(service.shell, "ShellExecuteEx", lambda **_: answered.wait(10))
+    monkeypatch.setattr(service, "_own_questions", lambda: [])
     ticks = itertools.chain([0.0], itertools.repeat(10.0))
     monkeypatch.setattr(service, "perf_counter", lambda: next(ticks))
     desktop = Desktop.__new__(Desktop)
@@ -162,3 +164,29 @@ def test_launch_stops_waiting_after_ten_seconds_without_uac(no_desktop, monkeypa
         == "Launching Setup sent. Windows has not started it yet and may be asking something. Check Screenshot."
     )
     assert (status, pid) == (1, 0)
+
+
+def test_a_question_of_the_shell_is_named_and_brought_to_the_front(monkeypatch) -> None:
+    answered = threading.Event()
+    monkeypatch.setattr(service.shell, "ShellExecuteEx", lambda **_: answered.wait(10))
+    monkeypatch.setattr(service, "uac_reason", lambda: None)
+    dialogs = itertools.chain([[]], itertools.repeat([700]))
+    monkeypatch.setattr(service, "_own_questions", lambda: next(dialogs))
+    to_front = MagicMock()
+    monkeypatch.setattr(service.win32gui, "GetWindowText", lambda handle: "Security Warning")
+    monkeypatch.setattr(service.win32gui, "SetWindowPos", to_front)
+    try:
+        answer = service._shell_execute(r"C:\setup.exe")
+    finally:
+        answered.set()
+    assert isinstance(answer, str)
+    assert "'Security Warning'" in answer
+    assert to_front.call_args.args[:2] == (700, service.win32con.HWND_TOPMOST)
+
+
+def test_the_question_of_an_earlier_launch_is_not_taken_for_its_own(monkeypatch) -> None:
+    monkeypatch.setattr(service, "_own_questions", lambda: [700])
+    monkeypatch.setattr(service, "uac_reason", lambda: None)
+    started = {"hProcess": None}
+    monkeypatch.setattr(service.shell, "ShellExecuteEx", lambda **_: time.sleep(0.5) or started)
+    assert service._shell_execute(r"C:\second.exe") is started
