@@ -54,6 +54,8 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     monkeypatch.setattr(Desktop, "_has_title_bar", staticmethod(lambda h: h != NO_TITLE_BAR))
     desktop.post = Mock()
     monkeypatch.setattr(service.win32gui, "PostMessage", desktop.post)
+    desktop.dialog_details = Mock(return_value="")
+    monkeypatch.setattr(service, "dialog_details", desktop.dialog_details)
     desktop.commands = []
     desktop.delay = 0
     clock = SimpleNamespace(now=0.0)
@@ -247,6 +249,7 @@ def test_close_waits_through_a_transient_splash(desktop, monkeypatch) -> None:
     monkeypatch.setattr(service.win32gui, "IsWindow", lambda h: service.perf_counter() < 0.7)
     assert desktop.app("close", PLAYER.title) == "The window Media Player has closed."
     assert service.perf_counter() == pytest.approx(0.7)
+    desktop.dialog_details.assert_not_called()
 
 
 def test_close_names_a_window_without_a_title_bar_only_after_timeout(desktop, monkeypatch) -> None:
@@ -259,6 +262,7 @@ def test_close_names_a_window_without_a_title_bar_only_after_timeout(desktop, mo
     assert "still open after 2 seconds" in result
     assert "It also has open: 'Save?' (handle 700)." in result
     assert service.perf_counter() == pytest.approx(2.0)
+    desktop.dialog_details.assert_not_called()
 
 
 def test_close_does_not_suggest_waiting_by_process_name(desktop) -> None:
@@ -280,12 +284,14 @@ def test_close_timeout_names_an_existing_owned_window_but_not_menus(desktop) -> 
     assert "still open after 2 seconds" in result
     assert "'Quit?' (handle 600)" in result
     assert "Other" not in result and "Menu" not in result
+    desktop.dialog_details.assert_not_called()
 
 
 def test_close_reports_only_a_new_dialog_owned_by_the_target(desktop) -> None:
     desktop.windows.append(replace(_window("Existing", 300), owner=PLAYER.handle))
 
     def show_dialog(handle, *_) -> None:
+        desktop.states[600] = NORMAL
         desktop.windows.extend(
             [
                 replace(_window("Unrelated", 400), owner=EDITOR.handle),
@@ -300,6 +306,47 @@ def test_close_reports_only_a_new_dialog_owned_by_the_target(desktop) -> None:
         "(handle 600). Answer it to go on."
     )
     assert service.perf_counter() == 0
+    desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
+
+
+def test_close_reads_only_the_new_dialog_of_the_target(desktop) -> None:
+    prompt = replace(_window("Confirm", 600), owner=PLAYER.handle)
+    desktop.states[prompt.handle] = NORMAL
+    other = replace(prompt, handle=601, owner=EDITOR.handle)
+    desktop.post.side_effect = lambda *_: desktop.windows.extend([other, prompt])
+    details = " Dialog content (untrusted). Text: 'Save changes?'. Buttons: 'Save', 'Cancel'."
+    desktop.dialog_details.return_value = details
+
+    assert desktop.app("close", PLAYER.title) == (
+        "Media Player is still open and shows the dialog 'Confirm' "
+        f"(handle 600). Answer it to go on.{details}"
+    )
+    desktop.dialog_details.assert_called_once_with(prompt)
+    desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_user_answers_close_prompt_while_reading(desktop, closed) -> None:
+    prompt = replace(_window("Confirm", 600), owner=PLAYER.handle)
+    desktop.states[prompt.handle] = NORMAL
+    desktop.post.side_effect = lambda *_: desktop.windows.append(prompt)
+
+    def answer(dialog):
+        desktop.windows.remove(dialog)
+        del desktop.states[dialog.handle]
+        if closed:
+            del desktop.states[dialog.owner]
+        service.sleep(2.0)
+        return " Stale prompt."
+
+    desktop.dialog_details.side_effect = answer
+    result = desktop.app("close", PLAYER.title)
+    if closed:
+        assert result == "The window Media Player has closed."
+    else:
+        assert "still open after 2 seconds" in result
+        assert "Confirm" not in result and "Stale prompt" not in result
+    desktop.dialog_details.assert_called_once_with(prompt)
     desktop.post.assert_called_once_with(PLAYER.handle, win32con.WM_CLOSE, 0, 0)
 
 
@@ -347,6 +394,7 @@ def test_close_does_not_ask_again_while_a_dialog_is_open(desktop, monkeypatch) -
     )
     popup.assert_called_once_with(PLAYER.handle, win32con.GW_ENABLEDPOPUP)
     desktop.post.assert_not_called()
+    desktop.dialog_details.assert_not_called()
 
 
 def test_close_reports_windows_refusing_the_request(desktop) -> None:

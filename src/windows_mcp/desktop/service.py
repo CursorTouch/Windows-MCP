@@ -38,6 +38,7 @@ from windows_mcp.desktop.control_context import current_request_closed, get_step
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop import window_capture
 from windows_mcp.desktop import window_list as win32_windows
+from windows_mcp.desktop.close_dialog import dialog_details
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
 from collections.abc import Callable, Iterator
@@ -1345,12 +1346,19 @@ class Desktop:
                 for w in win32_windows.list_windows()
                 if w.owner == window.handle and not w.is_menu
             ]
-            for other in owned:
+            for other in owned.copy():
                 # A splash can reappear during shutdown without asking for input.
                 if other.handle not in known and Desktop._has_title_bar(other.handle):
+                    details = dialog_details(other)
+                    # The user can answer the prompt while we are reading it.
+                    if not win32gui.IsWindowVisible(window.handle):
+                        return f"The window {title} has closed."
+                    if not win32gui.IsWindowVisible(other.handle):
+                        owned.remove(other)
+                        continue
                     return (
                         f"{title} is still open and shows the dialog {other.title!r} "
-                        f"(handle {other.handle}). Answer it to go on."
+                        f"(handle {other.handle}). Answer it to go on.{details}"
                     )
             if perf_counter() >= deadline:
                 result = (
