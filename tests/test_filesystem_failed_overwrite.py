@@ -197,10 +197,41 @@ def test_read_only_source_that_cannot_be_removed_keeps_the_destination(
     source, destination = files
     os.chmod(source, stat.S_IREAD)
 
-    result = service.move_path(str(source), str(destination), overwrite=True)
+    with _held_open(source, share=FILE_SHARE_READ):
+        result = service.move_path(str(source), str(destination), overwrite=True)
 
     assert result.startswith("Error"), result
     assert _tree(tmp_path) == {"source.txt": "new", "destination.txt": "old"}
+    assert not os.access(source, os.W_OK)
+
+
+def test_source_file_that_cannot_be_removed_leaves_no_copy(
+    tmp_path: Path, files: tuple[Path, Path], other_volume: None
+) -> None:
+    source, destination = files
+    destination.unlink()
+
+    with _held_open(source, share=FILE_SHARE_READ):
+        result = service.move_path(str(source), str(destination))
+
+    assert result.startswith("Error"), result
+    assert _tree(tmp_path) == {"source.txt": "new"}
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_move_read_only_file_to_another_volume(
+    tmp_path: Path, files: tuple[Path, Path], other_volume: None, overwrite: bool
+) -> None:
+    source, destination = files
+    os.chmod(source, stat.S_IREAD)
+    if not overwrite:
+        destination.unlink()
+
+    result = service.move_path(str(source), str(destination), overwrite=overwrite)
+
+    assert result.startswith("Moved"), result
+    assert _tree(tmp_path) == {"destination.txt": "new"}
+    assert not os.access(destination, os.W_OK)
 
 
 def test_move_keeps_the_complete_copy_when_the_source_is_partly_removed(

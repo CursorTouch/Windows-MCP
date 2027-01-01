@@ -499,6 +499,27 @@ def copy_path(source: str, destination: str, overwrite: bool = False) -> str:
         return f'Error copying: {e}'
 
 
+def _move_file(src: Path, dst: Path) -> None:
+    """Move the file *src* to *dst*, which does not exist, also to another volume.
+
+    Like a rename, this moves a read-only file too, and it leaves no copy at *dst* if *src*
+    cannot be removed, for example because another program has it open.
+    """
+    try:
+        os.rename(src, dst)
+        return
+    except OSError:
+        shutil.copy2(src, dst)
+    mode = src.stat().st_mode
+    try:
+        os.chmod(src, stat.S_IWRITE)
+        src.unlink()
+    except OSError:
+        os.chmod(src, mode)
+        _discard(dst)
+        raise
+
+
 def _move_or_copy(src: Path, dst: Path, skipped: list[Path]) -> bool:
     """Move *src* to *dst*, but only copy a directory that cannot be renamed.
 
@@ -509,8 +530,11 @@ def _move_or_copy(src: Path, dst: Path, skipped: list[Path]) -> bool:
         stop halfway, and then the copy is the only complete one, so that step must not
         be undone together with the copying.
     """
-    if not src.is_dir() or _is_link(src):
+    if _is_link(src):
         shutil.move(str(src), str(dst))
+        return False
+    if src.is_file():
+        _move_file(src, dst)
         return False
     try:
         os.rename(src, dst)
