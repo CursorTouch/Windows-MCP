@@ -38,6 +38,7 @@ from windows_mcp.desktop.control_context import current_request_closed, get_step
 from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop import window_capture
 from windows_mcp.desktop import window_list as win32_windows
+from windows_mcp.desktop.close_dialog import dialog_details
 from windows_mcp.infrastructure import safe_get
 from windows_mcp.desktop import control_overlay
 from collections.abc import Callable, Iterator
@@ -1299,9 +1300,86 @@ class Desktop:
             sleep(0.05)
         return f"{title} is now {status.value.lower()}."
 
+    @staticmethod
+    def _request_window_close(name: str | None) -> str:
+        if name is None or not name.strip():
+            raise ValueError('App mode="close" requires a window handle or an exact title.')
+        windows = win32_windows.list_windows()
+        if win32_windows.is_window_id(name):
+            handle = int(name, 16 if name.strip().lower().startswith("0x") else 10)
+            matches = [w for w in windows if w.handle == handle]
+        else:
+            matches = [w for w in windows if w.title == name]
+        if not matches:
+            raise ValueError(f"No window found for {name!r}.")
+        if len(matches) > 1:
+            raise ValueError(
+                f"Several windows have the title {name!r}. Use a handle from Snapshot."
+            )
+        window = matches[0]
+        if window.is_menu or is_host_window(window.handle):
+            raise ValueError(
+                "Cannot close a menu or a window of the program that launched this server."
+            )
+        title = window.title or window.process_name
+        known = {w.handle for w in windows}
+        if not win32gui.IsWindow(window.handle):
+            raise ValueError(f"The window {title} has closed.")
+        try:
+            if not win32gui.IsWindowEnabled(window.handle):
+                popup = win32gui.GetWindow(window.handle, win32con.GW_ENABLEDPOPUP)
+                if popup and popup != window.handle:
+                    # Another close request can open a second copy of the same question.
+                    raise ValueError(
+                        f"{title} is waiting for an answer in the dialog "
+                        f"{win32gui.GetWindowText(popup)!r} (handle {popup}). Nothing was sent."
+                    )
+            win32gui.PostMessage(window.handle, win32con.WM_CLOSE, 0, 0)
+        except win32gui.error as error:
+            raise ValueError(
+                f"Windows could not send the close request to {title}. {error}"
+            ) from error
+        deadline = perf_counter() + 2.0
+        while win32gui.IsWindow(window.handle) and win32gui.IsWindowVisible(window.handle):
+            owned = [
+                w
+                for w in win32_windows.list_windows()
+                if w.owner == window.handle and not w.is_menu
+            ]
+            for other in owned.copy():
+                # A splash can reappear during shutdown without asking for input.
+                if other.handle not in known and Desktop._has_title_bar(other.handle):
+                    details = dialog_details(other)
+                    # The user can answer the prompt while we are reading it.
+                    if not win32gui.IsWindowVisible(window.handle):
+                        return f"The window {title} has closed."
+                    if not win32gui.IsWindowVisible(other.handle):
+                        owned.remove(other)
+                        continue
+                    return (
+                        f"{title} is still open and shows the dialog {other.title!r} "
+                        f"(handle {other.handle}). Answer it to go on.{details}"
+                    )
+            if perf_counter() >= deadline:
+                result = (
+                    f"{title} is still open after 2 seconds. "
+                    "The program may be saving, be busy or have declined the request."
+                )
+                if owned:
+                    others = ", ".join(f"{w.title!r} (handle {w.handle})" for w in owned)
+                    result += f" It also has open: {others}."
+                if window.title:
+                    result += (
+                        f' WaitFor(condition="window_closed", window_name={window.title!r})'
+                        " waits longer."
+                    )
+                return result
+            sleep(0.05)
+        return f"The window {title} has closed."
+
     def app(
         self,
-        mode: Literal["launch", "switch", "resize", "minimize", "maximize", "restore"],
+        mode: Literal["launch", "switch", "resize", "minimize", "maximize", "restore", "close"],
         name: str | None = None,
         loc: tuple[int, int] | None = None,
         size: tuple[int, int] | None = None,
@@ -1342,6 +1420,8 @@ class Desktop:
                     return response
             case "minimize" | "maximize" | "restore":
                 return self.change_window_state(mode, name)
+            case "close":
+                return self._request_window_close(name)
 
     def _check_app_exists(self, app_id: str) -> bool:
         """Check if an app with the given AppID exists in shell:AppsFolder."""

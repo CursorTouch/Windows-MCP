@@ -28,6 +28,7 @@ MODES = {
         "minimize": "direct",
         "maximize": "direct",
         "restore": "direct",
+        "close": "direct",
     },
     "Process": {"list": "other", "kill": "possible"},
     "Clipboard": {"get": "other", "set": "possible"},
