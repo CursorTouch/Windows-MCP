@@ -376,8 +376,9 @@ def find_windows(target: int | str, windows: list[WindowInfo]) -> list[WindowInf
 
     The first rule that matches decides: handle (12345 or 0x3039), process ID, process name with
     or without ".exe", title (equal, beginning, part of it), beginning of the process name, and
-    finally a similar name, for typing errors. Case, spaces and punctuation do not matter. A plain
-    number can be a whole title too ("2048"), but never a part of one.
+    finally a similar name, for typing errors. An exact process name wins before spaces and
+    punctuation are ignored. Matching is case-insensitive. A plain number can be a whole title
+    too ("2048"), but never a part of one.
 
     Args:
         target: Handle, process ID, process name or title.
@@ -390,6 +391,9 @@ def find_windows(target: int | str, windows: list[WindowInfo]) -> list[WindowInf
     number = None
     if is_window_id(text):
         number = int(text, 0) if text[:2].lower() == "0x" else int(text)
+    elif exact := windows_of_process(text, windows):
+        # Removing punctuation makes distinct programs such as Notepad and Notepad++ tie.
+        return exact
     name = _normalize(text)
     if number is None and not name:
         return []
