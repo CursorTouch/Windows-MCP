@@ -1,0 +1,74 @@
+name: Windows ARM64 install
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.python-version'
+      - '.github/workflows/arm64-install.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.python-version'
+      - '.github/workflows/arm64-install.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Native ARM64 wheel (${{ matrix.variant }})
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, ocr]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Build and resolve the wheel on native Python
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv --version
+          uv venv --python cpython-3.14-windows-aarch64-none .arm64-smoke
+          $python = '.arm64-smoke\Scripts\python.exe'
+          & $python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-arm64'"
+          uv build --wheel --python $python --out-dir arm64-dist
+          $wheels = @(Get-ChildItem arm64-dist\*.whl -ErrorAction Stop)
+          if ($wheels.Count -ne 1) { throw 'Expected exactly one built wheel' }
+          $wheel = 'arm64-dist/' + $wheels[0].Name
+          if ($env:VARIANT -eq 'ocr') { $wheel = "${wheel}[ocr]" }
+          Set-Content -LiteralPath arm64-requirements.in -Value $wheel -Encoding utf8
+          # Resolve normally first: enforcing binary wheels during resolution
+          # could silently select an older caio and mask a packaging regression.
+          uv pip compile arm64-requirements.in --python $python -o arm64-resolved.txt
+      - name: Install exactly the resolved versions and smoke-test
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = '.arm64-smoke\Scripts\python.exe'
+          # DXcam has no ARM64 wheel, but its fallback build needs no compiler.
+          # Other packages must install from published wheels, not cached builds.
+          uv pip sync --no-cache --python $python --only-binary ':all:' --no-binary dxcam arm64-resolved.txt
+          uv pip check --python $python
+          & $python -c "from importlib.metadata import distribution; pkgs = ('pywin32', 'cryptography'); tags = {p: distribution(p).read_text('WHEEL').splitlines() for p in pkgs}; print(tags); assert all(any(t.startswith('Tag: ') and t.endswith('-win_arm64') for t in tags[p]) for p in pkgs)"
+          & $python -c "import win32com.shell.shell; import cryptography.hazmat.bindings._rust"
+          & $python -m windows_mcp --help
+          if ($env:VARIANT -eq 'ocr') {
+            & $python -c "from winrt.windows.globalization import Language; from winrt.windows.graphics.imaging import BitmapDecoder; from winrt.windows.media.ocr import OcrEngine; from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream"
+          }
