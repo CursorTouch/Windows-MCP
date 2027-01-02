@@ -197,10 +197,86 @@ def test_read_only_source_that_cannot_be_removed_keeps_the_destination(
     source, destination = files
     os.chmod(source, stat.S_IREAD)
 
-    result = service.move_path(str(source), str(destination), overwrite=True)
+    with _held_open(source, share=FILE_SHARE_READ):
+        result = service.move_path(str(source), str(destination), overwrite=True)
 
     assert result.startswith("Error"), result
     assert _tree(tmp_path) == {"source.txt": "new", "destination.txt": "old"}
+    assert not os.access(source, os.W_OK)
+
+
+def test_source_file_that_cannot_be_removed_leaves_no_copy(
+    tmp_path: Path, files: tuple[Path, Path], other_volume: None
+) -> None:
+    source, destination = files
+    destination.unlink()
+
+    with _held_open(source, share=FILE_SHARE_READ):
+        result = service.move_path(str(source), str(destination))
+
+    assert result.startswith("Error"), result
+    assert _tree(tmp_path) == {"source.txt": "new"}
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_move_read_only_file_to_another_volume(
+    tmp_path: Path, files: tuple[Path, Path], other_volume: None, overwrite: bool
+) -> None:
+    source, destination = files
+    os.chmod(source, stat.S_IREAD)
+    if not overwrite:
+        destination.unlink()
+
+    result = service.move_path(str(source), str(destination), overwrite=overwrite)
+
+    assert result.startswith("Moved"), result
+    assert _tree(tmp_path) == {"destination.txt": "new"}
+    assert not os.access(destination, os.W_OK)
+
+
+@contextmanager
+def _denied(path: Path, rights: str) -> Iterator[None]:
+    """Deny everyone *rights* on *path*, in the notation of icacls."""
+    subprocess.run(
+        ["icacls", path, "/deny", f"*S-1-1-0:({rights})"], check=True, capture_output=True
+    )
+    try:
+        yield
+    finally:
+        if path.exists():
+            allow = ["icacls", path, "/remove:d", "*S-1-1-0"]
+            subprocess.run(allow, check=True, capture_output=True)
+
+
+def test_move_file_whose_attributes_cannot_be_changed_to_another_volume(
+    tmp_path: Path, files: tuple[Path, Path], other_volume: None
+) -> None:
+    source, destination = files
+    destination.unlink()
+
+    with _denied(source, "WA"):
+        result = service.move_path(str(source), str(destination))
+
+    assert result.startswith("Moved"), result
+    assert _tree(tmp_path) == {"destination.txt": "new"}
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_source_file_that_may_not_be_changed_or_deleted_leaves_no_copy(
+    tmp_path: Path, other_volume: None, read_only: bool
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    source, destination = folder / "source.txt", tmp_path / "destination.txt"
+    source.write_text("new", encoding="utf-8")
+    if read_only:
+        os.chmod(source, stat.S_IREAD)
+
+    with _denied(folder, "DC"), _denied(source, "WA,DE"):
+        result = service.move_path(str(source), str(destination))
+
+    assert result.startswith("Error"), result
+    assert _tree(tmp_path) == {str(Path("folder", "source.txt")): "new"}
 
 
 def test_move_keeps_the_complete_copy_when_the_source_is_partly_removed(
