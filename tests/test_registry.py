@@ -318,6 +318,17 @@ class TestRegistrySetKeyNameWithSlash:
         ) as opened:
             assert winreg.QueryValueEx(opened, "Enabled") == (0, winreg.REG_DWORD)
 
+    def test_slash_after_an_existing_key_separates_keys(self, key):
+        registry.set_value(path=f"HKCU:\\Software\\{key}\\App", name="V", value="1")
+
+        path = f"HKCU:\\Software\\{key}\\App/Child\\Sub"
+        result = registry.set_value(path=path, name="V", value="1")
+
+        assert "set to" in result, result
+        assert self._subkeys(f"Software\\{key}") == ["App"]
+        assert self._subkeys(f"Software\\{key}\\App") == ["Child"]
+        assert self._subkeys(f"Software\\{key}\\App\\Child") == ["Sub"]
+
     def test_slashes_alone_still_separate_keys(self, key):
         result = registry.set_value(path=f"HKCU:/Software/{key}/Child", name="V", value="1")
         assert "set to" in result, result

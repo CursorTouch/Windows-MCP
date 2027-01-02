@@ -208,13 +208,18 @@ def _create_key_command(ps_path: str) -> str:
     """Return the PowerShell command that creates the key *ps_path*.
 
     New-Item takes "/" for a separator as well, so "...\\Ciphers\\RC4 128/128" became the key
-    "128" in a key "RC4 128". Where backslashes separate the keys, "/" is part of a name.
+    "128" in a key "RC4 128". Where backslashes separate the keys, "/" is part of a name,
+    unless the part before it is an existing key: with a key "Software", "Software/MyApp\\Sub"
+    means a key in it.
     """
+    new_item = f"New-Item -Path {ps_quote(ps_path)} -Force | Out-Null"
     m = _KEY_WITH_SLASH.fullmatch(ps_path)
     if m:
         hive = ps_quote(m["hive"] + "\\")
-        return f"(Get-Item -LiteralPath {hive}).CreateSubKey({ps_quote(m['key'])}).Close()"
-    return f"New-Item -Path {ps_quote(ps_path)} -Force | Out-Null"
+        create = f"(Get-Item -LiteralPath {hive}).CreateSubKey({ps_quote(m['key'])}).Close()"
+        parent = ps_quote(f"{m['hive']}\\{m['key'].partition('/')[0]}")
+        return f"if (Test-Path -LiteralPath {parent}) {{ {new_item} }} else {{ {create} }}"
+    return new_item
 
 
 def set_value(path: str, name: str, value: str, reg_type: RegistryType = 'String') -> str:
