@@ -510,13 +510,15 @@ def _move_file(src: Path, dst: Path) -> None:
         return
     except OSError:
         shutil.copy2(src, dst)
-    mode = src.stat().st_mode
+    read_only = not src.stat().st_mode & stat.S_IWRITE
     try:
-        os.chmod(src, stat.S_IWRITE)
+        if read_only:
+            os.chmod(src, stat.S_IWRITE)
         src.unlink()
     except OSError:
-        os.chmod(src, mode)
         _discard(dst)
+        if read_only:
+            os.chmod(src, stat.S_IREAD)
         raise
 
 
