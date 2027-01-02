@@ -197,6 +197,31 @@ def _value_expression(value: str, reg_type: RegistryType) -> str:
     return ps_quote(value)
 
 
+# The hive, and the path of a key below it that is separated by backslashes and has a "/".
+_KEY_WITH_SLASH = re.compile(
+    r"(?P<hive>HKLM:|HKCU:|.*?Registry::[^\\/]+)[\\/]+(?P<key>(?=.*\\)(?=.*/[^\\/]).+)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _create_key_command(ps_path: str) -> str:
+    """Return the PowerShell command that creates the key *ps_path*.
+
+    New-Item takes "/" for a separator as well, so "...\\Ciphers\\RC4 128/128" became the key
+    "128" in a key "RC4 128". Where backslashes separate the keys, "/" is part of a name,
+    unless the part before it is an existing key: with a key "Software", "Software/MyApp\\Sub"
+    means a key in it.
+    """
+    new_item = f"New-Item -Path {ps_quote(ps_path)} -Force | Out-Null"
+    m = _KEY_WITH_SLASH.fullmatch(ps_path)
+    if m:
+        hive = ps_quote(m["hive"] + "\\")
+        create = f"(Get-Item -LiteralPath {hive}).CreateSubKey({ps_quote(m['key'])}).Close()"
+        parent = ps_quote(f"{m['hive']}\\{m['key'].partition('/')[0]}")
+        return f"if (Test-Path -LiteralPath {parent}) {{ {new_item} }} else {{ {create} }}"
+    return new_item
+
+
 def set_value(path: str, name: str, value: str, reg_type: RegistryType = 'String') -> str:
     """Create or update a registry value, creating the key if it does not exist."""
     if reg_type not in ALLOWED_REGISTRY_TYPES:
@@ -214,7 +239,7 @@ def set_value(path: str, name: str, value: str, reg_type: RegistryType = 'String
     except ValueError as e:
         return f"Error: invalid {reg_type} value {value!r}: {e}"
     command = (
-        f"if (-not (Test-Path -LiteralPath {q_path})) {{ New-Item -Path {q_path} -Force | Out-Null }}; "
+        f"if (-not (Test-Path -LiteralPath {q_path})) {{ {_create_key_command(ps_path)} }}; "
         f"Set-ItemProperty -LiteralPath {q_path} -Name {q_name} -Value {q_value} -Type {reg_type} -Force"
     )
     response, status = PowerShellExecutor.execute_command(command)

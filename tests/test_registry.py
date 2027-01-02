@@ -1,5 +1,7 @@
+import shutil
 import sys
 import uuid
+import winreg
 from unittest.mock import patch
 
 import pytest
@@ -280,6 +282,57 @@ class TestRegistryArrayValuesRoundTrip:
         result = registry.set_value(path=key, name="V", value="a\nb", reg_type="MultiString")
         assert "set to" in result, result
         assert self._stored(key) == "a|b"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="writes the Windows registry")
+class TestRegistrySetKeyNameWithSlash:
+    """Key names may contain "/", as "RC4 128/128" of the Windows TLS settings does."""
+
+    @pytest.fixture
+    def key(self):
+        name = f"windows-mcp-test-{uuid.uuid4().hex}"
+        yield name
+        registry.delete_entry(path=f"HKCU:\\Software\\{name}")
+
+    def _subkeys(self, path):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as opened:
+            return [winreg.EnumKey(opened, i) for i in range(winreg.QueryInfoKey(opened)[0])]
+
+    @pytest.mark.parametrize("shell", ["pwsh", "powershell"])
+    @pytest.mark.parametrize("hive", ["HKCU:", "HKCU", "HKEY_CURRENT_USER", "Registry::HKCU"])
+    def test_creates_the_named_key(self, key, hive, shell, monkeypatch):
+        executable = shutil.which(shell)
+        if executable is None:
+            pytest.skip(f"{shell} is not installed")
+        monkeypatch.setattr(
+            "windows_mcp.powershell.service._resolve_shell", lambda *_args: executable
+        )
+        path = f"{hive}\\Software\\{key}\\RC4 128/128"
+
+        result = registry.set_value(path=path, name="Enabled", value="0", reg_type="DWord")
+
+        assert "set to" in result, result
+        assert self._subkeys(f"Software\\{key}") == ["RC4 128/128"]
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, f"Software\\{key}\\RC4 128/128"
+        ) as opened:
+            assert winreg.QueryValueEx(opened, "Enabled") == (0, winreg.REG_DWORD)
+
+    def test_slash_after_an_existing_key_separates_keys(self, key):
+        registry.set_value(path=f"HKCU:\\Software\\{key}\\App", name="V", value="1")
+
+        path = f"HKCU:\\Software\\{key}\\App/Child\\Sub"
+        result = registry.set_value(path=path, name="V", value="1")
+
+        assert "set to" in result, result
+        assert self._subkeys(f"Software\\{key}") == ["App"]
+        assert self._subkeys(f"Software\\{key}\\App") == ["Child"]
+        assert self._subkeys(f"Software\\{key}\\App\\Child") == ["Sub"]
+
+    def test_slashes_alone_still_separate_keys(self, key):
+        result = registry.set_value(path=f"HKCU:/Software/{key}/Child", name="V", value="1")
+        assert "set to" in result, result
+        assert self._subkeys(f"Software\\{key}") == ["Child"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="writes the Windows registry")
